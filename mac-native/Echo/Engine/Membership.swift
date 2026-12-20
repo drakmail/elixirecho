@@ -166,7 +166,11 @@ extension Engine {
         for r in queued { try request(c, r, resend: true) }
         let buffer = c.d.rows("future")
         c.d["future"] = buffer.filter { $0.i("epoch") > next.current.number }
-        for e in buffer where e.i("epoch") == next.current.number { try? receive(c, e.s("packet")) }
+        for e in buffer where e.i("epoch") == next.current.number {
+            do { try receive(c, e.s("packet")) } catch let error as StorageFailure { throw error } catch {
+                continue
+            }
+        }
     }
     func privateInvite(_ c: Entry, _ sender: J, _ body: J) throws {
         guard let g = c.group, body.s("to") == c.myPerson, let priv = g.path[2 * g.index],

@@ -62,7 +62,7 @@ extension Engine {
             connected.insert(i)
             failures[i] = 0
             subscribe(i)
-            pump(opened:i)
+            pump(opened: i)
             snapshot()
         case "close":
             connected.remove(i)
@@ -89,10 +89,10 @@ extension Engine {
             case "EVENT":
                 guard a.count >= 3, let e = a[2] as? J, !seen.contains(e.s("id")),
                     !deferredIDs.contains(e.s("id")), !rejected.contains(e.s("id")),
-                    received.count < 2000,
                     let tag = try? Nostr.verifiedTag(e), subscriptions.contains(tag)
                 else { return }
                 deferredIDs.insert(e.s("id"))
+                receivedBytes += value.utf8.count
                 received.append(e.plus(["tag": tag]))
                 if !relaying {
                     relaying = true

@@ -32,7 +32,7 @@ extension Engine {
         {
             return false
         }
-        return !["uploading", "failed", "sending", "queued"].contains(m.s("status"))
+        return !["uploading", "failed", "sending", "retrying", "queued"].contains(m.s("status"))
             && (!m.s("text").isEmpty || !m.j("file").isEmpty || !m.j("loc").isEmpty)
     }
     func fileView(_ f: J) -> J? {
@@ -84,20 +84,51 @@ extension Engine {
         return view
     }
     func shared(_ c: Entry) -> Entry? { invites.first { $0.d.b("shared") && $0.d.s("groupConvId") == c.id } }
-    func browse(_ action:String,_ params:J) throws -> String {
-        if action == "search" {
-            let text = params.s("text").trimmed
-            var results = J()
-            if !text.isEmpty {
-                for c in chats {
-                    let rows = try c.history.search(text) { m in
-                        m.j("poll")["q"] as? String ?? m.j("file")["name"] as? String ?? preview(m)
-                    }
-                    if !rows.isEmpty { results[c.id] = rows.map { messageView($0,c) } }
-                }
+    // A one-character query can match every index signature. Yield between
+    // batches so the socket and command callbacks are never queued behind a full scan.
+    func search(_ text: String, _ continuation: CheckedContinuation<String, Error>) {
+        let request = UUID()
+        searchID = request
+        let targets = chats.map(\.id)
+        var index = 0
+        var end = Int.max
+        var results = [String: [J]]()
+        func step() {
+            guard !stopped && searchID == request else {
+                continuation.resume(throwing: CancellationError())
+                return
             }
-            return try json(results).string
+            do {
+                if index >= targets.count || text.isEmpty {
+                    continuation.resume(returning: try json(results).string)
+                    return
+                }
+                let id = targets[index]
+                if let c = chats.first(where: { $0.id == id }) {
+                    end = min(end, c.history.count)
+                    let start = max(0, end - 128)
+                    let rows = try c.history.search(text, range: start..<end) { m in
+                        m.j("poll")["q"] as? String ?? m.j("file")["name"] as? String ?? self.preview(m)
+                    }
+                    let room = 50 - (results[id]?.count ?? 0)
+                    if !rows.isEmpty {
+                        results[id, default: []] += rows.prefix(room).map { messageView($0, c) }
+                    }
+                    end = rows.count >= room ? 0 : start
+                } else {
+                    end = 0
+                    results[id] = nil
+                }
+                if end == 0 {
+                    index += 1
+                    end = Int.max
+                }
+                transport.queue.async { step() }
+            } catch { continuation.resume(throwing: error) }
         }
+        step()
+    }
+    func browse(_ params: J) {
         changedViews.insert(windowChat)
         windowChat = params.s("id")
         windowAnchor = ""
@@ -105,16 +136,16 @@ extension Engine {
             let order = c.history.order
             let key = params.s("key")
             let target = c.history.key(key) ?? key
-            if !key.isEmpty, let at = order.firstIndex(of:target) {
-                let offset = params.s("direction") == "older" ? 1 - windowSize :
-                    params.s("direction") == "newer" ? 0 : -windowSize/2
-                let start = max(0,at + offset)
+            if !key.isEmpty, let at = order.firstIndex(of: target) {
+                let offset =
+                    params.s("direction") == "older"
+                    ? 1 - windowSize : params.s("direction") == "newer" ? 0 : -windowSize / 2
+                let start = max(0, at + offset)
                 if start + windowSize < order.count { windowAnchor = order[start] }
             }
         }
         changedViews.insert(windowChat)
         snapshot()
-        return ""
     }
     private func chatView(_ c: Entry) throws -> J {
         let group = c.d.s("kind") == "group"
@@ -136,8 +167,8 @@ extension Engine {
         let order = c.history.order
         let active = windowChat == c.id
         let size = active ? windowSize : 1
-        let offset = active && !windowAnchor.isEmpty ? order.firstIndex(of:windowAnchor) : nil
-        let start = offset ?? max(0,order.count-size)
+        let offset = active && !windowAnchor.isEmpty ? order.firstIndex(of: windowAnchor) : nil
+        let start = offset ?? max(0, order.count - size)
         let page = order.dropFirst(start).prefix(size)
         let latest = try c.history.latest.flatMap { try c.history.get($0) }
         var view: J = [
@@ -147,10 +178,10 @@ extension Engine {
             "blocked": c.d.b("blocked"), "closed": c.closed,
             "admin": c.admin, "rename": !group || c.myPerson == c.creator, "people": people,
             "code": c.d.strings("codeEmoji"), "scheduled": c.d.rows("scheduled"),
-            "messages": try page.compactMap { try c.history.get($0) }.map { messageView($0,c) },
-            "older": start > 0, "newer":start + size < order.count,
+            "messages": try page.compactMap { try c.history.get($0) }.map { messageView($0, c) },
+            "older": start > 0, "newer": start + size < order.count,
         ]
-        if let latest, latest.s("id") != page.last { view["summary"] = messageView(latest,c) }
+        if let latest, latest.s("id") != page.last { view["summary"] = messageView(latest, c) }
         view["avatar"] = group ? picture(c.d.j("pic")) : people.first { !$0.b("me") }?["avatar"] as? String
         view["strict"] = c.d["strict"]
         view["hue"] = prefs.j("hues")[c.id]
@@ -176,9 +207,11 @@ extension Engine {
     }
     func snapshot() {
         guard ready && !stopped else { return }
-        var views:[J]
-        do { views = try chats.filter { changedViews.contains($0.id) }.map(chatView) }
-        catch { report(error); return }
+        var views: [J]
+        do { views = try chats.filter { changedViews.contains($0.id) }.map(chatView) } catch {
+            report(error)
+            return
+        }
         var mapped = [String: String]()
         for x in invites + joins {
             if !x.d.s("convId").isEmpty {
@@ -222,12 +255,16 @@ extension Engine {
             ["url": $1, "state": connected.contains($0) ? "open" : connecting.contains($0) ? "connecting" : "idle"]
         }
         var ui: J = [
-            "chats": views, "chatOrder": chats.map(\.id), "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
+            "revision": historyRevision, "chats": views, "chatOrder": chats.map(\.id),
+            "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
             "pass": vault.protected, "book": book,
             "receipts": prefs["readReceipts"] as? Bool != false, "relays": relays,
         ]
         ui["name"] = me["name"]
         ui["avatar"] = picture(["d": me.s("photo"), "a": me.s("avatar")])
-        do { event("state", try json(ui).string); changedViews.removeAll() } catch { report(error) }
+        do {
+            event("state", try json(ui).string)
+            changedViews.removeAll()
+        } catch { report(error) }
     }
 }

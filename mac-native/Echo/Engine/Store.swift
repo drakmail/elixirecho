@@ -28,7 +28,9 @@ final class Store {
         var version = -1
         try run("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
         if version == 0 && !migrated {
-            try run("CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, data BLOB NOT NULL, PRIMARY KEY(bucket,id))")
+            try run(
+                "CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, data BLOB NOT NULL, PRIMARY KEY(bucket,id))"
+            )
         } else {
             try require(version == 1, "Unsupported or missing Echo database")
             try require(try get("state", "root") != nil, "Missing Echo profile")
@@ -46,8 +48,10 @@ final class Store {
         }
     }
 
-    private func run(_ sql: String, _ params: [String] = [], data: Data? = nil,
-                     row: (OpaquePointer) throws -> Void = { _ in }) throws {
+    private func run(
+        _ sql: String, _ params: [String] = [], data: Data? = nil,
+        row: (OpaquePointer) throws -> Void = { _ in }
+    ) throws {
         if statements[sql] == nil {
             var stmt: OpaquePointer?
             try check(sqlite3_prepare_v2(db, sql, -1, &stmt, nil))
@@ -60,17 +64,21 @@ final class Store {
         }
         let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (i, s) in params.enumerated() {
-            try check(sqlite3_bind_text(stmt, Int32(i+1), s, -1, copy))
+            try check(sqlite3_bind_text(stmt, Int32(i + 1), s, -1, copy))
         }
         if let data {
             try data.withUnsafeBytes {
-                try check(sqlite3_bind_blob64(stmt, Int32(params.count+1), $0.baseAddress, UInt64($0.count), copy))
+                try check(
+                    sqlite3_bind_blob64(stmt, Int32(params.count + 1), $0.baseAddress, UInt64($0.count), copy))
             }
         }
         while true {
             let result = sqlite3_step(stmt)
             if result == SQLITE_DONE { break }
-            guard result == SQLITE_ROW else { try check(result); throw EchoError("Database unavailable") }
+            guard result == SQLITE_ROW else {
+                try check(result)
+                throw EchoError("Database unavailable")
+            }
             try row(stmt)
         }
     }
@@ -93,32 +101,37 @@ final class Store {
     func put(_ bucket: String, _ id: String, _ value: J) throws {
         let box = try AES.GCM.seal(json(value), using: key, authenticating: bytes("sqlite-v1/\(bucket)/\(id)"))
         guard let blob = box.combined else { throw EchoError("Encryption failed") }
-        try run("INSERT INTO records VALUES (?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET data=excluded.data",
-                [bucket,id], data: blob)
+        try run(
+            "INSERT INTO records VALUES (?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET data=excluded.data",
+            [bucket, id], data: blob)
     }
     func delete(_ bucket: String, _ id: String? = nil) throws {
-        if let id { try run("DELETE FROM records WHERE bucket=? AND id=?", [bucket,id]) }
-        else { try run("DELETE FROM records WHERE bucket=?", [bucket]) }
+        if let id {
+            try run("DELETE FROM records WHERE bucket=? AND id=?", [bucket, id])
+        } else {
+            try run("DELETE FROM records WHERE bucket=?", [bucket])
+        }
     }
-    func scan(_ bucket: String, _ id: String? = nil, _ visit: (String,J) throws -> Void) throws {
+    func scan(_ bucket: String, _ id: String? = nil, _ visit: (String, J) throws -> Void) throws {
         let query = "SELECT id,data FROM records WHERE bucket=?" + (id == nil ? " ORDER BY rowid" : " AND id=?")
         try run(query, [bucket] + (id.map { [$0] } ?? [])) { stmt in
-            guard let name = sqlite3_column_text(stmt,0), let ptr = sqlite3_column_blob(stmt,1)
+            guard let name = sqlite3_column_text(stmt, 0), let ptr = sqlite3_column_blob(stmt, 1)
             else { throw EchoError("Damaged database row") }
-            let token = String(cString:name)
-            let blob = Data(bytes:ptr, count:Int(sqlite3_column_bytes(stmt,1)))
-            let clear = try AES.GCM.open(AES.GCM.SealedBox(combined:blob), using:key,
-                                         authenticating:bytes("sqlite-v1/\(bucket)/\(token)"))
+            let token = String(cString: name)
+            let blob = Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 1)))
+            let clear = try AES.GCM.open(
+                AES.GCM.SealedBox(combined: blob), using: key,
+                authenticating: bytes("sqlite-v1/\(bucket)/\(token)"))
             try visit(token, object(clear))
         }
     }
     func get(_ bucket: String, _ id: String) throws -> J? {
         var value: J?
-        try scan(bucket,id) { _, row in value = row }
+        try scan(bucket, id) { _, row in value = row }
         return value
     }
     func required(_ bucket: String, _ id: String) throws -> J {
-        guard let value = try get(bucket,id) else { throw EchoError("Missing encrypted record") }
+        guard let value = try get(bucket, id) else { throw EchoError("Missing encrypted record") }
         return value
     }
 }

@@ -10,6 +10,10 @@ struct ChatView: View {
     @State private var atEnd = true
     @State private var highlight: String?
 
+    private var scrollTarget: String? {
+        guard let id = model.targetMessage, chat.messages.contains(where: { $0.id == id }) else { return nil }
+        return id + "/" + (chat.messages.first?.id ?? "")
+    }
     var subtitle: String {
         if chat.pending {
             return chat.kind == "invite"
@@ -62,7 +66,7 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         if chat.older == true, let first = chat.messages.first {
-                            Button(L("Earlier messages","Предыдущие сообщения")) { page("older",first) }
+                            Button(L("Earlier messages", "Предыдущие сообщения")) { page("older", first) }
                                 .buttonStyle(.link).padding(8)
                         }
                         ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, m in
@@ -98,8 +102,8 @@ struct ChatView: View {
                         }
                         if chat.newer == true, let last = chat.messages.last {
                             HStack {
-                                Button(L("Newer messages","Следующие сообщения")) { page("newer",last) }
-                                Button(L("Latest","К последним")) { model.open(chat.id) }
+                                Button(L("Newer messages", "Следующие сообщения")) { page("newer", last) }
+                                Button(L("Latest", "К последним")) { model.open(chat.id) }
                             }.buttonStyle(.link).padding(8)
                         }
                         ForEach(chat.scheduled ?? []) { item in
@@ -142,7 +146,7 @@ struct ChatView: View {
                             }.buttonStyle(.plain).padding()
                         }
                     }
-                    .task(id: chat.messages.contains { $0.id == model.targetMessage } ? model.targetMessage : nil) {
+                    .task(id: scrollTarget) {
                         await Task.yield()
                         if let id = model.targetMessage, chat.messages.contains(where: { $0.id == id }) {
                             proxy.scrollTo(id, anchor: .center)
@@ -150,19 +154,22 @@ struct ChatView: View {
                             try? await Task.sleep(for: .seconds(2))
                             if !Task.isCancelled { highlight = nil }
                         } else {
+                            highlight = nil
                             proxy.scrollTo("end", anchor: .bottom)
                         }
                     }
                     .onChange(of: chat.messages.last?.id) { _, _ in
-                        if model.targetMessage == nil && (atEnd || chat.messages.last?.mine == true) { proxy.scrollTo("end", anchor: .bottom) }
+                        if chat.newer != true && highlight == nil && (atEnd || chat.messages.last?.mine == true) {
+                            proxy.scrollTo("end", anchor: .bottom)
+                        }
                     }
                     .onChange(of: chat.scheduled?.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             }
             if let percent = model.transfers[chat.id] {
                 HStack {
-                    ProgressView(value:Double(percent),total:100)
-                    Button(L("Cancel","Отменить")) { model.run("cancelTransfer",["id":chat.id]) }
-                }.padding(.horizontal,24)
+                    ProgressView(value: Double(percent), total: 100)
+                    Button(L("Cancel", "Отменить")) { model.run("cancelTransfer", ["id": chat.id]) }
+                }.padding(.horizontal, 24)
             }
             if chat.blocked == true {
                 Button(L("Unblock", "Разблокировать")) { model.run("block", ["id": chat.id, "on": false]) }
@@ -175,15 +182,18 @@ struct ChatView: View {
             }
         }
         .onChange(of: chat.unread, initial: true) { _, _ in markRead() }
+        .onChange(of: chat.newer) { _, _ in markRead() }
         .onChange(of: phase) { _, _ in markRead() }
         .onChange(of: model.panel == nil) { _, _ in markRead() }
     }
-    func page(_ direction:String,_ message:Message) {
+    func page(_ direction: String, _ message: Message) {
         model.targetMessage = message.id
-        model.run("history",["id":chat.id,"direction":direction,"key":message.key])
+        model.run("history", ["id": chat.id, "direction": direction, "key": message.key])
     }
     func markRead() {
-        if phase == .active && model.panel == nil && !chat.pending && chat.newer != true { model.run("read", ["id": chat.id]) }
+        if phase == .active && model.panel == nil && !chat.pending && chat.newer != true {
+            model.run("read", ["id": chat.id])
+        }
     }
     func together(_ a: Message?, _ b: Message?) -> Bool {
         guard let a, let b, !a.system, !b.system else { return false }
@@ -234,10 +244,13 @@ struct Bubble: View {
                     }
                 }
                 if m.failed || m.status == "retrying" {
-                    Button(m.failed ? L("Not sent, tap to retry","Не отправлено. Повторить")
-                        : L("Waiting for relay. Retry now","Ждём подтверждения. Повторить сейчас")) {
-                        model.run("retry",args)
-                    }.buttonStyle(.plain).font(.fig(13,500)).foregroundStyle(m.failed ? p["danger"] : p.muted)
+                    Button(
+                        m.failed
+                            ? L("Not sent, tap to retry", "Не отправлено. Повторить")
+                            : L("Waiting for relay. Retry now", "Ждём подтверждения. Повторить сейчас")
+                    ) {
+                        model.run("retry", args)
+                    }.buttonStyle(.plain).font(.fig(13, 500)).foregroundStyle(m.failed ? p["danger"] : p.muted)
                 }
             }.frame(maxWidth: 555, alignment: m.mine ? .trailing : .leading)
             if !m.mine { Spacer(minLength: 78) }

@@ -69,7 +69,8 @@ extension Engine {
             var e = c.d.only(
                 "tag", "name", "nameV", "kind", "pic", "peerName", "label", "role", "verified", "code", "relays",
                 "posts")
-            e["messages"] = try c.history.order.compactMap { try c.history.get($0) }.filter { $0.j("eph").isEmpty }.map { $0.filter { $0.key != "evt" } }
+            e["messages"] = try c.history.order.compactMap { try c.history.get($0) }.filter { $0.j("eph").isEmpty }
+                .map { $0.filter { $0.key != "evt" } }
             entries.append(
                 e.plus([
                     "groupId": st.gid.hex, "creator": admin.key.hex, "kp": local.packet.raw.b64,
@@ -89,18 +90,18 @@ extension Engine {
         let jobs = requests
         afterCommit.append { [self] in
             guard uploads.insert(l.id).inserted else { return }
-            transferTask({ try await Media.upload(data,["name":"archive"]) }) { [self] result in
+            transferTask({ try await Media.upload(data, ["name": "archive"]) }) { [self] result in
                 uploads.remove(l.id)
                 guard !stopped, links.contains(where: { $0 === l }) else { return }
                 do {
                     let meta = try result.get()
                     try transaction {
-                    try linkSend(l, ["t": "share", "a": meta, "n": jobs.count])
-                    for (c, body) in jobs where chats.contains(where: { $0 === c }) && !c.closed {
-                        try request(c, body)
-                        l.d["devices"] = l.d.j("devices").plus([c.id: body.s("key")])
-                        l.d["shared"] = l.d.strings("shared") + [c.id]
-                    }
+                        try linkSend(l, ["t": "share", "a": meta, "n": jobs.count])
+                        for (c, body) in jobs where chats.contains(where: { $0 === c }) && !c.closed {
+                            try request(c, body)
+                            l.d["devices"] = l.d.j("devices").plus([c.id: body.s("key")])
+                            l.d["shared"] = l.d.strings("shared") + [c.id]
+                        }
                     }
                 } catch {
                     l.d["retryAfter"] = now + 60000
@@ -156,9 +157,9 @@ extension Engine {
         }
         guard ["share", "book"].contains(type) else { return }
         try Media.validate(body.j("a"))
-        inbox.append(["token":newID(),"archive":body.j("a"),"type":type,"link":l.id])
+        inbox.append(["token": newID(), "archive": body.j("a"), "type": type, "link": l.id])
     }
-    func installArchive(_ l:Entry,_ type:String,_ archive:J) throws {
+    func installArchive(_ l: Entry, _ type: String, _ archive: J) throws {
         if type == "book" {
             book = archive.rows("book").map {
                 [

@@ -4,10 +4,11 @@ struct EchoState: Decodable {
     var name: String?
     var avatar: String?
     var chats: [Chat] = []
+    var revision: Int?
     var chatOrder: [String]?
     mutating func merge(_ previous: EchoState) {
         guard let chatOrder else { return }
-        var rows = Dictionary(previous.chats.map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
+        var rows = Dictionary(previous.chats.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for c in chats { rows[c.id] = c }
         chats = chatOrder.compactMap { rows[$0] } + chats.filter { $0.pending }
     }

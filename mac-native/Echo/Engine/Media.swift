@@ -3,38 +3,49 @@ import Foundation
 // One bounded request per session. The delegate runs independently from
 // the protocol and file queues, and rejects cross-host redirects.
 private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private var completion: CheckedContinuation<B,Error>?
+    // Cancellation can arrive before a suspended task has a continuation.
+    private let lock = NSLock()
+    private var active: URLSessionDataTask?
+    private var completion: CheckedContinuation<B, Error>?
     private var body = B()
     private var limit = 0
     private var progress: (@Sendable (Int) -> Void)?
     private var lastProgress = 0
-    private func update(_ count:Int,_ total:Int) {
+    private func update(_ count: Int, _ total: Int) {
         guard total > 0 else { return }
-        let percent = min(100,count * 100 / total)
+        let percent = min(100, count * 100 / total)
         if percent >= lastProgress + 2 {
             lastProgress = percent
             progress?(percent)
         }
     }
-    func urlSession(_ session:URLSession,task:URLSessionTask,didSendBodyData bytesSent:Int64,
-                    totalBytesSent:Int64,totalBytesExpectedToSend:Int64) {
-        update(Int(totalBytesSent),Int(totalBytesExpectedToSend))
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+    ) {
+        update(Int(totalBytesSent), Int(totalBytesExpectedToSend))
     }
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: B) {
-        if dataTask.originalRequest?.httpMethod != "PUT" { update(body.count + data.count,limit) }
+        if dataTask.originalRequest?.httpMethod != "PUT" { update(body.count + data.count, limit) }
         if body.count + data.count > limit { dataTask.cancel() } else { body.append(data) }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.withLock { active = nil }
         if error == nil && (200..<300).contains((task.response as? HTTPURLResponse)?.statusCode ?? 0) {
-            completion?.resume(returning:body)
-        } else { completion?.resume(throwing:error ?? EchoError("File server unavailable")) }
+            completion?.resume(returning: body)
+        } else {
+            completion?.resume(throwing: error ?? EchoError("File server unavailable"))
+        }
         completion = nil
     }
-    func run(_ address: String, _ upload: B? = nil, _ hash: String = "", expected:Int = 65536, progress: (@Sendable (Int) -> Void)? = nil) async throws -> B {
+    func run(
+        _ address: String, _ upload: B? = nil, _ hash: String = "", expected: Int = 65536,
+        progress: (@Sendable (Int) -> Void)? = nil
+    ) async throws -> B {
         guard let url = URL(string: address), url.scheme == "https", url.port == nil, url.user == nil,
             url.password == nil,
             Media.hosts.contains("https://" + (url.host ?? ""))
@@ -61,14 +72,22 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         self.progress = progress
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let task = session.dataTask(with:request)
+        let task = session.dataTask(with: request)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                completion = continuation
-                if Task.isCancelled { completion = nil; continuation.resume(throwing:CancellationError()) }
-                else { task.resume() }
+                lock.withLock {
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    completion = continuation
+                    active = task
+                    task.resume()
+                }
             }
-        } onCancel: { task.cancel() }
+        } onCancel: {
+            self.lock.withLock { self.active?.cancel() }
+        }
     }
 }
 enum Media {
@@ -88,7 +107,7 @@ enum Media {
         var urls = [String]()
         for host in hosts {
             try Task.checkCancellation()
-            if let response = try? await object(Transfer().run(host + "/upload", cipher, hash,progress:progress)),
+            if let response = try? await object(Transfer().run(host + "/upload", cipher, hash, progress: progress)),
                 response.s("sha256", hash) == hash
             {
                 urls.append(response.s("url", host + "/" + hash))
@@ -107,7 +126,9 @@ enum Media {
         for url in Array(meta.strings("urls").prefix(4)) + hosts.map({ $0 + "/" + meta.s("x") })
         where tried.insert(url).inserted {
             try Task.checkCancellation()
-            if let data = try? await Transfer().run(url,expected:meta.i("size")+16,progress:progress), data.sha.hex == meta.s("x"), data.count == meta.i("size") + 16 {
+            if let data = try? await Transfer().run(url, expected: meta.i("size") + 16, progress: progress),
+                data.sha.hex == meta.s("x"), data.count == meta.i("size") + 16
+            {
                 return try meta.bin("k").open(data, meta.bin("iv"))
             }
         }
@@ -116,17 +137,19 @@ enum Media {
 }
 extension Engine {
     @discardableResult
-    func transferTask<T>(_ run:@escaping @Sendable () async throws -> T, _ finish:@escaping (Result<T,Error>) -> Void) -> UUID {
+    func transferTask<T>(
+        _ run: @escaping @Sendable () async throws -> T, _ finish: @escaping (Result<T, Error>) -> Void
+    ) -> UUID {
         let id = UUID()
-        transferTasks[id] = Task.detached(priority:.utility) { [self] in
-            let result: Result<T,Error>
+        transferTasks[id] = Task.detached(priority: .utility) { [self] in
+            let result: Result<T, Error>
             do {
                 let output = try await run()
                 try Task.checkCancellation()
                 result = .success(output)
             } catch { result = .failure(error) }
             transport.queue.async { [self] in
-                let cancelled = transferTasks.removeValue(forKey:id)?.isCancelled == true
+                let cancelled = transferTasks.removeValue(forKey: id)?.isCancelled == true
                 finish(cancelled ? .failure(CancellationError()) : result)
             }
         }
@@ -136,17 +159,17 @@ extension Engine {
         let hash = item.j("file").s("x")
         if !hash.isEmpty {
             afterCommit.append { [weak self] in
-                do { try self?.vault.remove("file-" + hash) } catch { self?.report(error) }
+                do { try self?.vault.removeCache(hash) } catch { self?.report(error) }
             }
         }
     }
-    func transfer(_ action:String,_ p:J,_ result:CheckedContinuation<String,Error>) throws {
+    func transfer(_ action: String, _ p: J, _ result: CheckedContinuation<String, Error>) throws {
         let c = try find(p.s("id"))
         let chat = c.id
-        try require(fileTasks[chat] == nil && fileTasks.count < 6,"Another transfer is in progress")
+        try require(fileTasks[chat] == nil && fileTasks.count < 6, "Another transfer is in progress")
         let upload = action == "sendFile"
         let forward = action == "forward"
-        let meta:J
+        let meta: J
         if upload {
             meta = p.j("file")
         } else {
@@ -155,46 +178,43 @@ extension Engine {
             if forward { try require(forwardable(item) && !c.d.j("strict").b("active")) }
             meta = item.j("file")
             try Media.validate(meta)
-            let saved = try vault.get("file-" + meta.s("x"))
-            if !forward && !saved.isEmpty {
-                let cached = (try? object(bytes(saved)).s("__u8")) ?? saved
-                if cached.un64.count == meta.i("size") {
-                    result.resume(returning:cached)
-                    return
-                }
+            if !forward, let cached = try? vault.cached(meta.s("x")), cached.count == meta.i("size") {
+                result.resume(returning: cached.b64)
+                return
             }
         }
-        func progressEvent(_ value:Int) { event("progress",chat + ":" + String(value)) }
+        func progressEvent(_ value: Int) { event("progress", chat + ":" + String(value)) }
         progressEvent(0)
         let progress: @Sendable (Int) -> Void = { [weak self] percent in
             self?.transport.queue.async { [weak self] in
                 guard let self, fileTasks[chat] != nil && !stopped else { return }
-                event("progress",chat + ":" + String(percent))
+                event("progress", chat + ":" + String(percent))
             }
         }
         fileTasks[chat] = transferTask({
-            let data = try await upload ? p.bin("bytes") : Media.download(meta,progress:progress)
-            let info = try await upload || forward ? Media.upload(data,meta,progress:progress) : meta
-            return (data,info)
+            let data = upload ? p.bin("bytes") : try await Media.download(meta, progress: progress)
+            let info = upload || forward ? try await Media.upload(data, meta, progress: progress) : meta
+            return (data, info)
         }) { [self] outcome in
             fileTasks[chat] = nil
             progressEvent(-1)
             do {
-                let (data,info) = try outcome.get()
+                let (data, info) = try outcome.get()
                 try require(!stopped && chats.contains { $0 === c })
                 if !upload {
-                    let current = try p.b("post") ? c.posts.first { $0.s("id") == p.s("key") } : c.history.get(p.s("key"))
+                    let current =
+                        try p.b("post") ? c.posts.first { $0.s("id") == p.s("key") } : c.history.get(p.s("key"))
                     try require(current?.j("file").s("x") == meta.s("x"), "Attachment no longer available")
                 }
                 if upload {
-                    try transaction { try sendPayload(c,["t":"file","file":info,"text":p.s("text")]) }
+                    try transaction { try sendPayload(c, ["t": "file", "file": info, "text": p.s("text")]) }
                 } else if forward {
-                    try transaction { try execute(action,p,forwarded:info) }
+                    try transaction { try execute(action, p, forwarded: info) }
                 }
                 // A failed cache write must not cause a second send.
-                do { try vault.set("file-" + info.s("x"),value:data.b64) } catch { report(error) }
-                result.resume(returning:upload || forward ? "" : data.b64)
-            } catch { result.resume(throwing:error) }
+                do { try vault.cache(info.s("x"), data) } catch { report(error) }
+                result.resume(returning: upload || forward ? "" : data.b64)
+            } catch { result.resume(throwing: error) }
         }
     }
 }

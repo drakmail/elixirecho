@@ -154,8 +154,11 @@ struct Composer: View {
         }
     }
     func send(_ bytes: Data, _ info: [String: Any]) {
-        model.run(
-            "sendFile", ["id": chat.id, "text": text.trimmed, "file": info, "bytes": bytes.base64EncodedString()])
+        let draft = text
+        let args: J = ["id": chat.id, "text": draft.trimmed, "file": info, "bytes": bytes.base64EncodedString()]
+        Task {
+            if await model.perform("sendFile", args) == nil && text.isEmpty { model.drafts[chat.id] = draft }
+        }
         model.drafts[chat.id] = ""
         reply = nil
     }

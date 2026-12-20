@@ -4,6 +4,8 @@ import Foundation
 final class Transport: NSObject, URLSessionWebSocketDelegate, URLSessionDataDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "org.elixirecho.protocol", qos: .userInitiated)
     var emit: ((String, Int, String) -> Void)?
+    var canRead: (() -> Bool)?
+    private var paused = Set<Int>()
     private var sockets = [Int: URLSessionWebSocketTask]()
 
     private lazy var session: URLSession = {
@@ -21,8 +23,9 @@ final class Transport: NSObject, URLSessionWebSocketDelegate, URLSessionDataDele
     func stop() {
         session.invalidateAndCancel()
         emit = nil
+        canRead = nil
+        paused.removeAll()
         sockets.removeAll()
-
     }
 
     func connect(_ id: Int, to address: String) throws {
@@ -46,11 +49,24 @@ final class Transport: NSObject, URLSessionWebSocketDelegate, URLSessionDataDele
     }
     func close(_ id: Int) {
         guard let task = sockets.removeValue(forKey: id) else { return }
+        paused.remove(id)
         task.cancel(with: .goingAway, reason: nil)
         emit?("close", id, "")
     }
+    // Keep at most one outstanding receive per relay. Let WebSocket flow
+    // control handle bursts while the protocol queue commits its next batch.
+    func resumeReading() {
+        guard !paused.isEmpty && canRead?() != false else { return }
+        let ids = paused
+        paused.removeAll()
+        for id in ids { receive(id) }
+    }
     private func receive(_ id: Int) {
         guard let task = sockets[id] else { return }
+        if canRead?() == false {
+            paused.insert(id)
+            return
+        }
         task.receive { [weak self] result in
             guard let self, sockets[id] === task else { return }
             if case .success(.string(let text)) = result {

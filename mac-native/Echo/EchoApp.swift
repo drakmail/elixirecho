@@ -28,7 +28,7 @@ enum Panel {
     var error: String?
     var deleting: String?
     var busy = 0
-    var transfers = [String:Int]()
+    var transfers = [String: Int]()
     var drafts: [String: String] = [:]
     private var started = false
     private var engine: Engine?
@@ -38,7 +38,9 @@ enum Panel {
         guard !started else { return }
         started = true
         engine = Engine(root: Assets.root) { [weak self] kind, value in
-            if kind == "progress", let cut = value.lastIndex(of:":"),let percent = Int(value[value.index(after:cut)...]) {
+            if kind == "progress", let cut = value.lastIndex(of: ":"),
+                let percent = Int(value[value.index(after: cut)...])
+            {
                 DispatchQueue.main.async { self?.transfers[String(value[..<cut])] = percent < 0 ? nil : percent }
             } else if kind == "state" {
                 let result = Result { try JSONDecoder().decode(EchoState.self, from: Data(value.utf8)) }
@@ -71,7 +73,7 @@ enum Panel {
         data = new
         if let selected, let id = new.mapped[selected] {
             self.selected = id
-            run("history",["id":id])
+            run("history", ["id": id])
             if let draft = drafts.removeValue(forKey: selected) { drafts[id] = draft }
             if case .share = panel { panel = nil }
         }
@@ -95,7 +97,7 @@ enum Panel {
         details = false
         targetMessage = message
         selected = id
-        run("history",["id":id ?? "", "key":message ?? ""])
+        run("history", ["id": id ?? "", "key": message ?? ""])
         section = .chats
         panel = nil
         if let id { run("read", ["id": id]) }

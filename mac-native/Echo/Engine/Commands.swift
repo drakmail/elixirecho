@@ -7,7 +7,6 @@ extension Engine {
         let text = params.s("text")
         let on = params.b("on")
         switch action {
-        case "password": try vault.changePassphrase(old: params.s("old"), new: text)
         case "wake": wake()
         case "profile":
             try require(!text.cleanName.isEmpty)
@@ -39,6 +38,9 @@ extension Engine {
             invites.removeAll { $0.id == id || $0.d.s("convId") == id || $0.d.s("groupConvId") == id }
             joins.removeAll { $0.id == id || $0.d.s("convId") == id }
             pending.removeAll { $0.s("chat") == id }
+            afterCommit.append { [weak self] in
+                if let task = self?.fileTasks[id] { self?.transferTasks[task]?.cancel() }
+            }
         case "send" where !chats.contains(where: { $0.id == id }):
             guard let e = (invites + joins).first(where: { $0.id == id }) else {
                 throw EchoError("Invitation not found")
@@ -129,8 +131,8 @@ extension Engine {
                 try sendPayload(target, payload)
             case "retry":
                 guard m.s("from") == "me" else { throw EchoError("Message not found") }
-                if try retryPending(c,key) { return "" }
-                try require(["failed","undelivered"].contains(m.s("status")), "Already sent")
+                if try retryPending(c, key) { return "" }
+                try require(["failed", "undelivered"].contains(m.s("status")), "Already sent")
                 if !m.j("eph").isEmpty {
                     try require(c.d.j("strict").b("active"), "Disappearing messages are off")
                     m["ts"] = now
@@ -142,10 +144,7 @@ extension Engine {
                     fields["t"] = "poll"
                 }
                 c.history.remove(key)
-                do { try sendPayload(c, fields) } catch {
-                    c.put(m)
-                    throw error
-                }
+                try sendPayload(c, fields)
             case "schedule":
                 let at = (params["at"] as? NSNumber)?.int64Value ?? 0
                 try require(at > now)
@@ -174,7 +173,7 @@ extension Engine {
                 }
                 if action == "deletePost" { try sendPayload(c, ["t": "post-del", "to": to]) }
                 if action == "retryPost" {
-                    if try retryPending(c,key) { return "" }
+                    if try retryPending(c, key) { return "" }
                     try require(p.b("mine") && p.s("status") == "failed", "Already sent")
                     c.posts[i]["status"] = "sending"
                     try sendPayload(
@@ -235,7 +234,7 @@ extension Engine {
         var dirty = try expireJobs(time)
         let old = peeks.count
         peeks = peeks.filter { $0.value.d.i("created") > time - 600000 }
-        if old != peeks.count { subscribe() }
+        if old != peeks.count { dirty = true }
         for c in chats where !c.closed && !c.d.b("blocked") {
             for x in c.d.rows("scheduled") where x.i("at") <= time {
                 _ = try execute("sendNow", ["id": c.id, "key": x.s("id")])
@@ -243,7 +242,8 @@ extension Engine {
             }
             if purgeKeys(c, time) { dirty = true }
             let ephemeral = try c.history.ephemeral.compactMap { try c.history.get($0) }
-            for var m in ephemeral where m.s("from") == "me" && m.s("status") == "sent" && m.s("delivery").isEmpty && !m.j("eph").isEmpty
+            for var m in ephemeral
+            where m.s("from") == "me" && m.s("status") == "sent" && m.s("delivery").isEmpty && !m.j("eph").isEmpty
                 && m.j("eph").i("at") < time - 20000
             {
                 m["status"] = "undelivered"

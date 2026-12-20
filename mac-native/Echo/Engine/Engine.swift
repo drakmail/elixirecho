@@ -11,20 +11,24 @@ final class Engine: @unchecked Sendable {
     var peeks = [String: Entry]()
     var connected = Set<Int>(), connecting = Set<Int>(), failures = [Int: Int]()
     var subscriptions = [String]()
+    var seenCursor = 0
     var seen = Set<String>(), ordered = [String]()
     var pending = [J](), inbox = [J]()
     var store: Store?
     var savedChats = Set<String>(), savedJobs = Set<String>()
     var afterCommit = [() -> Void]()
-    var retry = [String:Retry]()
+    var retry = [String: Retry]()
     var inFlight = Set<String>()
-    var fileTasks = [String:UUID]()
-    var transferTasks = [UUID:Task<Void,Never>]()
+    var fileTasks = [String: UUID]()
+    var transferTasks = [UUID: Task<Void, Never>]()
     var changedViews = Set<String>()
+    var historyRevision = 0
+    var searchID = UUID()
     var windowChat = "", windowAnchor = ""
-    var windowSize = 80
+    let windowSize = 80
     var deferredIDs = Set<String>()
     var rejected = Set<String>()
+    var receivedBytes = 0
     var received = [J](), blobTimes = [Int]()
     var relaying = false
     var timer: DispatchSourceTimer?
@@ -79,20 +83,36 @@ final class Engine: @unchecked Sendable {
                         return
                     }
                     try require(ready, "Locked")
+                    // Password wrapping is independent of the message DB.
+                    if action == "password" {
+                        try vault.changePassphrase(old: params.s("old"), new: params.s("text"))
+                        snapshot()
+                        continuation.resume(returning: "")
+                        return
+                    }
                     if action == "cancelTransfer" {
                         if let id = fileTasks[params.s("id")] { transferTasks[id]?.cancel() }
-                        continuation.resume(returning:"")
+                        continuation.resume(returning: "")
                         return
                     }
                     if action == "peek" {
                         try peek(params.s("text"), continuation)
                         return
                     }
-                    if ["history","search"].contains(action) {
-                        continuation.resume(returning:try browse(action,params))
+                    if action == "search" {
+                        search(params.s("text").trimmed, continuation)
                         return
                     }
-                    if ["sendFile", "download"].contains(action) || (action == "forward" && (try? find(params.s("id")).history.get(params.s("key"))?.j("file").isEmpty) == false) {
+                    if action == "history" {
+                        browse(params)
+                        continuation.resume(returning: "")
+                        return
+                    }
+                    var transferNeeded = ["sendFile", "download"].contains(action)
+                    if action == "forward", let m = try find(params.s("id")).history.get(params.s("key")) {
+                        transferNeeded = !m.j("file").isEmpty
+                    }
+                    if transferNeeded {
                         try transfer(action, params, continuation)
                         return
                     }
@@ -106,12 +126,17 @@ final class Engine: @unchecked Sendable {
         guard !ready else { return }
         try loadProfile()
         deferredIDs = Set(inbox.map { $0.s("id") })
+        transport.canRead = { [weak self] in
+            guard let self else { return false }
+            return received.count < 128 && receivedBytes < 8 * 1_048_576
+        }
         transport.emit = { [weak self] type, i, value in self?.relay(type, i, value) }
         changedViews = Set(chats.map(\.id))
         ready = true
         subscribe()
         snapshot()
         pump()
+        drain()
         wake()
         let timer = DispatchSource.makeTimerSource(queue: transport.queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -128,6 +153,7 @@ final class Engine: @unchecked Sendable {
     func remember(_ id: String) {
         guard seen.insert(id).inserted else { return }
         ordered.append(id)
+        seenCursor += 1
         if ordered.count > 5000 { seen.remove(ordered.removeFirst()) }
     }
     func credential(_ extra: J = [:]) throws -> B {

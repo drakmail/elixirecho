@@ -1,7 +1,7 @@
 import CommonCrypto
 import CryptoKit
-import Foundation
 import Darwin
+import Foundation
 import Security
 
 /// Called exclusively on the protocol queue. The record name is authenticated with its contents.
@@ -24,8 +24,9 @@ final class Vault {
 
     func acquire() throws {
         guard lockFD < 0 else { return }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                               attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent(".profile.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw EchoError("Cannot open profile lock") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -36,7 +37,10 @@ final class Vault {
     }
     func release() {
         key = nil
-        if lockFD >= 0 { close(lockFD); lockFD = -1 }
+        if lockFD >= 0 {
+            close(lockFD)
+            lockFD = -1
+        }
     }
     deinit { release() }
     func storageKey() throws -> SymmetricKey {
@@ -147,6 +151,51 @@ final class Vault {
         let box = try AES.GCM.seal(Data(value.utf8), using: currentKey(), authenticating: Data(name.utf8))
         guard let combined = box.combined else { throw EchoError("Encryption failed") }
         try combined.write(to: path(for: name), options: .atomic)
+    }
+    // The disposable cache has its own extension. Never evict profile
+    // records or legacy attachments during size-based cleanup.
+    private func cacheURL(_ hash: String) -> URL {
+        path(for: "file-" + hash).deletingPathExtension().appendingPathExtension("blob")
+    }
+    func cached(_ hash: String) throws -> Data? {
+        let url = cacheURL(hash)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let box = try AES.GCM.SealedBox(combined: Data(contentsOf: url))
+            let clear = try AES.GCM.open(box, using: currentKey(), authenticating: bytes("blob/" + hash))
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            return clear
+        }
+        let old = try get("file-" + hash)
+        guard !old.isEmpty else { return nil }
+        return ((try? object(bytes(old)).s("__u8")) ?? old).un64
+    }
+    func cache(_ hash: String, _ data: Data, limit: Int = 256 * 1_048_576) throws {
+        let box = try AES.GCM.seal(data, using: currentKey(), authenticating: bytes("blob/" + hash))
+        guard let sealed = box.combined else { throw EchoError("Encryption failed") }
+        try sealed.write(to: cacheURL(hash), options: .atomic)
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        var entries = [(URL, Date, Int)]()
+        for file in files where file.pathExtension == "blob" {
+            let info = try file.resourceValues(forKeys: keys)
+            if info.isRegularFile == true {
+                entries.append((file, info.contentModificationDate ?? .distantPast, info.fileSize ?? 0))
+            }
+        }
+        var size = entries.reduce(0) { $0 + $1.2 }
+        if size > limit {
+            for (url, _, bytes) in entries.sorted(by: { $0.1 < $1.1 }) {
+                try fm.removeItem(at: url)
+                size -= bytes
+                if size <= limit { break }
+            }
+        }
+    }
+    func removeCache(_ hash: String) throws {
+        let url = cacheURL(hash)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        try remove("file-" + hash)
     }
     func remove(_ name: String) throws {
         let url = path(for: name)

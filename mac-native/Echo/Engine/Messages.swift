@@ -1,5 +1,7 @@
 import Foundation
 
+struct WaitingForEpoch: Error {}
+
 extension Engine {
     func announce(_ c: Entry) throws {
         if c.creator == c.myPerson && !c.d.j("pic").isEmpty {
@@ -36,6 +38,8 @@ extension Engine {
             if buffer.count < 200 && content.utf8.count < 500000 {
                 buffer.append(["epoch": epoch, "packet": content, "at": now])
                 c.d["future"] = buffer
+            } else {
+                throw WaitingForEpoch()
             }
             return
         }
@@ -116,13 +120,16 @@ extension Engine {
             let refs = Set(m.rows("to").prefix(200).map(\.uid))
             if type == "gone" {
                 try expire(
-                    c, refs.compactMap { uid in
+                    c,
+                    refs.compactMap { uid in
                         guard let id = c.history.key(uid), c.history.ephemeral.contains(id) else { return nil }
                         return try c.history.get(id)
                     }, tell: false)
             } else if !mine && ["r", "d"].contains(m.s("s")) && c.d.s("kind") == "direct" {
                 for uid in refs {
-                    guard let id = c.history.key(uid), var x = try c.history.get(id), x.s("from") == "me" else { continue }
+                    guard let id = c.history.key(uid), var x = try c.history.get(id), x.s("from") == "me" else {
+                        continue
+                    }
                     pending.removeAll { $0.s("chat") == c.id && $0.s("message") == id }
                     if x.s("delivery") != "r" { x["delivery"] = m.s("s") }
                     x["status"] = "sent"

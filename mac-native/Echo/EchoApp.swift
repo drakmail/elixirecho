@@ -28,6 +28,7 @@ enum Panel {
     var error: String?
     var deleting: String?
     var busy = 0
+    var transfers = [String:Int]()
     var drafts: [String: String] = [:]
     private var started = false
     private var engine: Engine?
@@ -37,7 +38,9 @@ enum Panel {
         guard !started else { return }
         started = true
         engine = Engine(root: Assets.root) { [weak self] kind, value in
-            if kind == "state" {
+            if kind == "progress", let cut = value.lastIndex(of:":"),let percent = Int(value[value.index(after:cut)...]) {
+                DispatchQueue.main.async { self?.transfers[String(value[..<cut])] = percent < 0 ? nil : percent }
+            } else if kind == "state" {
                 let result = Result { try JSONDecoder().decode(EchoState.self, from: Data(value.utf8)) }
                 DispatchQueue.main.async {
                     switch result {
@@ -63,9 +66,12 @@ enum Panel {
         begin()
     }
     private func update(_ new: EchoState) {
+        var new = new
+        new.merge(data)
         data = new
         if let selected, let id = new.mapped[selected] {
             self.selected = id
+            run("history",["id":id])
             if let draft = drafts.removeValue(forKey: selected) { drafts[id] = draft }
             if case .share = panel { panel = nil }
         }
@@ -73,7 +79,7 @@ enum Panel {
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
     @discardableResult func perform(_ command: String, _ args: [String: Any] = [:]) async -> String? {
-        do { return try await engine?.command(command, args) } catch {
+        do { return try await engine?.command(command, args) } catch is CancellationError { return nil } catch {
             self.error = error.localizedDescription
             return nil
         }
@@ -89,6 +95,7 @@ enum Panel {
         details = false
         targetMessage = message
         selected = id
+        run("history",["id":id ?? "", "key":message ?? ""])
         section = .chats
         panel = nil
         if let id { run("read", ["id": id]) }

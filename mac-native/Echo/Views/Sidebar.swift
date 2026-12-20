@@ -3,6 +3,7 @@ import SwiftUI
 struct Sidebar: View {
     @Environment(Messenger.self) var model
     @Environment(\.palette) var p
+    @State var matches = [String:[Message]]()
     @State var query = ""
     @State var archived = false
     @FocusState var focused: Bool
@@ -44,7 +45,16 @@ struct Sidebar: View {
                 }.padding(.leading, 14).background(p.input, in: Capsule()).padding(.horizontal, 16).padding(
                     .bottom, 8
                 )
-                .onAppear { focused = true }.onDisappear { query = "" }
+                .task(id:query) {
+                    matches = [:]
+                    let text = query.trimmed
+                    guard !text.isEmpty else { return }
+                    try? await Task.sleep(for:.milliseconds(200))
+                    guard !Task.isCancelled, let raw = await model.perform("search",["text":text]),
+                          !Task.isCancelled else { return }
+                    matches = (try? JSONDecoder().decode([String:[Message]].self, from:Data(raw.utf8))) ?? [:]
+                }
+                .onAppear { focused = true }.onDisappear { query = ""; matches = [:] }
             }
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -68,10 +78,10 @@ struct Sidebar: View {
                     if !query.trimmed.isEmpty {
                         ForEach(model.data.chats) { chat in
                             ForEach(
-                                chat.messages.reversed().filter {
+                                chat.pending ? Array(chat.messages.reversed().filter {
                                     !$0.system && !$0.deleted
                                         && $0.preview.localizedCaseInsensitiveContains(query.trimmed)
-                                }.prefix(50)
+                                }.prefix(50)) : (matches[chat.id] ?? [])
                             ) { msg in
                                 ChatRow(chat: chat, match: msg)
                             }
@@ -193,7 +203,7 @@ struct Ticks: View {
     let message: Message
     @Environment(\.palette) var p
     var body: some View {
-        let waiting = ["sending", "queued", "uploading"].contains(message.status)
+        let waiting = ["sending", "retrying", "queued", "uploading"].contains(message.status)
         Icon(
             message.failed
                 ? "triangle-alert" : waiting ? "clock" : message.delivery != nil ? "check-check" : "check", 16
@@ -217,6 +227,7 @@ extension Date {
 
 struct ContactsView: View {
     @Environment(Messenger.self) var model
+    @State var matches = [String:[Message]]()
     @State var query = ""
     var body: some View {
         ScrollView {

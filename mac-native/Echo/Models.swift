@@ -4,6 +4,13 @@ struct EchoState: Decodable {
     var name: String?
     var avatar: String?
     var chats: [Chat] = []
+    var chatOrder: [String]?
+    mutating func merge(_ previous: EchoState) {
+        guard let chatOrder else { return }
+        var rows = Dictionary(previous.chats.map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
+        for c in chats { rows[c.id] = c }
+        chats = chatOrder.compactMap { rows[$0] } + chats.filter { $0.pending }
+    }
     var mapped: [String: String] = [:]
     var links: [Device] = []
     var posts: [Post] = []
@@ -38,6 +45,8 @@ struct Chat: Decodable, Identifiable {
     let muted, verified, archived, blocked, closed, admin, rename, approval: Bool?
     let people: [Person]?
     let messages: [Message]
+    let older, newer: Bool?
+    let summary: Message?
     let contact: Contact?
     let code: [String]?
     let strict: Privacy?
@@ -45,7 +54,7 @@ struct Chat: Decodable, Identifiable {
     let requests: [JoinRequest]?
     var group: Bool { kind == "group" }
     var pending: Bool { kind == "join" || kind == "invite" }
-    var last: Message? { messages.last(where: { !$0.system }) ?? messages.last }
+    var last: Message? { summary ?? messages.last(where: { !$0.system }) ?? messages.last }
     var date: Date { last?.date ?? Date(milliseconds: created) }
 }
 struct Person: Decodable, Identifiable {

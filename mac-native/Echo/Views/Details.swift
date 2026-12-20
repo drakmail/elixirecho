@@ -233,7 +233,7 @@ struct PostCard: View {
             }
             if let file = post.file { FileView(file: file, id: group.id, key: post.id, post: true) }
             if !post.text.isEmpty { Text(post.text).textSelection(.enabled) }
-            if post.status == "failed" {
+            if post.status == "failed" || post.status == "retrying" {
                 Button(L("Retry", "Повторить")) { model.run("retryPost", args) }.buttonStyle(.link)
             }
             ForEach(post.takes.indices, id: \.self) { i in Hint(post.takes[i]) }

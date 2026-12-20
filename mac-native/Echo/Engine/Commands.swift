@@ -1,7 +1,7 @@
 import Foundation
 
 extension Engine {
-    func execute(_ action: String, _ params: J) throws -> String {
+    func execute(_ action: String, _ params: J, forwarded: J? = nil) throws -> String {
         let id = params.s("id")
         let key = params.s("key")
         let text = params.s("text")
@@ -33,7 +33,7 @@ extension Engine {
             return c.id
         case "delete":
             if let c = try? find(id) {
-                for m in c.messages { try clearFile(m) }
+                for id in c.history.order { if let m = try c.history.get(id) { try clearFile(m) } }
                 chats.removeAll { $0 === c }
             }
             invites.removeAll { $0.id == id || $0.d.s("convId") == id || $0.d.s("groupConvId") == id }
@@ -46,14 +46,14 @@ extension Engine {
             e.d["outbox"] = e.d.rows("outbox") + [queued(text)]
         default:
             let c = try find(id)
-            let index = c.messages.firstIndex { $0.s("id") == key }
-            let m = index.map { c.messages[$0] } ?? J()
+            var m = try c.history.get(key) ?? J()
             let ref = c.ref(m)
             switch action {
             case "acceptShared":
-                guard let index, !m.j("inv").isEmpty else { throw EchoError("Invitation not found") }
+                guard !m.j("inv").isEmpty else { throw EchoError("Invitation not found") }
                 let joined = try accept(m.j("inv"))
-                c.messages[index]["accepted"] = true
+                m["accepted"] = true
+                c.put(m)
                 return joined
             case "groupLink":
                 if !on, let e = shared(c) { return InvitationURL.link(e.inv) }
@@ -106,9 +106,9 @@ extension Engine {
                 if on {
                     try require(m.s("from") == "me")
                     try sendPayload(c, ["t": "del", "to": ref])
-                } else if let index {
+                } else if !m.isEmpty {
                     try clearFile(m)
-                    c.messages.remove(at: index)
+                    c.history.remove(key)
                 }
             case "react":
                 let emoji: Any = m.j("reactions").strings(text).contains(c.myPerson) ? NSNull() as Any : text
@@ -119,25 +119,31 @@ extension Engine {
                 let target = try find(params.s("to"))
                 var payload: J = ["text": m.s("text"), "fw": true]
                 if !m.j("file").isEmpty {
-                    let file = m.j("file")
                     payload["t"] = "file"
-                    payload["file"] = try Media.upload(Media.download(file), file)
+                    guard let uploaded = forwarded else { throw EchoError("Attachment unavailable") }
+                    payload["file"] = uploaded
                 } else if !m.j("loc").isEmpty {
                     payload = payload.plus(m.j("loc"))
                     payload["t"] = "loc"
                 }
                 try sendPayload(target, payload)
             case "retry":
-                guard let index, m.s("from") == "me" else { throw EchoError("Message not found") }
+                guard m.s("from") == "me" else { throw EchoError("Message not found") }
+                if try retryPending(c,key) { return "" }
+                try require(["failed","undelivered"].contains(m.s("status")), "Already sent")
+                if !m.j("eph").isEmpty {
+                    try require(c.d.j("strict").b("active"), "Disappearing messages are off")
+                    m["ts"] = now
+                }
                 var fields = m.only("text", "re", "file", "fw", "id", "ts")
                 if !m.j("file").isEmpty { fields["t"] = "file" }
                 if !m.j("poll").isEmpty {
                     fields = fields.plus(m.j("poll").only("q", "opts", "multi"))
                     fields["t"] = "poll"
                 }
-                c.messages.remove(at: index)
+                c.history.remove(key)
                 do { try sendPayload(c, fields) } catch {
-                    c.messages.insert(m, at: index)
+                    c.put(m)
                     throw error
                 }
             case "schedule":
@@ -168,6 +174,9 @@ extension Engine {
                 }
                 if action == "deletePost" { try sendPayload(c, ["t": "post-del", "to": to]) }
                 if action == "retryPost" {
+                    if try retryPending(c,key) { return "" }
+                    try require(p.b("mine") && p.s("status") == "failed", "Already sent")
+                    c.posts[i]["status"] = "sending"
                     try sendPayload(
                         c,
                         p.only("text", "ts", "file").plus([
@@ -191,7 +200,8 @@ extension Engine {
         guard !items.isEmpty else { return }
         for x in items { try clearFile(x) }
         let ids = Set(items.map { $0.s("id") })
-        c.messages.removeAll { ids.contains($0.s("id")) }
+        for id in ids { c.history.remove(id) }
+        pending.removeAll { $0.s("chat") == c.id && ids.contains($0.s("message")) }
         if tell && !c.closed { try sendPayload(c, ["t": "gone", "to": items.map(c.ref)]) }
         c.d["rotated"] = 1
     }
@@ -220,17 +230,9 @@ extension Engine {
         c.group = st
         return true
     }
-    func tick() throws {
-        var dirty = false
+    func tick() throws -> Bool {
         let time = now
-        for (i, item) in pending.enumerated() where item.i("at") < time - 10000 && !item.b("failed") {
-            status(item, "failed")
-            pending[i]["failed"] = true
-            dirty = true
-        }
-        pending.removeAll { item in
-            item.i("at") < time - (item.j("event").i("kind") == 21445 ? 10000 : 2_592_000_000)
-        }
+        var dirty = try expireJobs(time)
         let old = peeks.count
         peeks = peeks.filter { $0.value.d.i("created") > time - 600000 }
         if old != peeks.count { subscribe() }
@@ -240,14 +242,15 @@ extension Engine {
                 dirty = true
             }
             if purgeKeys(c, time) { dirty = true }
-            for (i, m) in c.messages.enumerated()
-            where m.s("from") == "me" && m.s("status") == "sent" && m.s("delivery").isEmpty && !m.j("eph").isEmpty
+            let ephemeral = try c.history.ephemeral.compactMap { try c.history.get($0) }
+            for var m in ephemeral where m.s("from") == "me" && m.s("status") == "sent" && m.s("delivery").isEmpty && !m.j("eph").isEmpty
                 && m.j("eph").i("at") < time - 20000
             {
-                c.messages[i]["status"] = "undelivered"
+                m["status"] = "undelivered"
+                c.put(m)
                 dirty = true
             }
-            let due = c.messages.filter { x in
+            let due = ephemeral.filter { x in
                 let e = x.j("eph")
                 guard !e.isEmpty else { return false }
                 return e.i("seen") > 0
@@ -274,6 +277,6 @@ extension Engine {
             }
         }
         for l in links where l.d.b("confirmed") && l.d.i("retryAfter") < time { try share(l) }
-        if dirty { try flush() }
+        return dirty
     }
 }

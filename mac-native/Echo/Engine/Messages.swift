@@ -70,7 +70,7 @@ extension Engine {
         let text = String(m.s("text").prefix(4000))
         switch type {
         case "", "file", "poll", "card", "group-invite", "pay", "loc":
-            if c.messages.contains(where: { $0.s("uid") == uid || c.ref($0).uid == uid }) { return }
+            if c.history.key(uid) != nil { return }
             var item: J = [
                 "id": local ? id : uid, "uid": uid, "ts": ts, "from": mine ? "me" : "peer", "text": text,
                 "fw": m.b("fw"), "sender": sender.s("name"),
@@ -103,31 +103,33 @@ extension Engine {
             case "loc": item["loc"] = m.only("lat", "lon")
             default: if text.isEmpty { return }
             }
-            c.messages.append(item)
-            c.messages.sort { $0.i("ts") < $1.i("ts") }
+            c.put(item)
             try replayEarly(c, uid)
-            if !mine, c.messages.contains(where: { $0.s("uid") == uid && !$0.b("deleted") }) {
+            if !mine, let current = try c.history.get(item.s("id")), !current.b("deleted") {
                 c.d["unread"] = c.d.i("unread") + 1
                 if c.d.s("kind") == "direct" {
                     try sendPayload(c, ["t": "rcpt", "s": "d", "to": [["k": key, "i": id]]])
                 }
-                if !c.muted { event("incoming", c.id) }
+                if !c.muted { afterCommit.append { [event] in event("incoming", c.id) } }
             }
         case "rcpt", "gone":
             let refs = Set(m.rows("to").prefix(200).map(\.uid))
             if type == "gone" {
                 try expire(
-                    c, c.messages.filter { !$0.j("eph").isEmpty && refs.contains(c.ref($0).uid) }, tell: false)
+                    c, refs.compactMap { uid in
+                        guard let id = c.history.key(uid), c.history.ephemeral.contains(id) else { return nil }
+                        return try c.history.get(id)
+                    }, tell: false)
             } else if !mine && ["r", "d"].contains(m.s("s")) && c.d.s("kind") == "direct" {
-                for i in c.messages.indices {
-                    var x = c.messages[i]
-                    if x.s("from") != "me" || !refs.contains(c.ref(x).uid) { continue }
+                for uid in refs {
+                    guard let id = c.history.key(uid), var x = try c.history.get(id), x.s("from") == "me" else { continue }
+                    pending.removeAll { $0.s("chat") == c.id && $0.s("message") == id }
                     if x.s("delivery") != "r" { x["delivery"] = m.s("s") }
-                    if x.s("status") == "undelivered" { x["status"] = "sent" }
+                    x["status"] = "sent"
                     if !x.j("eph").isEmpty && m.s("s") == "r" && x.j("eph")["seen"] == nil {
                         x["eph"] = x.j("eph").plus(["seen": now])
                     }
-                    c.messages[i] = x
+                    c.put(x)
                 }
             }
         case "push":
@@ -164,11 +166,10 @@ extension Engine {
         case "dm-invite": try privateInvite(c, sender, m)
         case "rejoin": try rejoin(c, sender, m)
         case "edit", "del", "react", "vote", "poll-close":
-            guard let i = c.messages.firstIndex(where: { c.ref($0).uid == to.uid }) else {
+            guard let id = c.history.key(to.uid), var x = try c.history.get(id) else {
                 if !replay { keepEarly(c, sender, m) }
                 return
             }
-            var x = c.messages[i]
             guard !x.b("deleted"), x.s("kind") != "system" else { return }
             let author =
                 to.s("k") == key || c.members.contains { $0.s("key") == to.s("k") && $0.s("person") == person }
@@ -202,7 +203,7 @@ extension Engine {
                 x["poll"] = poll
             default: return
             }
-            c.messages[i] = x
+            c.put(x)
         default: break
         }
     }
@@ -256,11 +257,11 @@ extension Engine {
     }
     func read(_ c: Entry) throws {
         var refs = [J]()
-        for i in c.messages.indices where c.messages[i].s("from") == "peer" && c.messages[i].s("acked") != "r" {
-            var m = c.messages[i]
+        for id in c.history.unread {
+            guard var m = try c.history.get(id) else { continue }
             if !m.j("eph").isEmpty { m["eph"] = m.j("eph").plus(["seen": now]) }
             m["acked"] = "r"
-            c.messages[i] = m
+            c.put(m)
             refs.append(c.ref(m))
         }
         c.d["unread"] = 0

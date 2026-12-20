@@ -174,13 +174,13 @@ extension Engine {
         else { return }
         let info = bytes("oc/v1/dm-invite|" + g.gid.hex + "|" + sender.s("key") + "|" + c.mine)
         let uid = sender.s("key") + ":dm" + body.s("i")
-        guard !c.messages.contains(where: { $0.s("id") == uid }) else { return }
+        guard !c.history.contains(uid) else { return }
         guard let inv = try? object(g.suite.unwrap(priv, info, box.bin("e"), box.bin("c"))).j("inv") else {
             try sendPayload(c, ["t": "dm-stale", "to": sender.s("person"), "i": body.s("i")])
             return
         }
         try InvitationURL.validate(inv)
-        c.messages.append([
+        c.put([
             "from": "peer", "kind": "dm-invite", "id": uid, "uid": uid, "sender": sender.s("name"), "inv": inv,
             "ts": now,
         ])

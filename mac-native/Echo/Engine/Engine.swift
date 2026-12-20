@@ -12,13 +12,25 @@ final class Engine: @unchecked Sendable {
     var connected = Set<Int>(), connecting = Set<Int>(), failures = [Int: Int]()
     var subscriptions = [String]()
     var seen = Set<String>(), ordered = [String]()
-    var pending = [J](), outgoing = [J]()
+    var pending = [J](), inbox = [J]()
+    var store: Store?
+    var savedChats = Set<String>(), savedJobs = Set<String>()
+    var afterCommit = [() -> Void]()
+    var retry = [String:Retry]()
+    var inFlight = Set<String>()
+    var fileTasks = [String:UUID]()
+    var transferTasks = [UUID:Task<Void,Never>]()
+    var changedViews = Set<String>()
+    var windowChat = "", windowAnchor = ""
+    var windowSize = 80
+    var deferredIDs = Set<String>()
+    var rejected = Set<String>()
     var received = [J](), blobTimes = [Int]()
     var relaying = false
     var timer: DispatchSourceTimer?
     var uploads = Set<String>()
     var lastWake = [String: Int]()
-    let transfers = DispatchQueue(label: "org.elixirecho.transfers", qos: .utility)
+
     init(root: URL, vault: Vault = Vault(), event: @escaping (String, String) -> Void) {
         self.vault = vault
         self.event = event
@@ -34,6 +46,9 @@ final class Engine: @unchecked Sendable {
             stopped = true
             timer?.cancel()
             transport.stop()
+            for task in transferTasks.values { task.cancel() }
+            store = nil
+            vault.release()
         }
     }
     func command(_ action: String, _ params: J = [:]) async throws -> String {
@@ -42,6 +57,7 @@ final class Engine: @unchecked Sendable {
                 do {
                     try require(!stopped, "Closed")
                     if action == "start" || action == "unlock" {
+                        try vault.acquire()
                         if action == "start" {
                             russian = params.b("ru")
                             if vault.protected {
@@ -57,21 +73,30 @@ final class Engine: @unchecked Sendable {
                     }
                     if action == "language" {
                         russian = params.b("on")
+                        changedViews = Set(chats.map(\.id))
                         snapshot()
                         continuation.resume(returning: "")
                         return
                     }
                     try require(ready, "Locked")
+                    if action == "cancelTransfer" {
+                        if let id = fileTasks[params.s("id")] { transferTasks[id]?.cancel() }
+                        continuation.resume(returning:"")
+                        return
+                    }
                     if action == "peek" {
                         try peek(params.s("text"), continuation)
                         return
                     }
-                    if ["sendFile", "download"].contains(action) {
+                    if ["history","search"].contains(action) {
+                        continuation.resume(returning:try browse(action,params))
+                        return
+                    }
+                    if ["sendFile", "download"].contains(action) || (action == "forward" && (try? find(params.s("id")).history.get(params.s("key"))?.j("file").isEmpty) == false) {
                         try transfer(action, params, continuation)
                         return
                     }
-                    let result = try execute(action, params)
-                    try flush()
+                    let result = try transaction { try execute(action, params) }
                     continuation.resume(returning: result)
                 } catch { continuation.resume(throwing: error) }
             }
@@ -79,48 +104,22 @@ final class Engine: @unchecked Sendable {
     }
     private func start() throws {
         guard !ready else { return }
-        let saved = try vault.get("swift-v1")
-        let state: J
-        if saved.isEmpty {
-            var imported = J()
-            for key in ["me", "prefs", "convs", "invites", "joins", "links", "addressBook", "seen"] {
-                let value = try vault.get(key)
-                if !value.isEmpty {
-                    imported[key] = try JSONSerialization.jsonObject(with: bytes(value), options: .fragmentsAllowed)
-                }
-            }
-            state = imported
-        } else {
-            state = try object(bytes(saved))
-        }
-        me = state.j("me")
-        prefs = state.j("prefs")
-        book = state.rows("addressBook")
-        chats = state.rows("convs").map(Entry.init)
-        for c in chats { try c.restore() }
-        invites = state.rows("invites").map(Entry.init)
-        joins = state.rows("joins").map(Entry.init)
-        links = state.rows("links").map(Entry.init)
-        ordered = state.strings("seen")
-        seen = Set(ordered)
-        for c in chats {
-            for i in c.messages.indices
-            where c.messages[i].s("status") == "sending" && !c.messages[i].j("eph").isEmpty {
-                c.messages[i]["status"] = "undelivered"
-            }
-        }
-        pending = state.rows("pending").filter {
-            $0.j("event").i("kind") != 21445 && $0.i("at") > now - 2_592_000_000
-        }
+        try loadProfile()
+        deferredIDs = Set(inbox.map { $0.s("id") })
         transport.emit = { [weak self] type, i, value in self?.relay(type, i, value) }
+        changedViews = Set(chats.map(\.id))
         ready = true
-        try flush()
+        subscribe()
+        snapshot()
+        pump()
         wake()
         let timer = DispatchSource.makeTimerSource(queue: transport.queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            do { try tick() } catch { report(error) }
+            do { try transaction({ try self.tick() }, saveIf: { $0 }) } catch { report(error) }
+            pump()
+            drain()
         }
         self.timer = timer
         timer.resume()
@@ -130,22 +129,6 @@ final class Engine: @unchecked Sendable {
         guard seen.insert(id).inserted else { return }
         ordered.append(id)
         if ordered.count > 5000 { seen.remove(ordered.removeFirst()) }
-    }
-    func flush() throws {
-        guard ready && !stopped else { return }
-        let state: J = [
-            "me": me, "prefs": prefs, "convs": try chats.map { try $0.archive() }, "invites": invites.map(\.d),
-            "joins": joins.map(\.d), "links": links.map(\.d), "addressBook": book, "seen": ordered,
-            "pending": pending.filter { $0.j("event").i("kind") != 21445 },
-        ]
-        // A single atomic write includes the outbox and the advanced sender
-        // ratchets. No frame can leave this process before the write succeeds.
-        try vault.set("swift-v1", value: json(state).string)
-        subscribe()
-        let batch = outgoing
-        outgoing = []
-        for item in batch { broadcast(item) }
-        snapshot()
     }
     func credential(_ extra: J = [:]) throws -> B {
         var identity: J = ["n": me.s("name"), "d": newID()]
@@ -159,6 +142,7 @@ final class Engine: @unchecked Sendable {
                 "relays": Self.relays,
             ].plus(fields))
         c.install(state)
+        c.importMessages()
         chats.append(c)
         return c
     }

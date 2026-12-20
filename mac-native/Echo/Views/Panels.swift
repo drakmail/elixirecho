@@ -183,9 +183,7 @@ struct GroupForm: View {
         model.run("group", ["text": String(name.trimmed.prefix(60)), "avatar": avatar, "members": Array(selected)])
         { id in
             if share {
-                model.selected = id
-                model.section = .chats
-                model.details = false
+                model.open(id)
                 model.run("groupLink", ["id": id]) { model.panel = .share($0) }
             } else {
                 model.open(id)

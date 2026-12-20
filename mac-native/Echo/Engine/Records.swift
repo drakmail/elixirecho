@@ -85,8 +85,10 @@ extension MLS {
 // Local records preserve Echo's wire field names for archive and device transfers.
 // MLS secrets never enter presentation data.
 final class Entry {
-    var d: J
-    var group: MLS?
+    var dirty = true
+    var d: J { didSet { dirty = true } }
+    var group: MLS? { didSet { dirty = true } }
+    let history = History()
     init(_ fields: J) { d = fields }
     var id: String { d.s("id") }
     var tag: String { d.s("tag") }
@@ -96,10 +98,6 @@ final class Entry {
     var mine: String { group?.own.key.short ?? "" }
     var members: [J] { d.rows("roster") }
     var creator: String { members.first { $0.i("index") == d.i("admin") }?.s("person") ?? "" }
-    var messages: [J] {
-        get { d.rows("messages") }
-        set { d["messages"] = newValue }
-    }
     var posts: [J] {
         get { d.rows("posts") }
         set { d["posts"] = newValue }
@@ -141,6 +139,6 @@ final class Entry {
         return ["k": m.s("vk", mine), "i": m.s("id")]
     }
     func system(_ key: String, _ params: J = [:]) {
-        messages.append(["kind": "system", "key": key, "params": params, "id": newID(), "ts": now])
+        put(["kind": "system", "key": key, "params": params, "id": newID(), "ts": now])
     }
 }

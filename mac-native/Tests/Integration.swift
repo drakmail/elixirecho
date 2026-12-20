@@ -12,10 +12,10 @@ final class Peer {
             [weak self] type, value in
             if type == "state" {
                 do {
-                    let new = try JSONDecoder().decode(EchoState.self, from: Data(value.utf8))
-                    self?.lock.withLock { self?.latest = new }
+                    var new = try JSONDecoder().decode(EchoState.self, from: Data(value.utf8))
+                    self?.lock.withLock { new.merge(self?.latest ?? EchoState()); self?.latest = new }
                 } catch { fatalError(String(describing: error)) }
-            } else if type != "incoming" {
+            } else if type != "incoming" && type != "progress" {
                 fatalError("Unexpected protocol event (\(type)): \(value)")
             }
         }
@@ -146,6 +146,7 @@ final class Peer {
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: dir) }
         let key = SymmetricKey(size: .bits256)
+        try await Reliability.check()
         try await checkInvitations()
         try await checkReverse()
         let a = Peer(directory: dir, key: key)
@@ -167,6 +168,7 @@ final class Peer {
         defer { if peer.isRunning { peer.terminate() } }
         try await a.wait("peer") { $0.chat(invite)?.last?.text == "Hello from upstream" }
         let chat = a.state.chat(invite)!
+        _ = try await run("history",["id":chat.id])
         _ = try await run("send", ["id": chat.id, "text": "Reply from macOS"])
         try await a.wait("safety code") { $0.chat(invite)?.last?.text == chat.code!.joined() }
         try await a.wait("reaction") {
@@ -214,6 +216,7 @@ final class Peer {
         let start = try await restored.engine.command("start")
         precondition(start == "locked")
         _ = try await restored.engine.command("unlock", ["text": "A тестовый пароль!"])
+        _ = try await restored.engine.command("history",["id":chat.id])
         precondition(
             restored.state.chat(chat.id)?.messages.contains(where: { $0.text == "Voted" }) == true
                 && restored.state.posts.count == 1)

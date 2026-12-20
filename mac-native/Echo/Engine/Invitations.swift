@@ -179,7 +179,7 @@ extension Engine {
             j.d["kpHash"] = local.message.sha.hex
             try publish(tag, secret.envelope("join", ["n": me.s("name"), "kp": local.message.b64]))
         }
-        if !h.j("w").isEmpty { Wake.send(h.j("w"), ttl: 604800) }
+        if !h.j("w").isEmpty { afterCommit.append { Wake.send(h.j("w"), ttl: 604800) } }
         joins.append(j)
         peeks[helloTag] = nil
         return j.d.s("convId", j.id)
@@ -191,7 +191,7 @@ extension Engine {
         let h = j.d.j("hello")
         let m = h.j("m")
         if !m.s("text").isEmpty && !m.s("id").isEmpty {
-            c.messages.append(
+            c.put(
                 m.only("id", "text", "ts").plus([
                     "from": "peer", "sender": h.s("n").cleanName, "via": "link", "vk": pub.short,
                 ]))

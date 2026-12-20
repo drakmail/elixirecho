@@ -2,6 +2,7 @@
 const store = new Map();
 Deno.serve({ hostname: "127.0.0.1", port: 17778 }, async (req) => {
   const path = new URL(req.url).pathname;
+  if (path === "/slow") await new Promise((resolve) => setTimeout(resolve, 800));
   if (path === "/upload" && req.method === "PUT") {
     const data = new Uint8Array(await req.arrayBuffer());
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data)).toHex();

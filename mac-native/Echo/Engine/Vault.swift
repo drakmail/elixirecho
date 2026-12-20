@@ -1,6 +1,7 @@
 import CommonCrypto
 import CryptoKit
 import Foundation
+import Darwin
 import Security
 
 /// Called exclusively on the protocol queue. The record name is authenticated with its contents.
@@ -17,6 +18,30 @@ final class Vault {
     ) {
         self.directory = directory
         self.deviceKey = deviceKey
+    }
+
+    private var lockFD: Int32 = -1
+
+    func acquire() throws {
+        guard lockFD < 0 else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+        let fd = open(directory.appendingPathComponent(".profile.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw EchoError("Cannot open profile lock") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw EchoError("Echo profile already in use")
+        }
+        lockFD = fd
+    }
+    func release() {
+        key = nil
+        if lockFD >= 0 { close(lockFD); lockFD = -1 }
+    }
+    deinit { release() }
+    func storageKey() throws -> SymmetricKey {
+        try require(lockFD >= 0, "Profile not locked")
+        return try currentKey()
     }
 
     private static func keychainKey() throws -> SymmetricKey {
@@ -77,7 +102,7 @@ final class Vault {
                 attributes: [.posixPermissions: 0o700])
             guard
                 try FileManager.default.contentsOfDirectory(atPath: directory.path).allSatisfy({
-                    !$0.hasSuffix(".echo")
+                    !$0.hasSuffix(".echo") && $0 != "history.sqlite"
                 })
             else { throw EchoError("Missing vault key") }
             raw = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }

@@ -59,7 +59,7 @@ extension Engine {
         if let buttons = m["buttons"] as? [[String]], !buttons.isEmpty {
             view["buttons"] = buttons.filter { $0.count == 2 }
         }
-        if let c, !m.j("re").isEmpty, let ref = c.messages.first(where: { c.ref($0).uid == m.j("re").uid }) {
+        if let c, !m.j("re").isEmpty, let id = c.history.key(m.j("re").uid), let ref = try? c.history.get(id) {
             view["quote"] = preview(ref)
         }
         let reactions = m.j("reactions")
@@ -84,7 +84,39 @@ extension Engine {
         return view
     }
     func shared(_ c: Entry) -> Entry? { invites.first { $0.d.b("shared") && $0.d.s("groupConvId") == c.id } }
-    private func chatView(_ c: Entry) -> J {
+    func browse(_ action:String,_ params:J) throws -> String {
+        if action == "search" {
+            let text = params.s("text").trimmed
+            var results = J()
+            if !text.isEmpty {
+                for c in chats {
+                    let rows = try c.history.search(text) { m in
+                        m.j("poll")["q"] as? String ?? m.j("file")["name"] as? String ?? preview(m)
+                    }
+                    if !rows.isEmpty { results[c.id] = rows.map { messageView($0,c) } }
+                }
+            }
+            return try json(results).string
+        }
+        changedViews.insert(windowChat)
+        windowChat = params.s("id")
+        windowAnchor = ""
+        if let c = chats.first(where: { $0.id == windowChat }) {
+            let order = c.history.order
+            let key = params.s("key")
+            let target = c.history.key(key) ?? key
+            if !key.isEmpty, let at = order.firstIndex(of:target) {
+                let offset = params.s("direction") == "older" ? 1 - windowSize :
+                    params.s("direction") == "newer" ? 0 : -windowSize/2
+                let start = max(0,at + offset)
+                if start + windowSize < order.count { windowAnchor = order[start] }
+            }
+        }
+        changedViews.insert(windowChat)
+        snapshot()
+        return ""
+    }
+    private func chatView(_ c: Entry) throws -> J {
         let group = c.d.s("kind") == "group"
         var people = [J]()
         var ids = Set<String>()
@@ -101,6 +133,13 @@ extension Engine {
             p["avatar"] = picture(profile.isEmpty ? ["a": row.s("avatar")] : profile)
             people.append(p)
         }
+        let order = c.history.order
+        let active = windowChat == c.id
+        let size = active ? windowSize : 1
+        let offset = active && !windowAnchor.isEmpty ? order.firstIndex(of:windowAnchor) : nil
+        let start = offset ?? max(0,order.count-size)
+        let page = order.dropFirst(start).prefix(size)
+        let latest = try c.history.latest.flatMap { try c.history.get($0) }
         var view: J = [
             "id": c.id, "kind": c.d.s("kind"), "title": c.title, "created": c.d.i("created"), "tag": c.tag,
             "unread": c.d.i("unread"),
@@ -108,8 +147,10 @@ extension Engine {
             "blocked": c.d.b("blocked"), "closed": c.closed,
             "admin": c.admin, "rename": !group || c.myPerson == c.creator, "people": people,
             "code": c.d.strings("codeEmoji"), "scheduled": c.d.rows("scheduled"),
-            "messages": c.messages.map { messageView($0, c) },
+            "messages": try page.compactMap { try c.history.get($0) }.map { messageView($0,c) },
+            "older": start > 0, "newer":start + size < order.count,
         ]
+        if let latest, latest.s("id") != page.last { view["summary"] = messageView(latest,c) }
         view["avatar"] = group ? picture(c.d.j("pic")) : people.first { !$0.b("me") }?["avatar"] as? String
         view["strict"] = c.d["strict"]
         view["hue"] = prefs.j("hues")[c.id]
@@ -135,7 +176,9 @@ extension Engine {
     }
     func snapshot() {
         guard ready && !stopped else { return }
-        var views = chats.map(chatView)
+        var views:[J]
+        do { views = try chats.filter { changedViews.contains($0.id) }.map(chatView) }
+        catch { report(error); return }
         var mapped = [String: String]()
         for x in invites + joins {
             if !x.d.s("convId").isEmpty {
@@ -179,12 +222,12 @@ extension Engine {
             ["url": $1, "state": connected.contains($0) ? "open" : connecting.contains($0) ? "connecting" : "idle"]
         }
         var ui: J = [
-            "chats": views, "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
+            "chats": views, "chatOrder": chats.map(\.id), "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
             "pass": vault.protected, "book": book,
             "receipts": prefs["readReceipts"] as? Bool != false, "relays": relays,
         ]
         ui["name"] = me["name"]
         ui["avatar"] = picture(["d": me.s("photo"), "a": me.s("avatar")])
-        do { event("state", try json(ui).string) } catch { report(error) }
+        do { event("state", try json(ui).string); changedViews.removeAll() } catch { report(error) }
     }
 }

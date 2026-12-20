@@ -69,7 +69,7 @@ extension Engine {
             var e = c.d.only(
                 "tag", "name", "nameV", "kind", "pic", "peerName", "label", "role", "verified", "code", "relays",
                 "posts")
-            e["messages"] = c.messages.filter { $0.j("eph").isEmpty }.map { $0.filter { $0.key != "evt" } }
+            e["messages"] = try c.history.order.compactMap { try c.history.get($0) }.filter { $0.j("eph").isEmpty }.map { $0.filter { $0.key != "evt" } }
             entries.append(
                 e.plus([
                     "groupId": st.gid.hex, "creator": admin.key.hex, "kp": local.packet.raw.b64,
@@ -87,21 +87,21 @@ extension Engine {
         guard !entries.isEmpty else { return }
         let data = try json(["v": 1, "convs": entries] as J)
         let jobs = requests
-        uploads.insert(l.id)
-        transfers.async { [self] in
-            let result = Result { try Media.upload(data, ["name": "archive"]) }
-            transport.queue.async { [self] in
+        afterCommit.append { [self] in
+            guard uploads.insert(l.id).inserted else { return }
+            transferTask({ try await Media.upload(data,["name":"archive"]) }) { [self] result in
                 uploads.remove(l.id)
                 guard !stopped, links.contains(where: { $0 === l }) else { return }
                 do {
                     let meta = try result.get()
+                    try transaction {
                     try linkSend(l, ["t": "share", "a": meta, "n": jobs.count])
                     for (c, body) in jobs where chats.contains(where: { $0 === c }) && !c.closed {
                         try request(c, body)
                         l.d["devices"] = l.d.j("devices").plus([c.id: body.s("key")])
                         l.d["shared"] = l.d.strings("shared") + [c.id]
                     }
-                    try flush()
+                    }
                 } catch {
                     l.d["retryAfter"] = now + 60000
                     report(error)
@@ -155,7 +155,10 @@ extension Engine {
             prefs["bookFrom"] = nil
         }
         guard ["share", "book"].contains(type) else { return }
-        let archive = try object(Media.download(body.j("a")))
+        try Media.validate(body.j("a"))
+        inbox.append(["token":newID(),"archive":body.j("a"),"type":type,"link":l.id])
+    }
+    func installArchive(_ l:Entry,_ type:String,_ archive:J) throws {
         if type == "book" {
             book = archive.rows("book").map {
                 [
@@ -213,6 +216,7 @@ extension Engine {
             }
         }
         if !l.d.bin("key").isEmpty { try linkSend(l, ["t": "unlinked"]) }
+        inbox.removeAll { $0.s("link") == l.id }
         links.removeAll { $0 === l }
     }
 }

@@ -61,6 +61,10 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
+                        if chat.older == true, let first = chat.messages.first {
+                            Button(L("Earlier messages","Предыдущие сообщения")) { page("older",first) }
+                                .buttonStyle(.link).padding(8)
+                        }
                         ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, m in
                             let prev = index > 0 ? chat.messages[index - 1] : nil
                             let next = index + 1 < chat.messages.count ? chat.messages[index + 1] : nil
@@ -91,6 +95,12 @@ struct ChatView: View {
                                     highlight == m.id ? p.soft.opacity(0.55) : .clear,
                                     in: RoundedRectangle(cornerRadius: 16))
                             }
+                        }
+                        if chat.newer == true, let last = chat.messages.last {
+                            HStack {
+                                Button(L("Newer messages","Следующие сообщения")) { page("newer",last) }
+                                Button(L("Latest","К последним")) { model.open(chat.id) }
+                            }.buttonStyle(.link).padding(8)
                         }
                         ForEach(chat.scheduled ?? []) { item in
                             HStack {
@@ -132,21 +142,27 @@ struct ChatView: View {
                             }.buttonStyle(.plain).padding()
                         }
                     }
-                    .task(id: model.targetMessage) {
+                    .task(id: chat.messages.contains { $0.id == model.targetMessage } ? model.targetMessage : nil) {
                         await Task.yield()
-                        if let id = model.targetMessage {
+                        if let id = model.targetMessage, chat.messages.contains(where: { $0.id == id }) {
                             proxy.scrollTo(id, anchor: .center)
                             highlight = id
                             try? await Task.sleep(for: .seconds(2))
-                            highlight = nil
+                            if !Task.isCancelled { highlight = nil }
                         } else {
                             proxy.scrollTo("end", anchor: .bottom)
                         }
                     }
                     .onChange(of: chat.messages.last?.id) { _, _ in
-                        if atEnd || chat.messages.last?.mine == true { proxy.scrollTo("end", anchor: .bottom) }
+                        if model.targetMessage == nil && (atEnd || chat.messages.last?.mine == true) { proxy.scrollTo("end", anchor: .bottom) }
                     }
                     .onChange(of: chat.scheduled?.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            }
+            if let percent = model.transfers[chat.id] {
+                HStack {
+                    ProgressView(value:Double(percent),total:100)
+                    Button(L("Cancel","Отменить")) { model.run("cancelTransfer",["id":chat.id]) }
+                }.padding(.horizontal,24)
             }
             if chat.blocked == true {
                 Button(L("Unblock", "Разблокировать")) { model.run("block", ["id": chat.id, "on": false]) }
@@ -162,8 +178,12 @@ struct ChatView: View {
         .onChange(of: phase) { _, _ in markRead() }
         .onChange(of: model.panel == nil) { _, _ in markRead() }
     }
+    func page(_ direction:String,_ message:Message) {
+        model.targetMessage = message.id
+        model.run("history",["id":chat.id,"direction":direction,"key":message.key])
+    }
     func markRead() {
-        if phase == .active && model.panel == nil && !chat.pending { model.run("read", ["id": chat.id]) }
+        if phase == .active && model.panel == nil && !chat.pending && chat.newer != true { model.run("read", ["id": chat.id]) }
     }
     func together(_ a: Message?, _ b: Message?) -> Bool {
         guard let a, let b, !a.system, !b.system else { return false }
@@ -213,13 +233,11 @@ struct Bubble: View {
                         }
                     }
                 }
-                if m.failed {
-                    if m.poll == nil {
-                        Button(L("Not sent, tap to retry", "Не отправлено. Повторить")) { model.run("retry", args) }
-                            .buttonStyle(.plain).font(.fig(13, 500)).foregroundStyle(p["danger"])
-                    } else {
-                        Text(L("Not sent", "Не отправлено")).font(.fig(13)).foregroundStyle(p["danger"])
-                    }
+                if m.failed || m.status == "retrying" {
+                    Button(m.failed ? L("Not sent, tap to retry","Не отправлено. Повторить")
+                        : L("Waiting for relay. Retry now","Ждём подтверждения. Повторить сейчас")) {
+                        model.run("retry",args)
+                    }.buttonStyle(.plain).font(.fig(13,500)).foregroundStyle(m.failed ? p["danger"] : p.muted)
                 }
             }.frame(maxWidth: 555, alignment: m.mine ? .trailing : .leading)
             if !m.mine { Spacer(minLength: 78) }

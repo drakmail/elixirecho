@@ -1,0 +1,27 @@
+- name: Reload SSH
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+
+- name: Restart coturn
+  ansible.builtin.systemd_service:
+    name: coturn
+    state: restarted
+    daemon_reload: true
+
+- name: Restart the issuer
+  ansible.builtin.systemd_service:
+    name: echo-turn-issuer
+    state: restarted
+    daemon_reload: true
+
+- name: Restart the guard
+  ansible.builtin.systemd_service:
+    name: echo-turn-guard.timer
+    state: restarted
+    daemon_reload: true
+
+- name: Reload nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded

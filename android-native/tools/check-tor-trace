@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Check a disposable emulator's LiveTorTest pcap for cleartext destinations.
+
+This deliberately prints no network addresses or other traffic. It is a
+regression check for visible hostnames, not a proof of anonymity.
+"""
+
+import re
+import struct
+import sys
+from pathlib import Path
+
+source = Path(__file__).resolve().parents[1] / "app/src/main/java/org/echolinux/android/Wire.kt"
+match = re.search(r"val\s+relays\s*=\s*listOf\(([^)]*)\)", source.read_text())
+if not match:
+    raise SystemExit("Could not parse relay list")
+relays = match.group(1)
+names = re.findall(r'"([a-z0-9.-]+)"', relays) + ["check.torproject.org"]
+if len(names) < 2:
+    raise SystemExit("No relay list")
+path = Path(sys.argv[1])
+if path.stat().st_size > 128 * 1024 * 1024:
+    raise SystemExit("Use only the short LiveTorTest capture")
+data = path.read_bytes()
+if data[:4] != b"\xd4\xc3\xb2\xa1":
+    raise SystemExit("Expected classic Android emulator PCAP")
+pos = 24
+count = 0
+while pos + 16 <= len(data):
+    size = struct.unpack_from("<I", data, pos + 8)[0]
+    pos += size + 16
+    count += 1
+if pos != len(data) or count < 10:
+    raise SystemExit("Incomplete or empty capture")
+data = data.lower()
+for name in names:
+    labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split(".")) + b"\0"
+    if name.encode() in data or labels in data:
+        raise SystemExit("Found a test hostname in plaintext or DNS label format")
+print(f"Checked {count} packets for {len(names)} test hostnames. No cleartext match.")

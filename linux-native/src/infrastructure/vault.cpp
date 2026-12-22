@@ -1,0 +1,176 @@
+#include "vault.h"
+#include "application/actions.h"
+#include "protocol/crypto.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <openssl/crypto.h>
+#include <unistd.h>
+
+namespace echo {
+namespace {
+const QByteArray magic = "ECHOQT\x01";
+constexpr int SaltSize = 16;
+constexpr int NonceSize = 12;
+constexpr int TagSize = 16;
+constexpr qint64 MaxProfileBytes = 256 * 1024 * 1024;
+const qsizetype headerSize = magic.size() + 1 + SaltSize;
+const auto privateFile = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+
+void privateDirectory(const QString &path) {
+    ensure(!path.isEmpty() && QDir::isAbsolutePath(path) && path != "/", "storage");
+    const QFileInfo info(path);
+    ensure(!info.isSymLink(), "storage");
+    if (!info.exists())
+        ensure(QDir().mkpath(path), "storage");
+    const QFileInfo created(path);
+    ensure(created.isDir() && created.ownerId() == geteuid() &&
+               QFile::setPermissions(path, privateFile | QFileDevice::ExeOwner),
+           "storage");
+}
+
+QByteArray read(const QString &path, qint64 limit, qint64 min) {
+    QFile f(path);
+    const QFileInfo info(f);
+    ensure(info.isFile() && !info.isSymLink() && info.ownerId() == geteuid() && f.open(QIODevice::ReadOnly) &&
+               f.size() >= min && f.size() <= limit,
+           "storage");
+    auto data = f.read(limit);
+    ensure(data.size() == f.size(), "storage");
+    return data;
+}
+
+void atomicWrite(const QString &path, const QByteArray &contents) {
+    ensure(!QFileInfo(path).isSymLink(), "storage");
+    QSaveFile f(path);
+    f.setDirectWriteFallback(false);
+    ensure(f.open(QIODevice::WriteOnly) && f.setPermissions(privateFile) &&
+               f.write(contents) == contents.size() && f.commit(),
+           "storage");
+}
+
+bool protectedMode(const QByteArray &header) {
+    if (header.size() != headerSize || !header.startsWith(magic))
+        throw ActionError("corrupt");
+    const auto mode = header.at(magic.size());
+    ensure(mode == 0 || mode == 1, "corrupt");
+    return mode == 1;
+}
+
+QByteArray makeHeader(bool pass) {
+    return magic + char(pass) + crypto::random(SaltSize);
+}
+
+void clear(QByteArray &b) {
+    if (!b.isEmpty())
+        OPENSSL_cleanse(b.data(), b.size());
+    b.clear();
+}
+} // namespace
+
+Vault::Vault(const QString &data, const QString &config)
+    : file(QDir(data).filePath("profile.echo")), keyFile(QDir(config).filePath("local.key")) {
+}
+
+Vault::~Vault() {
+    close();
+}
+
+bool Vault::exists() const {
+    return QFileInfo::exists(file) || QFileInfo(file).isSymLink();
+}
+
+bool Vault::passphraseRequired() const {
+    if (!exists())
+        return false;
+    QFile f(file);
+    ensure(!QFileInfo(f).isSymLink() && f.open(QIODevice::ReadOnly), "storage");
+    return protectedMode(f.read(headerSize));
+}
+
+QByteArray Vault::deviceKey(bool create) {
+    if (!QFileInfo::exists(keyFile)) {
+        ensure(create, "missingKey");
+        privateDirectory(QFileInfo(keyFile).absolutePath());
+        atomicWrite(keyFile, crypto::random(32));
+    }
+    auto seed = read(keyFile, 32, 32);
+    ensure(QFile::setPermissions(keyFile, privateFile), "storage");
+    return seed;
+}
+
+QJsonObject Vault::open(const QByteArray &passphrase) {
+    close();
+    if (!exists())
+        return {};
+    const auto bytes = read(file, MaxProfileBytes, headerSize + NonceSize + TagSize);
+    auto h = bytes.left(headerSize);
+    const bool pass = protectedMode(h);
+    ensure(!pass || !passphrase.isEmpty(), "locked");
+    auto secret = pass ? crypto::passKey(passphrase, h.right(SaltSize))
+                       : crypto::derive(deviceKey(false), "echolinux/vault/" + h.right(SaltSize));
+    QByteArray cleartext;
+    try {
+        cleartext = crypto::decrypt(secret, bytes.mid(headerSize, NonceSize),
+                                    bytes.sliced(headerSize + NonceSize), h);
+    } catch (const std::exception &) {
+        clear(secret);
+        throw ActionError(pass ? "password" : "corrupt");
+    }
+    auto result = QJsonDocument::fromJson(cleartext);
+    clear(cleartext);
+    ensure(result.isObject() && !result.object().isEmpty(), "corrupt");
+    header = h;
+    key = std::move(secret);
+    return result.object();
+}
+
+void Vault::write(const QJsonObject &profile, const QByteArray &secret, const QByteArray &h) {
+    auto cleartext = json(profile);
+    ensure(cleartext.size() + headerSize + NonceSize + TagSize <= MaxProfileBytes, "storage");
+    const auto nonce = crypto::random(NonceSize);
+    const auto ciphertext = crypto::encrypt(secret, nonce, cleartext, h);
+    clear(cleartext);
+    privateDirectory(QFileInfo(file).absolutePath());
+    atomicWrite(file, h + nonce + ciphertext);
+}
+
+void Vault::save(const QJsonObject &profile) {
+    if (key.isEmpty()) {
+        // Never silently replace a locked, corrupted, or concurrently created profile.
+        ensure(!exists(), "locked");
+        const auto h = makeHeader(false);
+        auto k = crypto::derive(deviceKey(true), "echolinux/vault/" + h.right(SaltSize));
+        write(profile, k, h);
+        header = h;
+        key = std::move(k);
+    } else {
+        write(profile, key, header);
+    }
+}
+
+void Vault::changePassphrase(const QJsonObject &profile, const QByteArray &oldPass,
+                             const QByteArray &newPass) {
+    ensure(!key.isEmpty(), "locked");
+    if (protectedMode(header)) {
+        ensure(!oldPass.isEmpty(), "password");
+        auto check = crypto::passKey(oldPass, header.right(SaltSize));
+        const bool same = CRYPTO_memcmp(check.constData(), key.constData(), 32) == 0;
+        clear(check);
+        ensure(same, "password");
+    }
+    const auto h = makeHeader(!newPass.isEmpty());
+    auto k = newPass.isEmpty() ? crypto::derive(deviceKey(true), "echolinux/vault/" + h.right(SaltSize))
+                               : crypto::passKey(newPass, h.right(SaltSize));
+    write(profile, k, h);
+    close();
+    key = std::move(k);
+    header = h;
+}
+
+void Vault::close() {
+    clear(key);
+    header.clear();
+}
+} // namespace echo

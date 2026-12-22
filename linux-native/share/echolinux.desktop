@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Echo
+Name[da]=Echo
+Name[ru]=Echo
+Comment=End-to-end encrypted messaging for Linux
+Comment[da]=Beskeder med ende-til-ende-kryptering til Linux
+Comment[ru]=Обмен сообщениями со сквозным шифрованием
+Exec=echolinux
+Icon=echolinux
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=Messenger;MLS;Chats;
+Keywords[da]=Beskeder;Chats;Opkald;
+Keywords[ru]=Мессенджер;Переписка;Чаты;Звонки;
+StartupWMClass=echolinux

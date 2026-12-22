@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/no_backup"
+        android:icon="@drawable/ic_launcher"
+        android:label="Echo Push Lab"
+        android:theme="@style/LabTheme"
+        android:usesCleartextTraffic="false">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".LabService" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Only the built-in distributor sends connector events. -->
+        <receiver android:name="org.unifiedpush.android.connector.internal.MessagingReceiverImpl"
+            android:exported="false" tools:replace="android:exported" />
+        <service android:name="org.unifiedpush.android.connector.internal.RaiseToForegroundService"
+            tools:node="remove" />
+        <activity android:name="org.unifiedpush.android.connector.internal.LinkActivity"
+            tools:node="remove" />
+    </application>
+</manifest>

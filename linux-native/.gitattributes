@@ -1,0 +1,7 @@
+third_party/** linguist-vendored
+src/assets/** linguist-vendored
+*.png binary
+*.webm binary
+*.ttf binary
+gradlew text eol=lf
+gradlew.bat text eol=crlf

@@ -1,0 +1,97 @@
+- name: Locate the certificate
+  ansible.builtin.set_fact:
+    turn_certificate_dir: >-
+      {{ '/etc/letsencrypt/live/' ~ turn_host if turn_certificate == 'letsencrypt'
+         else '/etc/echo-turn/selfsigned' }}
+
+- name: Look for the certificate
+  ansible.builtin.stat:
+    path: "{{ turn_certificate_dir }}/fullchain.pem"
+  register: certificate
+
+- name: Remove the default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Create the ACME directory
+  ansible.builtin.file:
+    path: /var/www/acme
+    state: directory
+    mode: "0755"
+
+- name: Get the first certificate
+  when: not certificate.stat.exists
+  block:
+    - name: Serve only the ACME challenge
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/conf.d/echo-turn.conf
+        mode: "0644"
+      vars:
+        turn_certificate_ready: false
+
+    - name: Start nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
+        enabled: true
+
+    - name: Resolve the public name
+      ansible.builtin.command: getent ahostsv4 {{ turn_host }}
+      register: resolved
+      changed_when: false
+      failed_when: false
+      when: turn_certificate == 'letsencrypt'
+
+    - name: Stop if the DNS record is missing
+      ansible.builtin.assert:
+        that: turn_ip in resolved.stdout
+        fail_msg: "Add a DNS-only A record {{ turn_host }} -> {{ turn_ip }}, then run the playbook again."
+        quiet: true
+      when: turn_certificate == 'letsencrypt'
+
+    # Creates a Let's Encrypt account without an email address. certbot.timer renews.
+    - name: Request a Let's Encrypt certificate
+      ansible.builtin.command: >-
+        certbot certonly --webroot -w /var/www/acme -d {{ turn_host }}
+        --non-interactive --agree-tos --register-unsafely-without-email
+        --key-type ecdsa --deploy-hook 'systemctl reload nginx'
+      args:
+        creates: /etc/letsencrypt/live/{{ turn_host }}/fullchain.pem
+      when: turn_certificate == 'letsencrypt'
+
+    - name: Create a test certificate
+      ansible.builtin.shell: |
+        set -e
+        umask 077
+        mkdir -p {{ turn_certificate_dir }}
+        cd {{ turn_certificate_dir }}
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+          -subj /CN={{ turn_host }} -addext subjectAltName=DNS:{{ turn_host }} \
+          -keyout privkey.pem -out fullchain.pem
+      args:
+        creates: "{{ turn_certificate_dir }}/fullchain.pem"
+      when: turn_certificate == 'selfsigned'
+
+- name: Configure nginx
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/conf.d/echo-turn.conf
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    turn_certificate_ready: true
+  notify: Reload nginx
+
+- name: Check the nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Enable nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started

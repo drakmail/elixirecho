@@ -1,0 +1,299 @@
+package org.echolinux.android
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** The test profile is unreachable from production, and has no relay URLs. */
+class ScreensTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun open(seed: Account, incoming: String = ""): EchoModel {
+        val app = compose.activity.application
+        app.deleteDatabase("screens.db")
+        Vault(app, "screens.db").use { it.commit(seed) }
+        val vm =
+            ViewModelProvider(
+                compose.activity,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        EchoModel(app, "screens.db", emptyList()) as T
+                },
+            )[EchoModel::class.java]
+        vm.foreground(true)
+        compose.setContent { EchoTheme { EchoApp(vm, incoming, {}) } }
+        compose.waitUntil(8000) { vm.screen.value.loaded }
+        return vm
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        val b = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(compose.activity.cacheDir, "$name.png").outputStream().use {
+            b.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun str(@StringRes id: Int, vararg args: Any) =
+        if (args.isEmpty()) compose.activity.getString(id) else compose.activity.getString(id, *args)
+
+    private fun visible(t: String) =
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    private fun visible(@StringRes id: Int) = visible(str(id))
+
+    private fun tap(t: String) {
+        visible(t)
+        compose.onNodeWithText(t).performClick()
+    }
+
+    private fun tap(@StringRes id: Int) = tap(str(id))
+
+    @Test
+    fun smallScreenShowsConnectionWithoutScrolling() {
+        var selection: Pair<String, String>? = null
+        compose.setContent {
+            EchoTheme {
+                Box(Modifier.requiredSize(360.dp, 560.dp)) {
+                    Welcome(Screen()) { n, mode -> selection = n to mode }
+                }
+            }
+        }
+        val connect = compose.onNodeWithText(str(R.string.connect_via_tor))
+        connect.assertIsDisplayed().assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("Оля")
+        connect.assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("Оля" to "tor", selection) }
+    }
+
+    @Test
+    fun onboardingAndGroup() {
+        val vm = open(Account())
+        visible(R.string.welcome_name_title)
+        shot("welcome")
+        compose.onNode(hasSetTextAction()).performTextInput("Ника")
+        tap(R.string.mode_direct)
+        compose.onNodeWithText(str(R.string.connect_directly)).performScrollTo().performClick()
+        visible(R.string.empty_chats_title)
+        shot("first")
+        tap(R.string.create_chat)
+        tap(R.string.chat_type_group)
+        compose.onNode(hasSetTextAction()).performTextInput("Прогулки")
+        tap(R.string.create_invitation)
+        visible(R.string.invite_to_group)
+        assertTrue(vm.screen.value.chats.single().invite.startsWith(Wire.BASE))
+        compose.onNodeWithText(str(R.string.go_to_chat)).performScrollTo().performClick()
+        visible(R.string.show_invitation)
+    }
+
+    @Test
+    fun acceptsInviteQueuesReplyAndRestores() {
+        val author = Account().apply { profile("Анна", "clear") }
+        val original = author.newDirect("Яна")
+        val hello = author.outbox().single()
+        author.ack(hello.s("id"))
+        val vm = open(Account().apply { profile("Яна", "clear") }, original.s("link"))
+        tap(R.string.connect_directly)
+        visible(R.string.accept_invitation)
+        assertTrue(vm.screen.value.chats.isEmpty())
+        compose.onNodeWithText(str(R.string.accept_invitation)).performScrollTo().performClick()
+        visible("Анна")
+        compose.onNode(hasSetTextAction()).performTextInput("Я здесь")
+        compose.onNodeWithContentDescription(str(R.string.send)).performClick()
+        visible("Я здесь")
+        compose.onNodeWithContentDescription(str(R.string.delivery_queued)).assertExists()
+        val account = Vault(compose.activity, "screens.db").use { it.read() }
+        val request = account.outbox().single()
+        assertTrue(author.incoming(request))
+        account.ack(request.s("id"))
+        account.incoming(hello)
+        account.incoming(author.outbox().single())
+        assertTrue(author.incoming(account.outbox().single()))
+        assertEquals("Я здесь", original.history().single().s("text"))
+        assertEquals(original.o("state").s("number"), account.chats.single().o("state").s("number"))
+    }
+
+    @Test
+    fun torCallRequiresConfirmation() {
+        val a = Account().apply { profile("Яна", "tor") }
+        val b = Account().apply { profile("Оля", "tor") }
+        val c = a.newDirect("Оля")
+        b.accept(c.s("link"))
+        a.incoming(b.outbox().single())
+        val ctl =
+            CallController(
+                compose.activity.application,
+                { _, _ -> fail("Unexpected signal") },
+                { fail("Unexpected media error") },
+                ice = { throw AssertionError("STUN before consent") },
+            )
+        val room = a.project().chats.single()
+        compose.runOnUiThread { ctl.dial(room, true) }
+        compose.setContent {
+            EchoTheme {
+                val view = ctl.state.collectAsState().value
+                if (view != null) CallScreen(view, ctl)
+            }
+        }
+        visible(R.string.call_outside_tor_title)
+        compose.onNodeWithText("STUN", substring = true).assertExists()
+        tap(R.string.cancel)
+        compose.waitUntil(5000) { ctl.state.value == null }
+    }
+
+    @Test
+    fun failedWriteLeavesDraftAndAllowsSingleRetry() {
+        val seed = Account().apply { profile("Анна", "clear") }
+        seed.newGroup("Сохранение")
+        val vm = open(seed)
+        tap(R.string.connect_directly)
+        tap("Сохранение")
+        val ctx = compose.activity.application
+        val password = ProfileKeys(ctx, "screens.db").read(false)
+        val db =
+            androidx.room.Room.databaseBuilder(ctx, EchoDb::class.java, "screens.db")
+                .openHelperFactory(EncryptedHelper(password))
+                .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
+                .build()
+        try {
+            val sql = db.openHelper.writableDatabase
+            sql.execSQL(
+                "CREATE TRIGGER fail_composer BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'test'); END"
+            )
+            compose.onNode(hasSetTextAction()).performTextInput("Оставить текст")
+            compose.onNodeWithContentDescription(str(R.string.send)).performClick()
+            visible(R.string.error_storage_write)
+            compose.onNode(hasSetTextAction()).assertTextContains("Оставить текст")
+            assertTrue(vm.screen.value.chats.single().messages.isEmpty())
+            sql.execSQL("DROP TRIGGER fail_composer")
+            compose.onNodeWithContentDescription(str(R.string.send)).assertIsEnabled().performClick()
+            compose.waitUntil(8000) { vm.screen.value.chats.single().messages.size == 1 }
+            compose.onNodeWithContentDescription(str(R.string.delivery_queued)).assertExists()
+            compose.onNode(hasSetTextAction()).assertTextContains("")
+            assertEquals(
+                "Оставить текст",
+                ProfileStore(db).read().chats.single().history().single().s("text"),
+            )
+        } finally {
+            db.close()
+            password.fill(0)
+        }
+    }
+
+    @Test
+    fun changedVerifiedRosterBlocksSendingUntilCompared() {
+        val seed = Account().apply { profile("Анна", "clear") }
+        val c = seed.newGroup("Близкие")
+        c.put("verified", true)
+        val b = Account().apply { profile("Борис", "clear") }
+        b.accept(seed.createInvite(c))
+        seed.incoming(b.outbox().single())
+        val vm = open(seed)
+        tap(R.string.connect_directly)
+        tap("Близкие")
+        visible(R.string.action_verify_new_code)
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription(str(R.string.audio_call)).assertDoesNotExist()
+        tap(R.string.action_verify_new_code)
+        compose.onNodeWithText(str(R.string.codes_match)).performScrollTo().performClick()
+        compose.waitUntil(8000) { vm.screen.value.chats.single().verified }
+        compose.onNodeWithContentDescription(str(R.string.back)).performClick()
+        compose.onNode(hasSetTextAction()).assertExists()
+        compose.onNodeWithContentDescription(str(R.string.audio_call)).assertExists()
+    }
+
+    @Test
+    fun expiredKeysShowsNoticeAndOpensJoin() {
+        val admin = Account().apply { profile("Анна", "clear") }
+        val room = admin.newGroup("Старая группа")
+        val member = Account().apply { profile("Борис", "clear") }
+        val memberRoom = member.accept(admin.createInvite(room))
+        admin.outbox().forEach { admin.ack(it.s("id")) }
+        admin.incoming(member.outbox().single())
+        val welcome = admin.outbox().first { Wire.destination(it) in member.subscriptions() }
+        member.incoming(welcome)
+        admin.outbox().forEach { admin.ack(it.s("id")) }
+        repeat(5) {
+            admin.renew(room)
+            admin.outbox().forEach { admin.ack(it.s("id")) }
+        }
+        admin.send(room, "Эпоха +5")
+        member.incoming(admin.outbox().single())
+        member.maintainChat(memberRoom, now() + RECOVER_MS + 1)
+
+        open(member)
+        tap(R.string.connect_directly)
+        tap("Старая группа")
+        visible(R.string.open_new_invitation)
+        compose.onNodeWithText(str(R.string.banner_keys_expired_group)).assertExists()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        tap(R.string.open_new_invitation)
+        visible(R.string.accept_invitation)
+    }
+
+    @Test
+    fun conversation() {
+        val a = Account().apply { profile("Яна", "clear") }
+        val b = Account().apply { profile("Анна", "clear") }
+        val c = a.newDirect("Анна")
+        val d = b.accept(c.s("link"))
+        a.incoming(b.outbox().single())
+        a.outbox().forEach { if (Wire.destination(it) in b.subscriptions()) b.incoming(it) }
+        b.send(d, "Привет! Встречаемся завтра в парке?")
+        a.incoming(b.outbox().last())
+        a.send(c, "Да, к одиннадцати буду у пруда.")
+        b.send(d, "Отлично, тогда до завтра ☀️")
+        a.incoming(b.outbox().last())
+        a.outbox().forEach { a.ack(it.s("id")) }
+        a.newGroup("Книжный клуб")
+        val vm = open(a)
+        tap(R.string.connect_directly)
+        visible("Анна")
+        shot("list")
+        tap("Анна")
+        visible("Да, к одиннадцати буду у пруда.")
+        compose.onNode(hasSetTextAction()).performTextInput("До встречи!")
+        compose.onNodeWithContentDescription(str(R.string.send)).performClick()
+        visible("До встречи!")
+        compose.runOnIdle { compose.activity.currentFocus?.clearFocus() }
+        compose.activity.runOnUiThread {
+            androidx.core.view.WindowCompat.getInsetsController(
+                    compose.activity.window,
+                    compose.activity.window.decorView,
+                )
+                .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        Thread.sleep(450)
+        shot("conversation")
+        compose.onNodeWithContentDescription(str(R.string.audio_call)).performClick()
+        visible(R.string.call_dial_directly)
+        assertTrue(vm.calls.state.value!!.waiting)
+        tap(R.string.cancel)
+        compose.waitUntil(5000) { vm.calls.state.value == null }
+        val next = Vault(compose.activity, "screens.db").use { it.read() }
+        assertTrue(vm.screen.value.chats.first().messages.last().pending)
+        assertTrue(b.incoming(next.outbox().single()))
+        assertEquals("До встречи!", d.history().last().s("text"))
+        compose.onNodeWithContentDescription(str(R.string.chat_details)).performClick()
+        visible(R.string.safety_code)
+        tap(R.string.codes_match)
+        visible(R.string.safety_code_verified)
+    }
+}

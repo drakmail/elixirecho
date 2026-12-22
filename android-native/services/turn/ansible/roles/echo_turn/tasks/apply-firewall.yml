@@ -1,0 +1,26 @@
+# If the new rules cut SSH off, the server returns to the previous ones by itself.
+- name: Save the current ruleset
+  ansible.builtin.shell: umask 077 && nft list ruleset > /run/echo-turn-previous.nft
+  changed_when: false
+
+- name: Schedule the rollback
+  ansible.builtin.command: >-
+    systemd-run --on-active=60s --unit=echo-turn-rollback
+    /bin/sh -c 'nft flush ruleset; nft -f /run/echo-turn-previous.nft; systemctl disable nftables; rm /etc/nftables.conf'
+  changed_when: true
+
+- name: Load the new ruleset
+  ansible.builtin.command: nft -f /etc/nftables.conf
+  changed_when: true
+
+- name: Close the current SSH connection
+  ansible.builtin.meta: reset_connection
+
+- name: Log in again through the new rules
+  ansible.builtin.wait_for_connection:
+    timeout: 40
+
+- name: Cancel the rollback
+  ansible.builtin.systemd_service:
+    name: echo-turn-rollback.timer
+    state: stopped

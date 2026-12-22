@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+/dist/
+echo-push*.txt
+local.properties
+*.jks
+*.keystore
+.idea/
+__pycache__/
+.venv/

@@ -1,0 +1,7 @@
+turn:
+  hosts:
+    aiomi-turn:
+      ansible_host: 2.29.98.203
+      ansible_user: root
+      turn_ip: 2.29.98.203
+      turn_host: turn.aiomi.cloud

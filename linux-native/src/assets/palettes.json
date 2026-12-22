@@ -1,0 +1,888 @@
+{
+  "light": {
+    "theme": {
+      "prairie": {
+        "bg": "#F7F6F1",
+        "surface": "#FFFFFF",
+        "surface2": "#EEEDE6",
+        "surface3": "#E6E5DC",
+        "text": "#1B1C1A",
+        "textMuted": "#4A4B47",
+        "line": "#CFCEC5",
+        "primary": "#3E5AA8",
+        "onPrimary": "#FFFFFF",
+        "primarySoft": "#DCE3FF",
+        "onPrimarySoft": "#0E1B42",
+        "bubbleMine": "#DCE3FF",
+        "onBubbleMine": "#0E1B42",
+        "bubbleMineMeta": "#4A5785",
+        "tickRead": "#3E5AA8",
+        "bubbleTheirs": "#FFFFFF",
+        "onBubbleTheirs": "#1B1C1A",
+        "bubbleTheirsMeta": "#5A5B56",
+        "seal": "#D9482B",
+        "onSeal": "#FFFFFF",
+        "accent": "#C23A1F",
+        "onAccent": "#FFFFFF",
+        "warningBg": "#FFE9C7",
+        "onWarning": "#4A2800",
+        "danger": "#BA1A1A",
+        "bar": "#F7F6F1",
+        "focus": "#3E5AA8"
+      },
+      "pop": {
+        "bg": "#FFF8E6",
+        "surface": "#FFFFFF",
+        "surface2": "#FFF0C9",
+        "surface3": "#FFE8AD",
+        "text": "#17140F",
+        "textMuted": "#565046",
+        "line": "#DDD0AE",
+        "primary": "#5A3FD0",
+        "onPrimary": "#FFFFFF",
+        "primarySoft": "#FFE45C",
+        "onPrimarySoft": "#17140F",
+        "bubbleMine": "#D9CCFF",
+        "onBubbleMine": "#17140F",
+        "bubbleMineMeta": "#463B78",
+        "tickRead": "#1F45E0",
+        "bubbleTheirs": "#FFFFFF",
+        "onBubbleTheirs": "#17140F",
+        "bubbleTheirsMeta": "#5E574B",
+        "seal": "#E8492A",
+        "onSeal": "#17140F",
+        "accent": "#E8492A",
+        "onAccent": "#17140F",
+        "warningBg": "#FFF0B3",
+        "onWarning": "#3D2E00",
+        "danger": "#B3261E",
+        "bar": "#FFF8E6",
+        "focus": "#5A3FD0"
+      },
+      "jardin": {
+        "bg": "#F2F5EB",
+        "surface": "#FAFCF4",
+        "surface2": "#E5EBDA",
+        "surface3": "#DCE3CF",
+        "text": "#1A1C16",
+        "textMuted": "#46493F",
+        "line": "#C6CAB9",
+        "primary": "#3B6634",
+        "onPrimary": "#FFFFFF",
+        "primarySoft": "#C9EBB9",
+        "onPrimarySoft": "#0D2109",
+        "bubbleMine": "#FFDCC2",
+        "onBubbleMine": "#2E1500",
+        "bubbleMineMeta": "#6B4A2E",
+        "tickRead": "#3B6634",
+        "bubbleTheirs": "#FFFFFF",
+        "onBubbleTheirs": "#1A1C16",
+        "bubbleTheirsMeta": "#5C6054",
+        "seal": "#B5532F",
+        "onSeal": "#FFFFFF",
+        "accent": "#3B6634",
+        "onAccent": "#FFFFFF",
+        "warningBg": "#FFDDB8",
+        "onWarning": "#2B1700",
+        "danger": "#BA1A1A",
+        "bar": "#F2F5EB",
+        "focus": "#3B6634"
+      },
+      "terrasse": {
+        "bg": "#FBF6EE",
+        "surface": "#FFFFFF",
+        "surface2": "#F5EADB",
+        "surface3": "#EFE0CC",
+        "text": "#231A14",
+        "textMuted": "#6A584B",
+        "line": "#E2CFBA",
+        "primary": "#A63F21",
+        "onPrimary": "#FFFFFF",
+        "primarySoft": "#F7E2C8",
+        "onPrimarySoft": "#3D2304",
+        "bubbleMine": "#A63F21",
+        "onBubbleMine": "#FFF7F0",
+        "bubbleMineMeta": "#FFDCC9",
+        "tickRead": "#FFE08A",
+        "bubbleTheirs": "#FFFFFF",
+        "onBubbleTheirs": "#231A14",
+        "bubbleTheirsMeta": "#6E5C4F",
+        "seal": "#A63F21",
+        "onSeal": "#FFFFFF",
+        "accent": "#B87A0E",
+        "onAccent": "#231A14",
+        "warningBg": "#FBE3B0",
+        "onWarning": "#3D2600",
+        "danger": "#B3261E",
+        "bar": "#FBF6EE",
+        "focus": "#A63F21"
+      }
+    },
+    "avatar": {
+      "global": {
+        "avatar1": "#CFE6D7",
+        "name1": "#2A7553",
+        "avatar2": "#D6E2F5",
+        "name2": "#3563A8",
+        "avatar3": "#F1D6E6",
+        "name3": "#9A4383",
+        "avatar4": "#F7DCC6",
+        "name4": "#A04A1A",
+        "avatar5": "#E0DAF7",
+        "name5": "#5F4FC2",
+        "avatar6": "#CFE8E7",
+        "name6": "#1C7272",
+        "avatar7": "#F4D3D0",
+        "name7": "#AD3F36",
+        "avatar8": "#EDE5C0",
+        "name8": "#6E600E",
+        "onAvatar": "#1B1C1A"
+      }
+    },
+    "hue": {
+      "cornflower": {
+        "primary": "#3E5AA8",
+        "onPrimary": "#FFFFFF",
+        "focus": "#3E5AA8",
+        "primarySoft": "#DCE3FF",
+        "onPrimarySoft": "#0E1B42",
+        "bubbleMine": "#DCE3FF",
+        "onBubbleMine": "#0E1B42",
+        "bubbleMineMeta": "#4A5785",
+        "tickRead": "#3E5AA8"
+      },
+      "poppy": {
+        "primary": "#B3361C",
+        "onPrimary": "#FFFFFF",
+        "focus": "#B3361C",
+        "primarySoft": "#FFDAD2",
+        "onPrimarySoft": "#3D0A00",
+        "bubbleMine": "#FFDAD2",
+        "onBubbleMine": "#3D0A00",
+        "bubbleMineMeta": "#8A3A28",
+        "tickRead": "#B3361C"
+      },
+      "buttercup": {
+        "primary": "#7A5900",
+        "onPrimary": "#FFFFFF",
+        "focus": "#7A5900",
+        "primarySoft": "#FFE7A3",
+        "onPrimarySoft": "#261A00",
+        "bubbleMine": "#FFE7A3",
+        "onBubbleMine": "#261A00",
+        "bubbleMineMeta": "#6B5200",
+        "tickRead": "#7A5900"
+      },
+      "sage": {
+        "primary": "#3F6A3A",
+        "onPrimary": "#FFFFFF",
+        "focus": "#3F6A3A",
+        "primarySoft": "#D2EBC8",
+        "onPrimarySoft": "#0D2109",
+        "bubbleMine": "#D2EBC8",
+        "onBubbleMine": "#0D2109",
+        "bubbleMineMeta": "#3F5F38",
+        "tickRead": "#3F6A3A"
+      },
+      "lavender": {
+        "primary": "#6B4FA0",
+        "onPrimary": "#FFFFFF",
+        "focus": "#6B4FA0",
+        "primarySoft": "#EBDDFF",
+        "onPrimarySoft": "#22104A",
+        "bubbleMine": "#EBDDFF",
+        "onBubbleMine": "#22104A",
+        "bubbleMineMeta": "#5E4A86",
+        "tickRead": "#6B4FA0"
+      },
+      "sea": {
+        "primary": "#1D6674",
+        "onPrimary": "#FFFFFF",
+        "focus": "#1D6674",
+        "primarySoft": "#CDE7EE",
+        "onPrimarySoft": "#06262E",
+        "bubbleMine": "#CDE7EE",
+        "onBubbleMine": "#06262E",
+        "bubbleMineMeta": "#3F5F68",
+        "tickRead": "#1D6674"
+      }
+    },
+    "accent": {
+      "bleuet": {
+        "primary": "#3E5AA8",
+        "onPrimary": "#FFFFFF",
+        "focus": "#3E5AA8",
+        "primarySoft": "#DCE3FF",
+        "onPrimarySoft": "#0E1B42",
+        "bubbleMine": "#DCE3FF",
+        "onBubbleMine": "#0E1B42",
+        "bubbleMineMeta": "#4A5785",
+        "tickRead": "#3E5AA8"
+      },
+      "ocean": {
+        "primary": "#0B6A9E",
+        "onPrimary": "#FFFFFF",
+        "focus": "#0B6A9E",
+        "primarySoft": "#D3ECFA",
+        "onPrimarySoft": "#062E45",
+        "bubbleMine": "#D3ECFA",
+        "onBubbleMine": "#062E45",
+        "bubbleMineMeta": "#2F5D78",
+        "tickRead": "#0B6A9E"
+      },
+      "lagon": {
+        "primary": "#0B6E63",
+        "onPrimary": "#FFFFFF",
+        "focus": "#0B6E63",
+        "primarySoft": "#CDEFE9",
+        "onPrimarySoft": "#06322C",
+        "bubbleMine": "#CDEFE9",
+        "onBubbleMine": "#06322C",
+        "bubbleMineMeta": "#2E5E57",
+        "tickRead": "#0B6E63"
+      },
+      "prairie": {
+        "primary": "#2F6E24",
+        "onPrimary": "#FFFFFF",
+        "focus": "#2F6E24",
+        "primarySoft": "#DCF2C8",
+        "onPrimarySoft": "#173A10",
+        "bubbleMine": "#DCF2C8",
+        "onBubbleMine": "#173A10",
+        "bubbleMineMeta": "#3B5E30",
+        "tickRead": "#2F6E24"
+      },
+      "moutarde": {
+        "primary": "#7A5600",
+        "onPrimary": "#FFFFFF",
+        "focus": "#7A5600",
+        "primarySoft": "#F6E7BC",
+        "onPrimarySoft": "#3D2C02",
+        "bubbleMine": "#F6E7BC",
+        "onBubbleMine": "#3D2C02",
+        "bubbleMineMeta": "#6A5320",
+        "tickRead": "#7A5600"
+      },
+      "abricot": {
+        "primary": "#A2461A",
+        "onPrimary": "#FFFFFF",
+        "focus": "#A2461A",
+        "primarySoft": "#FBDDCB",
+        "onPrimarySoft": "#47200A",
+        "bubbleMine": "#FBDDCB",
+        "onBubbleMine": "#47200A",
+        "bubbleMineMeta": "#7E4A30",
+        "tickRead": "#A2461A"
+      },
+      "coquelicot": {
+        "primary": "#B0322A",
+        "onPrimary": "#FFFFFF",
+        "focus": "#B0322A",
+        "primarySoft": "#FAD5D1",
+        "onPrimarySoft": "#4A1210",
+        "bubbleMine": "#FAD5D1",
+        "onBubbleMine": "#4A1210",
+        "bubbleMineMeta": "#8A3A33",
+        "tickRead": "#B0322A"
+      },
+      "framboise": {
+        "primary": "#A32A5E",
+        "onPrimary": "#FFFFFF",
+        "focus": "#A32A5E",
+        "primarySoft": "#F8D3E2",
+        "onPrimarySoft": "#45102A",
+        "bubbleMine": "#F8D3E2",
+        "onBubbleMine": "#45102A",
+        "bubbleMineMeta": "#7E3A58",
+        "tickRead": "#A32A5E"
+      },
+      "lavande": {
+        "primary": "#6446B0",
+        "onPrimary": "#FFFFFF",
+        "focus": "#6446B0",
+        "primarySoft": "#E5DCFA",
+        "onPrimarySoft": "#2A1A50",
+        "bubbleMine": "#E5DCFA",
+        "onBubbleMine": "#2A1A50",
+        "bubbleMineMeta": "#5A4A86",
+        "tickRead": "#6446B0"
+      },
+      "ardoise": {
+        "primary": "#4A5562",
+        "onPrimary": "#FFFFFF",
+        "focus": "#4A5562",
+        "primarySoft": "#E1E5EA",
+        "onPrimarySoft": "#1D232A",
+        "bubbleMine": "#E1E5EA",
+        "onBubbleMine": "#1D232A",
+        "bubbleMineMeta": "#4A5562",
+        "tickRead": "#4A5562"
+      }
+    },
+    "wall": {
+      "prairie": {
+        "wallBg": [
+          "#D7E8A2",
+          "#A5D29A",
+          "#72B996",
+          "#C8DF92",
+          "#D7E8A2"
+        ],
+        "wallInk": [
+          "#4E7A3A"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "lagon": {
+        "wallBg": [
+          "#B4EDE4",
+          "#8CCFE6",
+          "#B8E7CB",
+          "#86D3C6",
+          "#B4EDE4"
+        ],
+        "wallInk": [
+          "#2C7A72"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "abricot": {
+        "wallBg": [
+          "#FFD8B8",
+          "#FFB9A2",
+          "#FFE4A8",
+          "#F7AFAE",
+          "#FFD8B8"
+        ],
+        "wallInk": [
+          "#A2512E"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "lavande": {
+        "wallBg": [
+          "#DCCCFF",
+          "#BDB6F6",
+          "#F3CAE9",
+          "#C9D6FF",
+          "#DCCCFF"
+        ],
+        "wallInk": [
+          "#6450AE"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "aube": {
+        "wallBg": [
+          "#FFCCDA",
+          "#CAD6FF",
+          "#FFE7C8",
+          "#E4CBFF",
+          "#FFCCDA"
+        ],
+        "wallInk": [
+          "#8A5A86"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "ocean": {
+        "wallBg": [
+          "#A6CCF3",
+          "#86AFEA",
+          "#ADE0EC",
+          "#96BDDB",
+          "#A6CCF3"
+        ],
+        "wallInk": [
+          "#2F5F96"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "sable": {
+        "wallBg": [
+          "#F0DFBD",
+          "#E3CCA6",
+          "#F6EAD0",
+          "#DCC6A4",
+          "#F0DFBD"
+        ],
+        "wallInk": [
+          "#8B6B3E"
+        ],
+        "wallInkOpacity": 0.3
+      },
+      "menthe": {
+        "wallBg": [
+          "#C9EED6",
+          "#A8DFC3",
+          "#E0F3CC",
+          "#BAE6DB",
+          "#C9EED6"
+        ],
+        "wallInk": [
+          "#3E7F62"
+        ],
+        "wallInkOpacity": 0.3
+      }
+    }
+  },
+  "dark": {
+    "theme": {
+      "prairie": {
+        "bg": "#121311",
+        "surface": "#1B1C19",
+        "surface2": "#242522",
+        "surface3": "#2E2F2B",
+        "text": "#E4E3DC",
+        "textMuted": "#C6C5BC",
+        "line": "#45463F",
+        "primary": "#B3C5FF",
+        "onPrimary": "#0F2A6B",
+        "primarySoft": "#2B3F7A",
+        "onPrimarySoft": "#DCE3FF",
+        "bubbleMine": "#2B3F7A",
+        "onBubbleMine": "#DCE3FF",
+        "bubbleMineMeta": "#AEBCEB",
+        "tickRead": "#FFE07A",
+        "bubbleTheirs": "#2E2F2B",
+        "onBubbleTheirs": "#E4E3DC",
+        "bubbleTheirsMeta": "#BAB9B0",
+        "seal": "#FF8A6B",
+        "onSeal": "#3A0A00",
+        "accent": "#FFB4A2",
+        "onAccent": "#5C1405",
+        "warningBg": "#4A3000",
+        "onWarning": "#FFDDB0",
+        "danger": "#FFB4AB",
+        "bar": "#121311",
+        "focus": "#B3C5FF"
+      },
+      "pop": {
+        "bg": "#16141F",
+        "surface": "#201D2B",
+        "surface2": "#2A2638",
+        "surface3": "#353047",
+        "text": "#F3EFE6",
+        "textMuted": "#C9C2D6",
+        "line": "#3D3850",
+        "primary": "#C9B8FF",
+        "onPrimary": "#2A1670",
+        "primarySoft": "#FFE45C",
+        "onPrimarySoft": "#17140F",
+        "bubbleMine": "#4B3A99",
+        "onBubbleMine": "#F3EFFF",
+        "bubbleMineMeta": "#D3C9F7",
+        "tickRead": "#FFE45C",
+        "bubbleTheirs": "#2A2638",
+        "onBubbleTheirs": "#F3EFE6",
+        "bubbleTheirsMeta": "#C2BBD0",
+        "seal": "#FF8A6E",
+        "onSeal": "#17140F",
+        "accent": "#FF8A6E",
+        "onAccent": "#17140F",
+        "warningBg": "#4A3A00",
+        "onWarning": "#FFE9A0",
+        "danger": "#FFB4AB",
+        "bar": "#16141F",
+        "focus": "#C9B8FF"
+      },
+      "jardin": {
+        "bg": "#11140F",
+        "surface": "#1A1D17",
+        "surface2": "#23281F",
+        "surface3": "#2D3328",
+        "text": "#E2E4D9",
+        "textMuted": "#C5C8B9",
+        "line": "#44483D",
+        "primary": "#A4D597",
+        "onPrimary": "#0B3907",
+        "primarySoft": "#244E1F",
+        "onPrimarySoft": "#C9EBB9",
+        "bubbleMine": "#683C16",
+        "onBubbleMine": "#FFDCC2",
+        "bubbleMineMeta": "#E6BC98",
+        "tickRead": "#A4D597",
+        "bubbleTheirs": "#2D3328",
+        "onBubbleTheirs": "#E2E4D9",
+        "bubbleTheirsMeta": "#B9BDAE",
+        "seal": "#E08A63",
+        "onSeal": "#2E1000",
+        "accent": "#A4D597",
+        "onAccent": "#0B3907",
+        "warningBg": "#4A2C00",
+        "onWarning": "#FFDDB8",
+        "danger": "#FFB4AB",
+        "bar": "#11140F",
+        "focus": "#A4D597"
+      },
+      "terrasse": {
+        "bg": "#17120F",
+        "surface": "#201914",
+        "surface2": "#2A211B",
+        "surface3": "#352A22",
+        "text": "#F5ECE2",
+        "textMuted": "#C4B2A3",
+        "line": "#3A2E26",
+        "primary": "#F2936D",
+        "onPrimary": "#2B0D02",
+        "primarySoft": "#3D2B12",
+        "onPrimarySoft": "#F7E2C8",
+        "bubbleMine": "#93381C",
+        "onBubbleMine": "#FFF1E8",
+        "bubbleMineMeta": "#F6C3AA",
+        "tickRead": "#FFE08A",
+        "bubbleTheirs": "#2A211B",
+        "onBubbleTheirs": "#F5ECE2",
+        "bubbleTheirsMeta": "#C4B2A3",
+        "seal": "#F2936D",
+        "onSeal": "#2B0D02",
+        "accent": "#F0B84E",
+        "onAccent": "#2B1A00",
+        "warningBg": "#4A3200",
+        "onWarning": "#FFE1A6",
+        "danger": "#FFB4AB",
+        "bar": "#17120F",
+        "focus": "#F2936D"
+      }
+    },
+    "avatar": {
+      "global": {
+        "avatar1": "#2F5A43",
+        "name1": "#7FD1A8",
+        "avatar2": "#34507A",
+        "name2": "#9DBEF0",
+        "avatar3": "#6A3A5E",
+        "name3": "#E3A6D2",
+        "avatar4": "#7A4422",
+        "name4": "#F2AE7E",
+        "avatar5": "#4B4189",
+        "name5": "#B9AEF5",
+        "avatar6": "#245E5D",
+        "name6": "#7FD3D1",
+        "avatar7": "#7A3530",
+        "name7": "#F2A39C",
+        "avatar8": "#5E5418",
+        "name8": "#D6C774",
+        "onAvatar": "#F2F0EA"
+      }
+    },
+    "hue": {
+      "cornflower": {
+        "primary": "#B3C5FF",
+        "onPrimary": "#0F2A6B",
+        "focus": "#B3C5FF",
+        "primarySoft": "#2B3F7A",
+        "onPrimarySoft": "#DCE3FF",
+        "bubbleMine": "#2B3F7A",
+        "onBubbleMine": "#DCE3FF",
+        "bubbleMineMeta": "#AEBCEB",
+        "tickRead": "#FFE07A"
+      },
+      "poppy": {
+        "primary": "#FFB4A2",
+        "onPrimary": "#5C1405",
+        "focus": "#FFB4A2",
+        "primarySoft": "#7A2A18",
+        "onPrimarySoft": "#FFDAD2",
+        "bubbleMine": "#7A2A18",
+        "onBubbleMine": "#FFDAD2",
+        "bubbleMineMeta": "#F2B5A6",
+        "tickRead": "#FFE07A"
+      },
+      "buttercup": {
+        "primary": "#F2C14E",
+        "onPrimary": "#3F2E00",
+        "focus": "#F2C14E",
+        "primarySoft": "#5B4300",
+        "onPrimarySoft": "#FFE7A3",
+        "bubbleMine": "#5B4300",
+        "onBubbleMine": "#FFE7A3",
+        "bubbleMineMeta": "#E6CB86",
+        "tickRead": "#B3E3FF"
+      },
+      "sage": {
+        "primary": "#A6D6A0",
+        "onPrimary": "#0F3A10",
+        "focus": "#A6D6A0",
+        "primarySoft": "#2F5129",
+        "onPrimarySoft": "#D2EBC8",
+        "bubbleMine": "#2F5129",
+        "onBubbleMine": "#D2EBC8",
+        "bubbleMineMeta": "#B3D2AA",
+        "tickRead": "#FFE07A"
+      },
+      "lavender": {
+        "primary": "#D3BBFF",
+        "onPrimary": "#3A2170",
+        "focus": "#D3BBFF",
+        "primarySoft": "#52397F",
+        "onPrimarySoft": "#EBDDFF",
+        "bubbleMine": "#52397F",
+        "onBubbleMine": "#EBDDFF",
+        "bubbleMineMeta": "#CDBBEA",
+        "tickRead": "#FFE07A"
+      },
+      "sea": {
+        "primary": "#88D1E2",
+        "onPrimary": "#00363F",
+        "focus": "#88D1E2",
+        "primarySoft": "#1B4A5A",
+        "onPrimarySoft": "#D7EEF8",
+        "bubbleMine": "#1B4A5A",
+        "onBubbleMine": "#D7EEF8",
+        "bubbleMineMeta": "#A2C6D5",
+        "tickRead": "#FFE07A"
+      }
+    },
+    "accent": {
+      "bleuet": {
+        "primary": "#B3C5FF",
+        "onPrimary": "#0F2A6B",
+        "focus": "#B3C5FF",
+        "primarySoft": "#2B3F7A",
+        "onPrimarySoft": "#DCE3FF",
+        "bubbleMine": "#2B3F7A",
+        "onBubbleMine": "#DCE3FF",
+        "bubbleMineMeta": "#AEBCEB",
+        "tickRead": "#FFE07A"
+      },
+      "ocean": {
+        "primary": "#8FD0F5",
+        "onPrimary": "#063049",
+        "focus": "#8FD0F5",
+        "primarySoft": "#124B6E",
+        "onPrimarySoft": "#D3ECFA",
+        "bubbleMine": "#124B6E",
+        "onBubbleMine": "#D3ECFA",
+        "bubbleMineMeta": "#A8CDE3",
+        "tickRead": "#FFE07A"
+      },
+      "lagon": {
+        "primary": "#7ED8CB",
+        "onPrimary": "#053A33",
+        "focus": "#7ED8CB",
+        "primarySoft": "#11504A",
+        "onPrimarySoft": "#CDEFE9",
+        "bubbleMine": "#11504A",
+        "onBubbleMine": "#CDEFE9",
+        "bubbleMineMeta": "#A6D3CC",
+        "tickRead": "#FFE07A"
+      },
+      "prairie": {
+        "primary": "#A8DD8E",
+        "onPrimary": "#173A10",
+        "focus": "#A8DD8E",
+        "primarySoft": "#2C5422",
+        "onPrimarySoft": "#DCF2C8",
+        "bubbleMine": "#2C5422",
+        "onBubbleMine": "#DCF2C8",
+        "bubbleMineMeta": "#B5D4A6",
+        "tickRead": "#FFE07A"
+      },
+      "moutarde": {
+        "primary": "#F0C95C",
+        "onPrimary": "#3D2C02",
+        "focus": "#F0C95C",
+        "primarySoft": "#5A440E",
+        "onPrimarySoft": "#F6E7BC",
+        "bubbleMine": "#5A440E",
+        "onBubbleMine": "#F6E7BC",
+        "bubbleMineMeta": "#E2CC8E",
+        "tickRead": "#B3E3FF"
+      },
+      "abricot": {
+        "primary": "#FFB38A",
+        "onPrimary": "#47200A",
+        "focus": "#FFB38A",
+        "primarySoft": "#6A3416",
+        "onPrimarySoft": "#FBDDCB",
+        "bubbleMine": "#6A3416",
+        "onBubbleMine": "#FBDDCB",
+        "bubbleMineMeta": "#EDBFA5",
+        "tickRead": "#FFE07A"
+      },
+      "coquelicot": {
+        "primary": "#FFA59C",
+        "onPrimary": "#4A1210",
+        "focus": "#FFA59C",
+        "primarySoft": "#6E2520",
+        "onPrimarySoft": "#FAD5D1",
+        "bubbleMine": "#6E2520",
+        "onBubbleMine": "#FAD5D1",
+        "bubbleMineMeta": "#EDB2AB",
+        "tickRead": "#FFE07A"
+      },
+      "framboise": {
+        "primary": "#F7A0C4",
+        "onPrimary": "#45102A",
+        "focus": "#F7A0C4",
+        "primarySoft": "#64203F",
+        "onPrimarySoft": "#F8D3E2",
+        "bubbleMine": "#64203F",
+        "onBubbleMine": "#F8D3E2",
+        "bubbleMineMeta": "#E6B0C6",
+        "tickRead": "#FFE07A"
+      },
+      "lavande": {
+        "primary": "#C9B5FF",
+        "onPrimary": "#2A1A50",
+        "focus": "#C9B5FF",
+        "primarySoft": "#43327A",
+        "onPrimarySoft": "#E5DCFA",
+        "bubbleMine": "#43327A",
+        "onBubbleMine": "#E5DCFA",
+        "bubbleMineMeta": "#C7BAEA",
+        "tickRead": "#FFE07A"
+      },
+      "ardoise": {
+        "primary": "#C3CCD7",
+        "onPrimary": "#1D232A",
+        "focus": "#C3CCD7",
+        "primarySoft": "#39424D",
+        "onPrimarySoft": "#E1E5EA",
+        "bubbleMine": "#39424D",
+        "onBubbleMine": "#E1E5EA",
+        "bubbleMineMeta": "#BAC3CE",
+        "tickRead": "#FFE07A"
+      }
+    },
+    "wall": {
+      "prairie": {
+        "wallBg": [
+          "#D7E8A22E",
+          "#A5D29A2E",
+          "#72B9962E",
+          "#C8DF922E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#D7E8A2",
+          "#A5D29A",
+          "#72B996",
+          "#C8DF92",
+          "#A5D29A"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "lagon": {
+        "wallBg": [
+          "#B4EDE42E",
+          "#8CCFE62E",
+          "#B8E7CB2E",
+          "#86D3C62E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#B4EDE4",
+          "#8CCFE6",
+          "#B8E7CB",
+          "#86D3C6",
+          "#8CCFE6"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "abricot": {
+        "wallBg": [
+          "#FFD8B82E",
+          "#FFB9A22E",
+          "#FFE4A82E",
+          "#F7AFAE2E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#FFD8B8",
+          "#FFB9A2",
+          "#FFE4A8",
+          "#F7AFAE",
+          "#FFB9A2"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "lavande": {
+        "wallBg": [
+          "#DCCCFF2E",
+          "#BDB6F62E",
+          "#F3CAE92E",
+          "#C9D6FF2E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#DCCCFF",
+          "#BDB6F6",
+          "#F3CAE9",
+          "#C9D6FF",
+          "#BDB6F6"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "aube": {
+        "wallBg": [
+          "#FFCCDA2E",
+          "#CAD6FF2E",
+          "#FFE7C82E",
+          "#E4CBFF2E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#FFCCDA",
+          "#CAD6FF",
+          "#FFE7C8",
+          "#E4CBFF",
+          "#CAD6FF"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "ocean": {
+        "wallBg": [
+          "#A6CCF32E",
+          "#86AFEA2E",
+          "#ADE0EC2E",
+          "#96BDDB2E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#A6CCF3",
+          "#86AFEA",
+          "#ADE0EC",
+          "#96BDDB",
+          "#86AFEA"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "sable": {
+        "wallBg": [
+          "#F0DFBD2E",
+          "#E3CCA62E",
+          "#F6EAD02E",
+          "#DCC6A42E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#F0DFBD",
+          "#E3CCA6",
+          "#F6EAD0",
+          "#DCC6A4",
+          "#E3CCA6"
+        ],
+        "wallInkOpacity": 0.7
+      },
+      "menthe": {
+        "wallBg": [
+          "#C9EED62E",
+          "#A8DFC32E",
+          "#E0F3CC2E",
+          "#BAE6DB2E",
+          "#0C0D0C"
+        ],
+        "wallInk": [
+          "#C9EED6",
+          "#A8DFC3",
+          "#E0F3CC",
+          "#BAE6DB",
+          "#A8DFC3"
+        ],
+        "wallInkOpacity": 0.7
+      }
+    }
+  }
+}

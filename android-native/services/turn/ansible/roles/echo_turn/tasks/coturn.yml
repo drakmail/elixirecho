@@ -1,0 +1,52 @@
+- name: Look for the built version
+  ansible.builtin.stat:
+    path: /opt/coturn-{{ coturn_version }}/bin/turnserver
+  register: built
+
+- name: Build the pinned release
+  when: not built.stat.exists
+  block:
+    - name: Create an empty source directory
+      ansible.builtin.file:
+        path: /usr/local/src/coturn-{{ coturn_version }}
+        state: directory
+        mode: "0755"
+
+    - name: Download the source
+      ansible.builtin.get_url:
+        url: https://github.com/coturn/coturn/archive/refs/tags/{{ coturn_version }}.tar.gz
+        dest: /usr/local/src/coturn-{{ coturn_version }}.tar.gz
+        checksum: sha256:{{ coturn_sha256 }}
+        mode: "0644"
+
+    - name: Unpack the source
+      ansible.builtin.unarchive:
+        src: /usr/local/src/coturn-{{ coturn_version }}.tar.gz
+        dest: /usr/local/src
+        remote_src: true
+
+    # No databases, metrics or SCTP: Echo does not use them.
+    - name: Compile and install
+      ansible.builtin.shell: |
+        set -e
+        ./configure --prefix=/opt/coturn-{{ coturn_version }}
+        make -j{{ ansible_facts.processor_vcpus }}
+        make install
+      args:
+        chdir: /usr/local/src/coturn-{{ coturn_version }}
+        creates: /opt/coturn-{{ coturn_version }}/bin/turnserver
+      environment:
+        TURN_NO_HIREDIS: "1"
+        TURN_NO_MONGO: "1"
+        TURN_NO_MYSQL: "1"
+        TURN_NO_PQ: "1"
+        TURN_NO_PROMETHEUS: "1"
+        TURN_NO_SCTP: "1"
+        TURN_NO_SQLITE: "1"
+
+- name: Select the version
+  ansible.builtin.file:
+    src: /opt/coturn-{{ coturn_version }}
+    dest: /opt/coturn
+    state: link
+  notify: Restart coturn

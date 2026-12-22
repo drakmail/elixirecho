@@ -1,0 +1,39 @@
+# Managed by Ansible.
+[Unit]
+Description=Echo TURN credential issuer
+After=network.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=secret:/etc/echo-turn/secret
+Environment=TURN_HOST={{ turn_host }} TURN_PORT={{ turn_port }}
+Environment=TURN_LIFETIME={{ turn_lifetime }} TURN_CACHE={{ turn_cache }}
+Environment=TURN_PAUSED=/var/lib/echo-turn-guard/paused LISTEN_PORT=8762
+ExecStart=/usr/bin/python3 -I /usr/local/lib/echo-turn/issuer.py
+Restart=on-failure
+RestartSec=2
+MemoryMax=100M
+TasksMax=64
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

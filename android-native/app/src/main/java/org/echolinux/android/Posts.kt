@@ -1,0 +1,570 @@
+package org.echolinux.android
+
+/**
+ * Group posts feed protocol and moderation logic (src/domain/posts.cpp, src/application/posts.cpp).
+ * Posts stay in each group's "posts" list rather than chat message history so chat pagination
+ * (WINDOW = 64) and unread counts remain isolated from the 30-day feed.
+ */
+internal object Posts {
+    const val MAX_POSTS = 500
+    const val MAX_REPLIES = 500
+    const val MAX_HOPS = 3
+    const val LIFETIME_MS = 30L * 86_400_000L
+    const val HOUR_MS = 3_600_000L
+
+    val categories = listOf("news", "opinion", "humour", "photo", "question", "good", "help")
+    val takes = listOf("insightful", "funny", "touching", "useful", "aggressive", "dubious")
+    val reasons =
+        listOf("minors", "prostitution", "weapons", "fraud", "harassment", "spam", "other")
+
+    private val jpegThumb = Regex("^data:image/jpeg;base64,[a-zA-Z0-9+/=]+$")
+
+    fun validCategory(key: String) = key in categories
+
+    fun validTake(word: String) = word in takes
+
+    fun validReason(reason: String) = reason in reasons
+
+    fun validThumb(thumb: String) = thumb.length < 60_000 && jpegThumb.matches(thumb)
+
+    fun canShare(post: Obj): Boolean {
+        if (post.optBoolean("deleted")) return false
+        val share = post.optJSONObject("share")
+        val hops = share?.optInt("h", 0) ?: 0
+        val allowed = post.optBoolean("shareable") || (post.optBoolean("mine") && share == null)
+        return allowed && hops < MAX_HOPS
+    }
+
+    fun visibleAt(post: Obj): Long {
+        val hops = if (post.optBoolean("mine")) 0 else post.optJSONObject("share")?.optInt("h", 0) ?: 0
+        val delay =
+            when (hops) {
+                3 -> 3L * HOUR_MS
+                2 -> HOUR_MS
+                else -> 0L
+            }
+        return post.optLong("ts") + delay
+    }
+
+    fun folded(post: Obj, adminPerson: String): String {
+        if (post.optBoolean("mine")) return ""
+        val takesObj = post.optJSONObject("takes") ?: return ""
+        var aggressive = 0
+        var dubious = 0
+        for (who in takesObj.namesList()) {
+            val word = takesObj.s(who)
+            when (word) {
+                "aggressive" -> aggressive++
+                "dubious" -> dubious++
+                else -> continue
+            }
+            if (who == adminPerson) return word
+        }
+        val negative = aggressive + dubious
+        if (negative < 3 || 2 * negative <= takesObj.length()) return ""
+        return if (dubious > aggressive) "dubious" else "aggressive"
+    }
+
+    fun populate(m: Obj, p: Obj, time: Long): Boolean {
+        if (time - m.optLong("ts") > LIFETIME_MS) return false
+        val text = p.s("text").take(4000).trim()
+        if (text.isEmpty() && !m.has("file")) return false
+        val sh = p.optJSONObject("sh")
+        if (sh != null) {
+            val label = sh.s("n").clean(40)
+            val hops = sh.optInt("h", 0)
+            if (label.isEmpty() || hops !in 1..MAX_HOPS) return false
+            m.put("share", obj("n" to label, "h" to hops))
+        }
+        val type = p.s("p")
+        m.put("category", if (validCategory(type)) type else "news")
+        m.put("shareable", p.optBoolean("os"))
+        m.put("text", text)
+        m.put("replies", arr())
+        m.put("arrived", time)
+        return true
+    }
+
+    fun applyChange(post: Obj, p: Obj, senderKey: String, person: String, name: String, mine: Boolean, ts: Long): Boolean {
+        return when (p.s("t")) {
+            "post-reply" -> {
+                val text = p.s("text").take(2000).trim()
+                if (text.isEmpty()) return false
+                val mid = p.s("id")
+                val uid = "$senderKey:$mid"
+                val refObj = obj("k" to senderKey, "i" to mid)
+                val replies = post.optJSONArray("replies") ?: arr().also { post.put("replies", it) }
+                var pos = 0
+                for (i in 0 until replies.length()) {
+                    val existing = replies.getJSONObject(i)
+                    if (existing.optJSONObject("ref")?.asUid() == uid || existing.s("id") == uid)
+                        return false
+                    if (existing.optLong("ts") <= ts) pos++
+                }
+                val item =
+                    obj(
+                        "id" to uid,
+                        "sender" to name,
+                        "ts" to ts,
+                        "by" to person,
+                        "ref" to refObj,
+                        "name" to name,
+                        "mine" to mine,
+                        "text" to text,
+                    )
+                val list = replies.objects().toMutableList()
+                list.add(pos, item)
+                while (list.size > MAX_REPLIES) list.removeAt(0)
+                post.put("replies", Arr(list))
+                true
+            }
+            "post-take" -> {
+                if (post.s("author") == person) return false
+                val takesObj = post.optJSONObject("takes") ?: obj()
+                val versions = post.optJSONObject("takeHistory") ?: obj()
+                if (versions.optJSONObject(person)?.optLong("ts", 0L)?.let { it >= ts } == true)
+                    return false
+                val word = p.s("e")
+                if (validTake(word)) takesObj.put(person, word) else takesObj.remove(person)
+                versions.put(person, obj("ts" to ts, "name" to name))
+                post.put("takes", takesObj).put("takeHistory", versions)
+                true
+            }
+            "post-report" -> {
+                val reason = p.s("r")
+                if (mine || !validReason(reason)) return false
+                val reports = post.optJSONArray("reports") ?: arr()
+                if (reports.objects().any { it.s("by") == person }) return false
+                reports.bounded(obj("by" to person, "name" to name, "r" to reason), 100)
+                post.put("reports", reports)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun removeReply(post: Obj, targetUid: String, person: String, admin: Boolean): Boolean {
+        val replies = post.optJSONArray("replies") ?: return false
+        for (i in 0 until replies.length()) {
+            val reply = replies.getJSONObject(i)
+            val replyUid = reply.optJSONObject("ref")?.asUid() ?: reply.s("id")
+            if (replyUid != targetUid) continue
+            if (reply.s("by") != person && !admin) return false
+            replies.remove(i)
+            return true
+        }
+        return false
+    }
+}
+
+internal fun Obj.posts(): List<Obj> = optJSONArray("posts")?.objects().orEmpty()
+
+private fun Obj.ensurePosts(): Arr = optJSONArray("posts") ?: arr().also { put("posts", it) }
+
+private fun Obj.findPost(uid: String): Obj? = posts().firstOrNull { it.s("uid") == uid }
+
+private fun Obj.creatorPerson(): String =
+    Mls.member(o("state"), getInt("admin")).s("person")
+
+internal fun Account.prunePosts(c: Obj) {
+    val arr = c.optJSONArray("posts") ?: return
+    while (arr.length() > Posts.MAX_POSTS) arr.remove(0)
+}
+
+internal fun Account.sendPost(
+    c: Obj,
+    text: String,
+    category: String,
+    shareable: Boolean,
+    fileMeta: Obj? = null,
+    thumb: String = "",
+): String {
+    require(canSend(c) && c.optBoolean("group"))
+    val trimmed = text.trim()
+    require(trimmed.length <= 4000 && (trimmed.isNotEmpty() || fileMeta != null))
+    val mid = id()
+    val payload =
+        obj(
+            "t" to "post",
+            "id" to mid,
+            "ts" to now(),
+            "p" to if (Posts.validCategory(category)) category else "news",
+            "text" to trimmed,
+            "os" to shareable,
+        )
+    if (fileMeta != null) {
+        require(Blobs.valid(fileMeta) && fileMeta.s("mime").startsWith("image/"))
+        val attached = fileMeta.copy()
+        if (thumb.isNotEmpty() && Posts.validThumb(thumb)) attached.put("thumb", thumb)
+        payload.put("file", attached)
+    }
+    val event = transmit(c, payload)
+    receivePost(c, Mls.self(c.o("state")), payload, event)
+    return Mls.self(c.o("state")).s("id") + ":" + mid
+}
+
+internal fun Account.sharePost(sourceId: String, uid: String, targetId: String): String {
+    require(sourceId != targetId)
+    val from = chat(sourceId)
+    val to = chat(targetId)
+    require(from.optBoolean("group") && canSend(from) && to.optBoolean("group") && canSend(to))
+    val post = requireNotNull(from.findPost(uid))
+    require(Posts.canShare(post) && Posts.visibleAt(post) <= now())
+    val origin = obj("chat" to sourceId, "uid" to uid)
+    require(
+        to.posts().none {
+            val s = it.optJSONObject("source")
+            s != null && s.s("chat") == sourceId && s.s("uid") == uid
+        }
+    )
+    val label = post.optJSONObject("share")?.s("n")?.ifEmpty { null } ?: post.s("sender").ifEmpty { name }
+    val hops = (post.optJSONObject("share")?.optInt("h", 0) ?: 0) + 1
+    val mid = id()
+    val payload =
+        obj(
+            "t" to "post",
+            "p" to post.s("category"),
+            "text" to post.s("text"),
+            "id" to mid,
+            "ts" to now(),
+            "sh" to obj("n" to label, "h" to hops),
+            "os" to post.optBoolean("shareable"),
+        )
+    post.optJSONObject("file")?.let { file ->
+        require(Blobs.valid(file))
+        val copy = file.copy()
+        if (post.s("thumb").isNotEmpty()) copy.put("thumb", post.s("thumb"))
+        payload.put("file", copy)
+    }
+    val event = transmit(to, payload)
+    val self = Mls.self(to.o("state"))
+    receivePost(to, self, payload, event)
+    val newUid = self.s("id") + ":" + mid
+    to.findPost(newUid)?.put("source", origin)
+    return newUid
+}
+
+private fun Account.sealForPerson(c: Obj, person: String, label: String, body: Obj): Arr {
+    require(c.optBoolean("group") && canSend(c))
+    val state = c.o("state")
+    val boxes = arr()
+    for (leaf in Mls.members(state)) {
+        if (leaf.s("person") == person) {
+            boxes.put(Mls.sealFor(state, leaf.getInt("index"), label, body))
+            if (boxes.length() == 10) break
+        }
+    }
+    require(boxes.length() > 0)
+    return boxes
+}
+
+private fun openFromSender(c: Obj, sender: Obj, label: String, boxes: Arr): Obj? {
+    if (!c.has("state") || !c.optBoolean("group")) return null
+    val state = c.o("state")
+    val meIndex = state.getInt("me")
+    for (i in 0 until minOf(boxes.length(), 10)) {
+        val box = boxes.optJSONObject(i) ?: continue
+        if (box.optInt("l", -1) == meIndex) {
+            return Mls.openFrom(state, sender.getInt("index"), label, box)
+        }
+    }
+    return null
+}
+
+private fun Account.sendPostReport(c: Obj, post: Obj, reportId: String, reason: String) {
+    val postRef = ref(post.s("uid"))
+    val adminPerson = c.creatorPerson()
+    val boxes =
+        sealForPerson(
+            c,
+            adminPerson,
+            "post-report",
+            obj("r" to reason, "k" to postRef.s("k"), "i" to postRef.s("i")),
+        )
+    transmit(c, obj("t" to "post-report", "id" to reportId, "to" to postRef, "b" to boxes))
+}
+
+internal fun Account.forgetPostCopies(chatId: String, uid: String) {
+    val pending = ArrayDeque<Pair<String, String>>()
+    pending.addLast(chatId to uid)
+    while (pending.isNotEmpty()) {
+        val (cid, puid) = pending.removeFirst()
+        for (other in chats) {
+            if (!other.optBoolean("group") || !canSend(other)) continue
+            val copies =
+                other.posts().filter { item ->
+                    val src = item.optJSONObject("source")
+                    src != null &&
+                        src.s("chat") == cid &&
+                        src.s("uid") == puid &&
+                        item.optBoolean("mine") &&
+                        !item.optBoolean("deleted")
+                }
+            for (copy in copies) {
+                val copyUid = copy.s("uid")
+                val control = obj("t" to "post-del", "id" to id(), "ts" to now(), "to" to ref(copyUid))
+                receivePost(other, Mls.self(other.o("state")), control)
+                transmit(other, control)
+                pending.addLast(other.s("id") to copyUid)
+            }
+        }
+    }
+}
+
+internal fun Account.postAction(c: Obj, uid: String, kind: String, value: String? = null) {
+    require(c.optBoolean("group") && canSend(c))
+    val post = requireNotNull(c.findPost(uid))
+    require(!post.optBoolean("deleted"))
+    val self = Mls.self(c.o("state"))
+    val isAdmin = c.creatorPerson() == self.s("person")
+    when (kind) {
+        "hide" -> {
+            post.put("hidden", true)
+            return
+        }
+        "dismissReports" -> {
+            require(isAdmin)
+            post.remove("reports")
+            return
+        }
+        "post-report" -> {
+            val reason = value.orEmpty()
+            require(Posts.validReason(reason) && !isAdmin && !post.optBoolean("mine"))
+            val reportId = id()
+            sendPostReport(c, post, reportId, reason)
+            post.put("reported", obj("id" to reportId, "r" to reason, "tries" to 0))
+            post.put("hidden", true)
+            return
+        }
+    }
+    val payload = obj("t" to kind, "id" to id(), "ts" to now(), "to" to ref(uid))
+    when (kind) {
+        "post-take" -> {
+            require(!post.optBoolean("mine") && (value.isNullOrEmpty() || Posts.validTake(value)))
+            if (!value.isNullOrEmpty()) payload.put("e", value) else payload.put("e", Obj.NULL)
+            val prevTs =
+                post.optJSONObject("takeHistory")?.optJSONObject(self.s("person"))?.optLong("ts", 0L)
+                    ?: 0L
+            payload.put("ts", maxOf(now(), prevTs + 1))
+        }
+        "post-reply" -> {
+            val trimmed = value.orEmpty().trim()
+            require(trimmed.isNotEmpty() && trimmed.length <= 2000)
+            payload.put("text", trimmed)
+        }
+        "post-del" -> {
+            if (value.isNullOrEmpty()) {
+                require(post.optBoolean("mine") || isAdmin)
+            } else {
+                val targetRef = ref(value)
+                val targetUid = targetRef.asUid()
+                val allowed =
+                    post.optJSONArray("replies")?.objects()?.any { r ->
+                        (r.optJSONObject("ref")?.asUid() == targetUid || r.s("id") == targetUid) &&
+                            (r.s("by") == self.s("person") || isAdmin)
+                    } == true
+                require(allowed)
+                payload.put("to", targetRef)
+            }
+        }
+        else -> throw IllegalArgumentException("Unknown post action: $kind")
+    }
+    receivePost(c, self, payload)
+    transmit(c, payload)
+    if (kind == "post-del" && value.isNullOrEmpty()) {
+        forgetPostCopies(c.s("id"), uid)
+    }
+}
+
+private fun deferPostControl(c: Obj, sender: Obj, p: Obj, ts: Long, isAdmin: Boolean) {
+    if (p.bytes().size > 12_000) return
+    val deferred = c.optJSONArray("postDeferred") ?: arr().also { c.put("postDeferred", it) }
+    val entry =
+        obj(
+            "payload" to p,
+            "key" to sender.s("id"),
+            "person" to sender.s("person"),
+            "name" to sender.s("name"),
+            "admin" to isAdmin,
+            "ts" to ts,
+        )
+    deferred.bounded(entry, 100)
+}
+
+private fun Account.replayPostDeferred(c: Obj, targetUid: String) {
+    val deferred = c.optJSONArray("postDeferred") ?: return
+    val matching = mutableListOf<Obj>()
+    for (i in deferred.length() - 1 downTo 0) {
+        val entry = deferred.getJSONObject(i)
+        if (entry.optJSONObject("payload")?.optJSONObject("to")?.asUid() == targetUid) {
+            matching.add(entry)
+            deferred.remove(i)
+        }
+    }
+    matching.sortBy { it.optLong("ts") }
+    for (entry in matching) {
+        val p = entry.o("payload")
+        val fakeSender =
+            obj(
+                "id" to entry.s("key"),
+                "person" to entry.s("person"),
+                "name" to entry.s("name"),
+            )
+        applyPostControl(c, fakeSender, p, entry.optLong("ts"), entry.optBoolean("admin"), defer = false)
+    }
+}
+
+private fun Account.applyPostControl(
+    c: Obj,
+    sender: Obj,
+    p: Obj,
+    ts: Long,
+    isAdmin: Boolean,
+    defer: Boolean,
+): Boolean {
+    val targetUid = p.optJSONObject("to")?.asUid() ?: return false
+    if (runCatching { ref(targetUid) }.isFailure) return false
+    val kind = p.s("t")
+    val self = Mls.self(c.o("state"))
+    val key = sender.s("id")
+    val person = sender.s("person")
+    val name = sender.s("name")
+    val mine = person == self.s("person")
+
+    val post = c.findPost(targetUid)
+    if (post == null) {
+        if (kind == "post-del") {
+            for (existing in c.posts()) {
+                if (!existing.optBoolean("deleted") && Posts.removeReply(existing, targetUid, person, isAdmin))
+                    return true
+            }
+        }
+        if (defer) deferPostControl(c, sender, p, ts, isAdmin)
+        return false
+    }
+    if (post.optBoolean("deleted")) return false
+    if (kind == "post-del") {
+        val owner = post.s("author") == person
+        if (!owner && !isAdmin) return false
+        for (k in listOf("text", "file", "thumb", "replies", "takes", "takeHistory", "reports", "share"))
+            post.remove(k)
+        post.put("deleted", true).put("text", "")
+        forgetPostCopies(c.s("id"), targetUid)
+        return true
+    }
+    val changed = Posts.applyChange(post, p, key, person, name, mine, ts)
+    if (changed && kind == "post-reply") {
+        replayPostDeferred(c, "$key:${p.s("id")}")
+    }
+    return changed
+}
+
+internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? = null) {
+    if (!c.optBoolean("group") || !c.has("state")) return
+    val state = c.o("state")
+    val self = Mls.self(state)
+    val key = sender.s("id")
+    val person = sender.s("person")
+    val mine = person == self.s("person")
+    val isAdmin = c.creatorPerson() == person
+    val kind = p.s("t")
+    val time = now()
+    val ts = p.optLong("ts", time).coerceIn(0L, time + 300_000L)
+
+    if (kind == "post-restale") {
+        if (!canSend(c) || mine || !isAdmin || p.s("to") != self.s("person") || p.s("r").isEmpty())
+            return
+        for (post in c.posts()) {
+            val report = post.optJSONObject("reported") ?: continue
+            if (report.s("id") != p.s("r") || report.optInt("tries") >= 3) continue
+            sendPostReport(c, post, p.s("r"), report.s("r"))
+            report.put("tries", report.optInt("tries") + 1)
+            return
+        }
+        return
+    }
+
+    if (kind == "post-report") {
+        val targetUid = p.optJSONObject("to")?.asUid() ?: return
+        if (
+            mine ||
+                runCatching { ref(targetUid) }.isFailure ||
+                c.creatorPerson() != self.s("person") ||
+                !p.has("b")
+        )
+            return
+        val boxes = p.optJSONArray("b") ?: return
+        val opened = openFromSender(c, sender, "post-report", boxes)
+        if (opened == null) {
+            if (c.isAdmin() && canSend(c)) {
+                transmit(c, obj("t" to "post-restale", "to" to person, "r" to p.s("id")))
+            }
+            return
+        }
+        if (opened.asUid() != targetUid || !Posts.validReason(opened.s("r"))) return
+        val verified =
+            obj("t" to "post-report", "id" to p.s("id"), "to" to p.o("to"), "ts" to ts, "r" to opened.s("r"))
+        applyPostControl(c, sender, verified, ts, isAdmin, defer = true)
+        return
+    }
+
+    if (kind == "post-take" || kind == "post-reply" || kind == "post-del") {
+        applyPostControl(c, sender, p, ts, isAdmin, defer = true)
+        return
+    }
+
+    if (kind != "post") return
+    val mid = p.s("id")
+    val uid = "$key:$mid"
+    if (c.findPost(uid) != null) return
+
+    val m =
+        obj(
+            "uid" to uid,
+            "id" to mid,
+            "author" to person,
+            "sender" to sender.s("name"),
+            "mine" to mine,
+            "ts" to ts,
+            "event" to outgoing,
+        )
+    if (p.has("file")) {
+        val f = p.optJSONObject("file") ?: return
+        if (!Blobs.valid(f) || !f.s("mime").startsWith("image/")) return
+        val thumb = f.s("thumb")
+        if (thumb.isNotEmpty() && Posts.validThumb(thumb)) m.put("thumb", thumb)
+        m.put("file", Blobs.attachment(f))
+    }
+    if (!Posts.populate(m, p, time)) return
+
+    val list = c.ensurePosts()
+    val items = list.objects().toMutableList()
+    val insertPos = items.indexOfFirst { it.optLong("ts") > ts }.let { if (it < 0) items.size else it }
+    items.add(insertPos, m)
+    c.put("posts", Arr(items))
+    replayPostDeferred(c, uid)
+    prunePosts(c)
+}
+
+internal fun Account.postFilter(key: String, uid: String, enabled: Boolean, chatId: String = "") {
+    val isPerson = key == "postsMuted"
+    require(isPerson || key == "postsHiddenTypes")
+    val item =
+        if (isPerson) {
+            require(chat(chatId).optBoolean("group") && uid.isHex(16))
+            "$chatId:$uid"
+        } else {
+            require(Posts.validCategory(uid))
+            uid
+        }
+    val prefs = data.optJSONObject("prefs") ?: obj().also { data.put("prefs", it) }
+    val list = prefs.optJSONArray(key)?.strings()?.filterNot { it == item }?.toMutableList()
+        ?: mutableListOf()
+    if (enabled) list.add(item)
+    prefs.put(key, Arr(list))
+}
+
+internal fun Account.markPostsSeen() {
+    val prefs = data.optJSONObject("prefs") ?: obj().also { data.put("prefs", it) }
+    prefs.put(if (net == "tor") "torPostsSeen" else "postsSeen", now())
+}

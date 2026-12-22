@@ -1,0 +1,11 @@
+<resources>
+    <style name="LabTheme" parent="LabThemeBase" />
+    <style name="LabThemeBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F3F6F9</item>
+        <item name="android:colorAccent">#155BCD</item>
+        <item name="android:statusBarColor">#F3F6F9</item>
+        <item name="android:navigationBarColor">#122842</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Use only a private signing machine. No secrets are passed as command line
+# arguments. apksigner prompts at the terminal unless CI injects passwords.
+set -euo pipefail
+umask 077
+if [[ $# -ne 3 ]]; then
+    echo "Usage: android/tools/sign-release /path/to/key.jks alias /path/to/new.apk" >&2
+    exit 2
+fi
+root=$(cd "$(dirname "$0")/../.." && pwd)
+input="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+if [[ -z ${ANDROID_HOME:-} && -f "$root/android/local.properties" ]]; then
+    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties" | head -n 1)"
+fi
+if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+tools="${ANDROID_BUILD_TOOLS:-${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/35.0.0}"
+keystore="$1"
+alias_name="$2"
+out="$3"
+[[ -f "$input" && -r "$keystore" && ! -e "$out" && ! -L "$out" ]] || {
+    echo "Build :app:assembleRelease first, check the keystore and use an unused output path" >&2
+    exit 2
+}
+temp=$(mktemp -d "$(dirname "$out")/.sign.XXXXXXXX")
+cleanup() {
+    if [[ -f "$temp/app.apk" ]]; then unlink "$temp/app.apk"; fi
+    rmdir "$temp"
+}
+trap cleanup EXIT
+passwords=()
+if [[ -n ${ECHO_STORE_PASS:-} ]]; then passwords+=(--ks-pass env:ECHO_STORE_PASS); fi
+if [[ -n ${ECHO_KEY_PASS:-} ]]; then passwords+=(--key-pass env:ECHO_KEY_PASS); fi
+"$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias_name" \
+    "${passwords[@]}" --v4-signing-enabled false --out "$temp/app.apk" "$input"
+unset ECHO_STORE_PASS ECHO_KEY_PASS
+"$root/android/tools/check-apk" --release "$temp/app.apk"
+ln "$temp/app.apk" "$out"
+echo "Verified release APK written to $out"

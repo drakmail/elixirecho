@@ -1,0 +1,114 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Arch build and runtime dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel cmake dbus \
+            qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland qt6-websockets \
+            openssl libdatachannel zxing-cpp opus libvpx rust sqlite xz zstd noto-fonts noto-fonts-emoji
+
+      - uses: actions/checkout@v4
+
+      - name: Set up a user and a locale like a desktop's
+        run: |
+          useradd -m tester
+          chown -R tester .
+          sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+          locale-gen
+
+      - name: Build and test
+        run: su tester -c 'LANG=en_US.UTF-8 QT_QUICK_BACKEND=software CMAKE_BUILD_PARALLEL_LEVEL=3 dbus-run-session -- bin/test'
+
+      - name: Verify local build and installation
+        run: |
+          su tester -c '
+            set -e
+            test ! -e "$HOME/.local/bin/echolinux"
+            CMAKE_BUILD_PARALLEL_LEVEL=3 bin/build
+            "$HOME/.local/bin/echolinux" --version
+            cmake --install build --prefix "$HOME/check-install"
+            cmp "$HOME/.local/bin/echolinux" "$HOME/check-install/bin/echolinux"
+            cmp "$HOME/.local/share/applications/echolinux.desktop" share/echolinux.desktop
+          '
+
+  android-services:
+    name: Android services tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install service dependencies
+        run: python3 -m pip install -r android/services/requirements.txt
+
+      - name: Run service unit tests
+        run: python3 -m unittest discover -s android/services -p 'test_*.py'
+
+  android:
+    name: Android build and tests
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Arch build and Android prerequisites
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel cmake qt6-base openssl \
+            jdk17-openjdk rustup unzip curl perl sqlite xz zstd python pkgconf
+
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust Android targets
+        run: |
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Set up Android SDK
+        env:
+          ANDROID_HOME: /opt/android-sdk
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fLsS --retry 3 \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" \
+            -o /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;29.0.14206865"
+
+      - name: Build host JNI and reference peer
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk
+        run: android/tools/host
+
+      - name: Run Android unit tests, lint, and build staging and release APKs
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk
+          ANDROID_HOME: /opt/android-sdk
+        run: ./android/gradlew -p android :app:testDebugUnitTest :app:lintDebug :app:assembleStaging :app:assembleRelease --dependency-verification strict
+
+      - name: Verify staging APK
+        env:
+          ANDROID_HOME: /opt/android-sdk
+        run: android/tools/check-apk

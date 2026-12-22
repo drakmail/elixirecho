@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Local release checks, no network or device required.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+release=false
+if [[ ${1:-} == --release ]]; then release=true; shift; fi
+apk="${1:-android/app/build/outputs/apk/staging/app-staging.apk}"
+if [[ -z ${ANDROID_HOME:-} && -f android/local.properties ]]; then
+    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' android/local.properties | head -n 1)"
+fi
+if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+sdk="${ANDROID_HOME:?Set ANDROID_HOME}"
+tools="${ANDROID_BUILD_TOOLS:-$sdk/build-tools/35.0.0}"
+signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+echo "$signature" | grep -E '^(Verified using v[23] |Number of signers:|Signer #1 certificate SHA-256 digest:)'
+grep -Eq '^Verified using v[23] .*: true' <<<"$signature"
+grep -q '^Number of signers: 1$' <<<"$signature"
+"$tools/zipalign" -c -P 16 4 "$apk"
+badging=$("$tools/aapt" dump badging "$apk")
+grep -E '^(package:|native-code:|sdkVersion:|targetSdkVersion:)' <<<"$badging"
+if $release; then
+    grep -q "^package: name='cloud.aiomi.echo'" <<<"$badging"
+    if grep -qi 'certificate DN: .*Android Debug' <<<"$signature"; then
+        echo "Refusing a release signed with an Android debug certificate" >&2
+        exit 1
+    fi
+    cert_pin="${ECHO_RELEASE_CERT_SHA256:-}"
+    if [[ -z "$cert_pin" && -f android/release-cert.sha256 ]]; then
+        cert_pin="$(tr -d '[:space:]' < android/release-cert.sha256)"
+    fi
+    if [[ -n "$cert_pin" ]]; then
+        expected="$(printf '%s' "${cert_pin//:/}" | tr '[:upper:]' '[:lower:]')"
+        actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$signature")
+        [[ "$expected" == "$actual" ]] || { echo "Unexpected release signing certificate" >&2; exit 1; }
+    fi
+else
+    grep -q "^package: name='cloud.aiomi.echo.staging'" <<<"$badging"
+fi
+manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
+grep -qE 'android:allowBackup.*=\(type 0x12\)0x0$' <<<"$manifest"
+grep -qE 'android:usesCleartextTraffic.*=\(type 0x12\)0x0$' <<<"$manifest"
+if grep -qE 'android:debuggable.*=\(type 0x12\)0xffffffff|android.permission.(FOREGROUND_SERVICE|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)' <<<"$manifest"; then
+    echo 'Unexpected debug flag or background permission' >&2
+    exit 1
+fi
+python3 -c '
+import re, sys
+allowed = {
+    "org.echolinux.android.MainActivity": None,
+    "org.unifiedpush.android.embedded_fcm_distributor.impl.FirebaseReceiver": "com.google.android.c2dm.permission.SEND",
+    "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
+}
+found = {}
+for chunk in re.split(r"(?m)^      E: (?:activity(?:-alias)?|service|provider|receiver) ", sys.stdin.read())[1:]:
+    attrs = chunk.split("\n        E: ")[0]
+    if not re.search(r"android:exported.*=\(type 0x12\)0xffffffff", attrs):
+        continue
+    def value(field):
+        match = re.search(r"android:" + field + r"\([^=]*\)=\"([^\"]*)\"", attrs)
+        return match[1] if match else None
+    found[value("name")] = value("permission")
+if found != allowed:
+    raise SystemExit("Unexpected exported components or permissions: " + repr(found))
+' <<<"$manifest"
+echo "Application flags and background permissions verified"
+python3 - "$apk" <<'PY'
+import struct
+import sys
+import zipfile
+
+abis = {"arm64-v8a": 183, "x86_64": 62}
+required = {"libecho.so", "libsqlcipher.so", "libjingle_peerconnection_so.so"}
+seen = {abi: set() for abi in abis}
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    for name in apk.namelist():
+        if name.lower().endswith((".js",".mjs",".wasm")) or "libQt" in name:
+            raise SystemExit(f"Unexpected runtime asset {name}")
+        if not name.startswith("lib/") or not name.endswith(".so"):
+            continue
+        _, abi, filename = name.split("/")
+        data = apk.read(name)
+        seen[abi].add(filename)
+        if data[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H",data,18)[0] != abis[abi]:
+            raise SystemExit(f"Wrong binary format for {name}")
+        start = struct.unpack_from("<Q",data,32)[0]
+        size, count = struct.unpack_from("<HH",data,54)
+        segments = [start+i*size for i in range(count)
+                    if struct.unpack_from("<I",data,start+i*size)[0]==1]
+        if not segments or any(struct.unpack_from("<Q",data,i+48)[0]<16384 for i in segments):
+            raise SystemExit(f"Bad LOAD alignment for {name}")
+for abi,libs in seen.items():
+    if not required<=libs:
+        raise SystemExit(f"Missing native libraries for {abi}")
+    print(f"{abi}: {len(libs)} ELF libraries, all LOAD alignments >= 16 KiB")
+PY
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$apk"
+else
+    shasum -a 256 "$apk"
+fi

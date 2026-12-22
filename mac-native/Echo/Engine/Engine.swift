@@ -179,6 +179,7 @@ final class Engine: @unchecked Sendable {
     func commit(_ c: Entry, _ add: [Package], _ remove: [Int] = []) throws -> B {
         guard c.admin, var state = c.group, !c.closed else { throw EchoError("Administrator required") }
         let (packet, welcome) = try state.commit(add, remove: remove)
+        try c.validateMembership(state)
         try publish(c.tag, packet.b64)
         c.install(state)
         c.d["rotated"] = now

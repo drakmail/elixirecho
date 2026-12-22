@@ -21,10 +21,44 @@ enum Reliability {
             fatalError("Expected failure")
         } catch {}
     }
+    static func directMembership(_ dir: URL) throws {
+        let e = try engine(dir)
+        defer { e.stop() }
+        for suite in [Suite.classic, .pq] {
+            var admin = try MLS(LocalPackage(suite, bytes("{}")))
+            let bob = try LocalPackage(suite, bytes("{}"))
+            let welcome = try admin.commit([bob.packet]).1
+            let peer = try MLS(welcome: welcome, local: bob, expected: admin.own.key)
+            let chat = e.conversation(peer, [:])
+            let local = e.conversation(admin, [:])
+            let stranger = try LocalPackage(suite, bytes("{}"))
+            var fork = admin
+            let attack = try fork.commit([stranger.packet]).0
+            try require((try? e.receive(chat, attack.b64)) == nil, "Accepted a third person in a direct chat")
+            try require(chat.group?.current.number == peer.current.number && chat.members.count == 2)
+            let pending = e.pending.count
+            mustFail { _ = try e.commit(local, [stranger.packet]) }
+            try require(e.pending.count == pending && local.group?.current.number == admin.current.number)
+
+            let keys = try suite.keys()
+            let cert = try suite.sign(admin.signing, bytes("oc/v1/device|" + admin.gid.hex + "|" + keys.0.hex))
+            let owner = suite == .pq ? admin.own.key.sha.hex : admin.own.key.hex
+            let device = try LocalPackage(suite, json(["o": owner, "c": cert.b64, "dv": "Tablet"]), keys)
+            let valid = try admin.commit([device.packet]).0
+            try e.receive(chat, valid.b64)
+            try require(chat.members.count == 3 && Set(chat.members.map { $0.s("person") }).count == 2)
+
+            let group = e.conversation(peer, ["kind": "group"])
+            try e.receive(group, attack.b64)
+            try require(group.members.count == 3)
+        }
+        print("PASS: direct chat membership, linked devices and group additions")
+    }
     static func check() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: dir) }
+        try directMembership(dir.appendingPathComponent("membership"))
         try recovery(dir.appendingPathComponent("send"))
         try crash(dir.appendingPathComponent("interrupted"))
         try await history(dir.appendingPathComponent("history"))

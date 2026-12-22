@@ -108,6 +108,13 @@ final class Entry {
         group?.suite ?? (d.s("suite").contains("MLDSA") || inv.i("v") == 2 || d.b("pq") ? .pq : .classic)
     }
     var ctl: String { bytes("oc/v1/ctl|" + tag).sha.prefix(16).hex }
+    func validateMembership(_ next: MLS) throws {
+        guard d.s("kind") != "group", let old = group else { return }
+        // Compare full owner keys so certified devices still belong to their original person.
+        let people = Set(old.members.values.map { old.owner($0) })
+        try require(people.count == 2 && Set(next.members.values.map { next.owner($0) }) == people,
+                    "Invalid direct chat membership")
+    }
     func install(_ state: MLS) {
         group = state
         let code = state.code

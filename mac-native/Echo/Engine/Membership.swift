@@ -81,11 +81,7 @@ extension Engine {
                     let next = try? validatedWelcome(local, body, st.gid.hex, admin.key),
                     next.current.number > st.current.number
                 else { continue }
-                c.d["admin"] = body.i("a")
-                c.d["rekeys"] = nil
-                c.d["rejoin"] = nil
-                c.d["awaitingRekey"] = nil
-                try changed(c, next, B())
+                try changed(c, next, B(), welcomeAdmin: body.i("a"))
                 return
             }
         }
@@ -136,9 +132,15 @@ extension Engine {
         try require(c.admin && !indices.isEmpty && c.myPerson != person && c.d.s("kind") == "group")
         _ = try commit(c, [], indices)
     }
-    func changed(_ c: Entry, _ next: MLS, _ aad: B) throws {
+    func changed(_ c: Entry, _ next: MLS, _ aad: B, welcomeAdmin: Int? = nil) throws {
         guard let old = c.group else { return }
-        if !aad.isEmpty {
+        try c.validateMembership(next)
+        if let welcomeAdmin {
+            c.d["admin"] = welcomeAdmin
+            c.d["rekeys"] = nil
+            c.d["rejoin"] = nil
+            c.d["awaitingRekey"] = nil
+        } else if !aad.isEmpty {
             let body = try old.export("ctl").decode("admin", aad.string)
             let pub = body.s("k")
             guard let admin = old.members[c.d.i("admin")], next.members[body.i("l")]?.key.hex == pub else {

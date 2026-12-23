@@ -37,7 +37,7 @@ SIGNAL = b"echo:v2"
 SIGNAL_SIZE = 64  # Google must not tell a confirmation from a wake-up by its size.
 GAP = 12
 # One phone. All its chats share these limits, whatever the Watchers send.
-WAKE = Rate(10, 120)
+WAKE = Rate(30, 60)
 CONFIRM = Rate(32, 900)
 ATTEMPTS = 3
 SETTLE = 6  # FCM may refuse a new address for a few seconds after registration

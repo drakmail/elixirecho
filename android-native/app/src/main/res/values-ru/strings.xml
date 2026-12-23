@@ -219,14 +219,18 @@
     <string name="push_privacy_note">Доставка через Google Play работает вне Tor. Google может видеть IP телефона и время доставки. При выключенных уведомлениях Echo проверяет чаты при открытии.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Передаём подписки через Tor</string>
-    <string name="push_status_confirming">Подтверждаем подписки. Не закрывайте Echo одну-две минуты</string>
+    <string name="push_status_confirming">Подключаем чаты. Echo можно свернуть, он закончит сам</string>
+    <string name="push_status_confirming_locked">Подключаем чаты. После блокировки Echo продолжит, когда вы его откроете</string>
     <string name="push_status_silent">Серверы не подтвердили часть чатов. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>
     <string name="push_status_connected">Подключено к Google</string>
     <string name="push_status_pending">Ожидаем регистрацию в Google</string>
     <string name="push_status_error">Не удалось зарегистрироваться. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>
     <string name="push_status_manual">Не удалось зарегистрировать устройство. Проверьте сервисы Google Play.</string>
-    <string name="push_no_chats_note">Когда появятся подключённые чаты, их можно будет выбрать здесь.</string>
-    <string name="push_select_chats_note">Выберите чаты, для которых хотите получать уведомления.</string>
+    <string name="push_no_chats_note">Для новых чатов уведомления включатся сами.</string>
+    <string name="push_select_chats_note">Уведомления включены для всех чатов, в том числе новых. Ненужные можно отключить.</string>
+    <string name="push_chat_ready">Подключено</string>
+    <string name="push_chat_waiting">Подключается</string>
+    <string name="push_chat_silent">Сервер не отвечает</string>
     <string name="push_disable">Отключить уведомления</string>
     <string name="push_no_bundled_note">В эту сборку не включены публичные серверы. Нужен каталог с ключами Watcher и Gateway от проверенных операторов.</string>
     <string name="push_scan_catalog">Сканировать каталог</string>
@@ -234,7 +238,6 @@
     <string name="push_operators_note">Проверьте, что серверы принадлежат разным людям или компаниям. Приложение выбирает пару по указанным в каталоге именам операторов.</string>
     <string name="push_refresh_connection">Обновить подключение</string>
     <string name="push_enable_google">Разрешить через Google</string>
-    <string name="push_pending_note">Изменения ждут отправки. Оставьте приложение открытым до подключения к Tor.</string>
 
     <!-- Calls -->
     <string name="call_need_mic_and_camera">Нужен доступ к микрофону и камере</string>

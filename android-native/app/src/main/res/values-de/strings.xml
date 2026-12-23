@@ -219,14 +219,18 @@
     <string name="push_privacy_note">Die Zustellung über Google Play erfolgt außerhalb von Tor. Google kann die IP-Adresse deines Telefons und den Zustellzeitpunkt sehen. Sind Benachrichtigungen aus, prüft Echo Chats beim Öffnen.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Abonnements werden über Tor gesendet</string>
-    <string name="push_status_confirming">Abonnements werden bestätigt. Lass Echo ein bis zwei Minuten geöffnet</string>
+    <string name="push_status_confirming">Chats werden verbunden. Du kannst Echo verlassen, es macht allein weiter</string>
+    <string name="push_status_confirming_locked">Chats werden verbunden. Nach der Sperre macht Echo weiter, wenn du es öffnest</string>
     <string name="push_status_silent">Die Server haben einige Chats nicht bestätigt. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>
     <string name="push_status_connected">Mit Google verbunden</string>
     <string name="push_status_pending">Warten auf Google-Registrierung</string>
     <string name="push_status_error">Registrierung fehlgeschlagen. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>
     <string name="push_status_manual">Gerät konnte nicht registriert werden. Prüfe die Google Play-Dienste.</string>
-    <string name="push_no_chats_note">Sobald verbundene Chats vorhanden sind, kannst du sie hier auswählen.</string>
-    <string name="push_select_chats_note">Wähle die Chats aus, für die du Benachrichtigungen erhalten möchtest.</string>
+    <string name="push_no_chats_note">Für neue Chats werden Benachrichtigungen automatisch aktiviert.</string>
+    <string name="push_select_chats_note">Benachrichtigungen sind für alle Chats aktiv, auch für neue. Nicht benötigte kannst du ausschalten.</string>
+    <string name="push_chat_ready">Verbunden</string>
+    <string name="push_chat_waiting">Wird verbunden</string>
+    <string name="push_chat_silent">Server antwortet nicht</string>
     <string name="push_disable">Benachrichtigungen deaktivieren</string>
     <string name="push_no_bundled_note">Diese Version enthält keine öffentlichen Server. Du benötigst einen Katalog mit Watcher- und Gateway-Schlüsseln vertrauenswürdiger Betreiber.</string>
     <string name="push_scan_catalog">Katalog scannen</string>
@@ -234,7 +238,6 @@
     <string name="push_operators_note">Prüfe, ob die Server verschiedenen Personen oder Unternehmen gehören. Die App wählt ein Paar anhand der Betreibernamen im Katalog.</string>
     <string name="push_refresh_connection">Verbindung aktualisieren</string>
     <string name="push_enable_google">Über Google erlauben</string>
-    <string name="push_pending_note">Änderungen warten auf den Versand. Lass die App geöffnet, bis Tor verbunden ist.</string>
 
     <!-- Calls -->
     <string name="call_need_mic_and_camera">Zugriff auf Mikrofon und Kamera erforderlich</string>

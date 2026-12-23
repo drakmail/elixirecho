@@ -49,8 +49,10 @@ from push import gateway_url, same_operator
 from push import main as push_main
 from watcher import (
     CONTROL_PAGE,
+    LOUD,
     PREFIX,
     PROBE_TTL,
+    QUIET,
     Watcher,
     batches,
     follow_once,
@@ -84,14 +86,14 @@ def signed(tag, content=None, age=0, ts=None, key=None):
     )
 
 
-def member_key(wake):
+def member_key(wake, kind=LOUD):
     """What Echo for Android does before it signs a message."""
     start = PrivateKey()
     one = PublicKey.from_secret(b"\1")
     point = start.public_key
     for step in itertools.count(1):
         point = PublicKey.combine_keys([point, one])
-        if marked(wake, point.format()[1:]):
+        if marked(wake, point.format()[1:], kind):
             return start.add(step.to_bytes(32))
 
 
@@ -193,6 +195,7 @@ class PushBase(unittest.IsolatedAsyncioTestCase):
             gateway=self.gid,
             tag=self.tag,
             wake=encode(self.wake),
+            pace=120,
         )
         cmd.update(changes)
         return PREFIX + seal(self.w["public"], cmd, WATCH)
@@ -263,7 +266,7 @@ class PushTest(PushBase):
         await relay_roundtrip(self.watcher, grants, signed(self.tag))
         self.assertEqual(due(self.watcher), [(self.gid, self.box)])
         await relay_roundtrip(self.watcher, [], signed(self.tag))
-        self.assertEqual(due(self.watcher, time.monotonic() + 12), [(self.gid, self.box)])
+        self.assertEqual(due(self.watcher, time.monotonic() + 16), [(self.gid, self.box)])
 
     def test_only_owner_can_rotate_and_drop(self):
         watch = self.watcher
@@ -283,11 +286,11 @@ class PushTest(PushBase):
         self.assertEqual(due(watch), [(self.gid, self.box)])
         self.assertTrue(watch.command(self.request(3, box=new_box)))
         watch.event(signed(self.tag), True)
-        self.assertEqual(due(watch, time.monotonic() + 12), [(self.gid, new_box)])
+        self.assertEqual(due(watch, time.monotonic() + 16), [(self.gid, new_box)])
         self.assertTrue(watch.command(self.drop(4, box=new_box)))
         self.assertFalse(watch.command(self.request(3, box=new_box)))
         self.assertFalse(watch.labels())
-        rows = list(watch.db.execute("SELECT owner,label,gateway,box,wake FROM grants"))
+        rows = list(watch.db.execute("SELECT owner,label,gateway,box,wake FROM phones"))
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(r[0] != self.token and r[1:] == (None,) * 4 for r in rows))
 
@@ -303,6 +306,9 @@ class PushTest(PushBase):
             dict(owner="wrong"),
             dict(extra="x"),
             dict(wake="AA"),
+            dict(pace=60),
+            dict(pace=True),
+            dict(pace="120"),
             dict(code="x" * 30),
             dict(code=None),
         ]:
@@ -318,7 +324,7 @@ class PushTest(PushBase):
         self.assertFalse(watch.command(self.ask()))
         # Nothing about an unconfirmed request is kept, on disk or as a label.
         self.assertFalse(watch.labels())
-        self.assertFalse(list(watch.db.execute("SELECT * FROM grants")))
+        self.assertFalse(list(watch.db.execute("SELECT * FROM phones")))
         [(gateway, box, code)] = codes(watch)
         self.assertEqual((gateway, box), (self.gid, self.box))
         self.assertRegex(code, CODE)
@@ -453,12 +459,12 @@ class PushTest(PushBase):
                 service.accept(dict(box=self.seal()))
                 await clock.advance(1)
             busy = len(sent)
-            await clock.advance(120)
-        # Ten at once, then one every two minutes.
-        self.assertLessEqual(busy, 10 + 3600 // 120)
-        self.assertGreaterEqual(busy, 3600 // 120)
+            await clock.advance(60)
+        # Thirty in a row, then one a minute.
+        self.assertLessEqual(busy, 30 + 3600 // 60)
+        self.assertGreaterEqual(busy, 3600 // 60)
         self.assertEqual(len(sent), busy + 1)
-        self.assertLessEqual(max(b - a for a, b in itertools.pairwise(sent)), 121)
+        self.assertLessEqual(max(b - a for a, b in itertools.pairwise(sent)), 61)
 
     async def test_confirmations_have_their_own_budget(self):
         send = AsyncMock(return_value=True)
@@ -1292,28 +1298,79 @@ class PushTest(PushBase):
             def member(key=None):
                 watch.event(signed(self.tag, key=key or member_key(self.wake)), True)
 
-            # Five signals from strangers pass, then one in 15 minutes.
-            for i in range(20):
+            # Twenty signals from strangers pass, then one in two minutes.
+            passed = 0
+            for i in range(40):
                 junk()
-                self.assertEqual(fire(i * 12), int(i < 5))
+                passed += fire(i * 15)
+            self.assertEqual(passed, 24)
             # A message of a member does not wait for that.
             junk()
             key = member_key(self.wake)
             member(key)
-            self.assertEqual(fire(240), 1)
+            self.assertEqual(fire(601), 1)
             # It covered the waiting signals too.
             self.assertEqual(fire(5000), 0)
-            # The next one comes a minute after the last, once for all messages.
+            # The next one comes 15 seconds after the last, once for all messages.
             member()
             self.assertEqual(fire(5000), 1)
             for _ in range(5):
                 member()
-            self.assertEqual(fire(5059), 0)
-            self.assertEqual(fire(5061), 1)
+            self.assertEqual(fire(5014), 0)
+            self.assertEqual(fire(5016), 1)
             self.assertEqual(fire(9000), 0)
             # A key works once. Someone who copies it gets the slow lane.
             member(key)
             self.assertFalse(watch.leases[digest(decode(self.token))].quick)
+
+    def test_receipts_of_members_do_not_wake(self):
+        watch = self.watcher
+        watch.command(self.request())
+        self.assertFalse(marked(self.wake, member_key(self.wake).public_key_xonly.format(), QUIET))
+        # The same values are in WakeTest.kt.
+        self.assertTrue(marked(b"\7" * 32, bytes.fromhex("7bf55268f9048f6b8af0873f784a775374ac9bdaa98c85bd176e001eac1d97f5"), QUIET))
+        for _ in range(3):
+            watch.event(signed(self.tag, key=member_key(self.wake, QUIET)), True)
+        self.assertFalse(due(watch))
+        # Someone else in the chat has another secret, so there it is an ordinary event.
+        watch.command(self.request(owner=encode(os.urandom(32)), wake=encode(os.urandom(32))))
+        watch.event(signed(self.tag, key=member_key(self.wake, QUIET)), True)
+        self.assertEqual(len(due(watch)), 1)
+
+    def test_phone_chooses_a_slower_pace_for_a_chat_with_junk(self):
+        def hour(watch, clock):
+            count = 0
+            for _ in range(240):
+                clock.now += 15
+                watch.event(signed(self.tag, key=self.junk), True)
+                self.junk = PrivateKey()
+                count += len(due(watch, clock.now))
+            return count
+
+        self.junk = PrivateKey()
+        for pace, most in [(120, 50), (900, 9), (3600, 2)]:
+            watch, clock = self.make_watcher(), Clock()
+            with patch("watcher.time", clock):
+                watch.command(self.request(pace=pace))
+                self.assertIn(hour(watch, clock), range(most - 1, most + 2))
+                # Members do not notice.
+                clock.now += 15
+                watch.event(signed(self.tag, key=member_key(self.wake)), True)
+                self.assertEqual(len(due(watch, clock.now)), 1)
+                # The ordinary pace returns at once.
+                watch.command(self.request(2, pace=120))
+                self.assertGreater(hour(watch, clock), 28)
+
+    def test_budget_of_a_chat_that_nobody_opens(self):
+        watch, clock = self.watcher, Clock()
+        with patch("watcher.time", clock):
+            watch.command(self.request())
+            count = 0
+            for _ in range(24 * 60):
+                clock.now += 60
+                watch.signal(self.tag, os.urandom(32))
+                count += len(due(watch, clock.now))
+        self.assertLessEqual(count, 120 + 24 * 6 + 2)
 
     def test_owner_limits(self):
         watch = self.watcher

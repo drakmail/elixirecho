@@ -67,6 +67,16 @@ internal class EchoModel(
     private var vault: Vault? = null
     private var a = Account()
     private var foreground = false
+    // After the user leaves, Echo may stay connected to finish what it has begun.
+    private var finishing = false
+    private var leaving = false // the first two seconds
+    private var leftAt = 0L
+    private var spokeAt = 0L
+    private val missedCalls = mutableListOf<Obj>()
+    private val junk = JunkCounter()
+    private val awake
+        get() = foreground || leaving || finishing
+
     private var started = false
     private var selected = ""
     private var lastMaintenance = 0L
@@ -95,8 +105,9 @@ internal class EchoModel(
         dispatch { openProfile(false) }
         main.scheduleWithFixedDelay(
             {
-                if (started && foreground)
+                if (started && awake)
                     runCatching { tick() }.onFailure { error(R.string.error_connection_refresh) }
+                if (finishing && !unfinished()) disconnect()
             },
             1,
             1,
@@ -186,6 +197,8 @@ internal class EchoModel(
                 vault = null
                 a = Account()
                 cache.clear()
+                junk.clear()
+                missedCalls.clear()
                 downloads.clear()
                 _screen.value = Screen(loaded = true, protection = true, needsUnlock = true)
                 _covered.value = false
@@ -219,6 +232,12 @@ internal class EchoModel(
         val visible = next.chatOrNull(selected)
         if (visible != null && foreground) visible.put("unread", 0)
         push.reconcile(next, enrolling)
+        val news =
+            !foreground &&
+                next.chats.any { c ->
+                    c.notifies() &&
+                        c.optInt("unread") > (a.chatOrNull(c.s("id"))?.optInt("unread") ?: 0)
+                }
         val db = checkNotNull(vault)
         try {
             db.commit(next)
@@ -231,21 +250,36 @@ internal class EchoModel(
         }
         for (c in next.chats) next.trimWindow(c, if (c.s("id") == selected) pageSize else WINDOW)
         a = next
+        if (next.spokeAt > 0) spokeAt = next.spokeAt
+        next.spokeAt = 0
         if (profile == "echo.db")
             runCatching {
                 push.registration.allow(
-                    next.data.has("push") &&
-                        next.chats.any { it.has("state") && it.optBoolean("notify") }
+                    next.data.has("push") && next.chats.any { it.notifies() }
                 )
             }
                 .onFailure { error(R.string.error_check_notifications) }
         cache.clear()
         cache.addAll(a.data.a("seen").strings())
         publish()
-        if (started && foreground && route.mode == a.net)
+        if (started && awake && route.mode == a.net)
             runCatching { sync() }.onFailure { error(R.string.error_connection_interrupted) }
         val signals = next.calls.toList()
         next.calls.clear()
+        if (!foreground) {
+            missedCalls += signals
+            val ringing = signals.any {
+                !it.optBoolean("mine") &&
+                    it.o("data").isLoud() &&
+                    next.chat(it.s("chat")).notifies()
+            }
+            if (a.data.has("push") && (news || ringing)) getApplication<Application>().showUpdates()
+            return
+        }
+        deliverCalls(signals)
+    }
+
+    private fun deliverCalls(signals: List<Obj>) {
         val rooms = screen.value.chats
         ui.post {
             calls.refresh(rooms)
@@ -348,14 +382,26 @@ internal class EchoModel(
         }
         dispatch {
             foreground = on
-            if (started && on && route.mode.isEmpty()) connect()
+            leaving = !on
+            if (on) stay(false)
+            if (started && on) {
+                if (route.mode.isEmpty()) connect()
+                val calls = missedCalls.filter { now() - it.o("data").optLong("ts") < 90000 }
+                missedCalls.clear()
+                if (calls.isNotEmpty()) deliverCalls(calls)
+                // The open chat could get messages in the meantime. A commit marks them as read.
+                if ((a.chatOrNull(selected)?.optInt("unread") ?: 0) > 0)
+                    runCatching { commit(a.candidate()) }
+            }
             if (!on) {
-                // Allow a short activity transition. No service or wake lock.
+                leftAt = SystemClock.elapsedRealtime()
+                // Allow a short activity transition.
                 main.schedule(
                     {
-                        if (!foreground && vault != null) {
+                        leaving = false
+                        if (!foreground && !finishing && vault != null) {
                             ui.post { location.stop() }
-                            disconnect()
+                            if (unfinished()) stay(true) else disconnect()
                         }
                     },
                     2,
@@ -386,7 +432,32 @@ internal class EchoModel(
         }
     }
 
+    /**
+     * A subscription needs an answer through Google, and the Watcher also reports our own message.
+     * While Echo is still connected it hears the replies itself.
+     */
+    private fun unfinished(): Boolean {
+        val away = SystemClock.elapsedRealtime() - leftAt
+        if (!started || away > FINISH_LIMIT) return false
+        if (push.busy(a)) return true
+        return a.data.has("push") &&
+            (now() - spokeAt in 0..OWN_SIGNAL || (a.outbox().isNotEmpty() && away < OUTBOX_WAIT))
+    }
+
+    private fun stay(on: Boolean) {
+        if (finishing == on) return
+        finishing = on
+        val app = getApplication<Application>()
+        if (on) FinishJob.begin(app) { dispatch { if (!foreground && finishing) disconnect() } }
+        else {
+            Presence.coveredUntil = 0
+            FinishJob.end(app)
+        }
+    }
+
     private fun disconnect() {
+        leaving = false
+        stay(false)
         generation++
         relays.stop()
         push.stop()
@@ -430,6 +501,11 @@ internal class EchoModel(
     private fun tick() {
         val time = now()
         route.tick()
+        if (!foreground)
+            Presence.coveredUntil =
+                if (relays.online > 0 && a.outbox().isEmpty() && time - spokeAt in 0..OWN_SIGNAL)
+                    SystemClock.elapsedRealtime() + 3000
+                else 0
         if (time >= nextPostRelease) publish()
         if (route.client != null) {
             val pending = pendingFile
@@ -471,7 +547,7 @@ internal class EchoModel(
     }
 
     private fun ackPush(id: String) {
-        if (!foreground || !started) return
+        if (!awake || !started) return
         val next = a.candidate()
         if (next.ackPush(id)) commit(next)
     }
@@ -488,7 +564,7 @@ internal class EchoModel(
             next.data.put("push", pair)
             commit(next, enrolling = true)
             push.registration.register(pair.o("gateway").s("vapid"))
-            push.registration.allow(a.chats.any { it.has("state") && it.optBoolean("notify") })
+            push.registration.allow(a.chats.any { it.notifies() })
             status()
         } catch (_: Exception) {
             error(R.string.error_push_catalog)
@@ -501,7 +577,7 @@ internal class EchoModel(
         push.clearSession()
         push.registration.unregister()
         val next = a.candidate()
-        next.removePush()
+        next.data.remove("push")
         runCatching { commit(next) }.onFailure { error(R.string.error_push_revoke_save) }
         status()
     }
@@ -513,13 +589,30 @@ internal class EchoModel(
     }
 
     private fun ack(id: String) {
-        if (!started || !foreground || a.outbox().none { it.s("id") == id }) return
+        if (!started || !awake || a.outbox().none { it.s("id") == id }) return
         val next = a.candidate()
         if (next.ack(id)) commit(next)
     }
 
     private fun receive(e: Obj) {
-        if (!started || !foreground || e.s("id") in cache || a.seen(e)) return
+        if (!started || !awake || e.s("id") in cache || a.seen(e)) return
+        try {
+            take(e)
+        } catch (x: Exception) {
+            if (x.isBadPacket()) suspect(e)
+            throw x
+        }
+    }
+
+    private fun suspect(e: Obj) {
+        val id = a.junkChat(e)?.s("id") ?: return
+        if (!junk.add(id, e.s("id"))) return
+        val next = a.candidate()
+        next.chat(id).put("noisy", now())
+        commit(next)
+    }
+
+    private fun take(e: Obj) {
         if (e.s("content").startsWith("~blob ")) {
             val tag = Wire.destination(e)
             if (tag !in a.subscriptions()) return
@@ -558,7 +651,7 @@ internal class EchoModel(
             error(R.string.error_transfer_busy)
             return
         }
-        if (client == null || !foreground || !started) {
+        if (client == null || !awake || !started) {
             if (user && started) {
                 // A picker can stay open longer than the foreground Tor
                 // session. Retain the request in memory on the same route.
@@ -641,9 +734,7 @@ internal class EchoModel(
                         tag,
                         "~blob " + info,
                         if (event.optInt("kind") == 21445) 0 else remaining,
-                        next.chatOrNull(entry.s("chat"))
-                            ?.takeIf { entry.optBoolean("loud") }
-                            ?.wakeKey(),
+                        next.chatOrNull(entry.s("chat"))?.mark(entry.s("mark")),
                     )
                 entry.put("event", small)
                 next.data.a("seen").bounded(small.s("id"), 3000)
@@ -1073,3 +1164,6 @@ internal class EchoModel(
 }
 
 internal const val LOCK_DELAY = 30000L
+private const val OWN_SIGNAL = 30000L // the signal about our own message comes in this time
+private const val OUTBOX_WAIT = 60000L
+private const val FINISH_LIMIT = 600000L

@@ -10,6 +10,10 @@ internal fun grantCapturePermission(permission: String) {
     require(
         permission == Manifest.permission.CAMERA || permission == Manifest.permission.RECORD_AUDIO
     )
+    grantTestPermission(permission)
+}
+
+internal fun grantTestPermission(permission: String) {
     val inst = InstrumentationRegistry.getInstrumentation()
     val ctx = inst.targetContext
     if (ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return

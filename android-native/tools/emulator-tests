@@ -57,7 +57,7 @@ case "${1:-local}" in
     adb_test install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
     ;;
   local)
-    instrument "$namespace.AndroidCoreTest,$namespace.StoreTest,$namespace.MediaTest,$namespace.CallsTest,$namespace.ScreensTest"
+    instrument "$namespace.AndroidCoreTest,$namespace.StoreTest,$namespace.MediaTest,$namespace.CallsTest,$namespace.ScreensTest,$namespace.LeaveTest"
     ;;
   tor)
     instrument "$namespace.LiveTorTest" -e liveTor 1

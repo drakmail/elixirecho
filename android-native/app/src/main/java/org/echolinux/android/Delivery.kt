@@ -102,7 +102,10 @@ internal fun Obj.evictedEvents(): List<String> {
 internal fun Obj.dropForgedEpochs(epoch: Long, requested: Long) {
     fun possible(packet: Obj) =
         packet.getLong("epoch") <= epoch || packet.optLong("at") >= requested
-    put("future", Arr(a("future").objects().filter(::possible)))
+    val waiting = a("future").objects()
+    val left = waiting.filter(::possible)
+    if (waiting.size - left.size >= JUNK) put("noisy", now())
+    put("future", Arr(left))
     keepEvicted(::possible)
 }
 
@@ -148,6 +151,7 @@ internal fun Account.acceptCiphertext(c: Obj, event: Obj, body: String): Boolean
             "event" to id,
             "at" to now(),
             "created" to event.getLong("created_at"),
+            "key" to event.s("pubkey"),
         )
     if (!stored) packet.put("ephemeral", true)
     val pending = receiveOne(c, packet, false)
@@ -218,14 +222,25 @@ private fun Account.receiveOne(c: Obj, entry: Obj, allowGap: Boolean): Obj? {
                 val payload =
                     parseObj(r.bin("plaintext").decodeToString(throwOnInvalidSequence = true))
                 val epoch = if (r.has("reader")) r.getLong("readEpoch") else current
+                val sender = Mls.member(state, r.getInt("sender"))
                 (payload.remove("wake") as? Obj)?.let { c.receiveWake(it, epoch) }
-                applyPayload(c, Mls.member(state, r.getInt("sender")), payload)
+                if (!entry.has("ephemeral") && payload.isLoud())
+                    c.rememberMark(sender.s("key"), entry.s("key"))
+                applyPayload(c, sender, payload)
             }
         }
         else -> installCommit(c, r)
     }
     return null
 }
+
+internal fun Exception.isBadPacket() =
+    this is IllegalArgumentException ||
+        this is org.json.JSONException ||
+        this is NoSuchElementException ||
+        this is java.nio.charset.CharacterCodingException ||
+        this is java.security.GeneralSecurityException ||
+        this is IndexOutOfBoundsException
 
 internal fun Obj.readyToDrain(time: Long): Boolean {
     val state = optJSONObject("state") ?: return false
@@ -281,15 +296,7 @@ internal fun Account.drain(c: Obj, time: Long = now()) {
                     continue
                 } catch (e: Exception) {
                     // Local database failures must abort the entire transaction.
-                    if (
-                        e !is IllegalArgumentException &&
-                            e !is org.json.JSONException &&
-                            e !is NoSuchElementException &&
-                            e !is java.nio.charset.CharacterCodingException &&
-                            e !is java.security.GeneralSecurityException &&
-                            e !is IndexOutOfBoundsException
-                    )
-                        throw e
+                    if (!e.isBadPacket()) throw e
                     if (
                         entry.getLong("epoch") < epoch &&
                             !c.o("past").has(entry.getLong("epoch").toString())

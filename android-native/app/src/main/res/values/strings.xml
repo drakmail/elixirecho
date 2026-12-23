@@ -221,14 +221,18 @@
     <string name="push_privacy_note">Delivery via Google Play works outside Tor. Google may see your phone\'s IP address and delivery time. When notifications are off, Echo checks chats when you open it.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Sending subscriptions via Tor</string>
-    <string name="push_status_confirming">Confirming subscriptions. Keep Echo open for a minute or two</string>
+    <string name="push_status_confirming">Connecting chats. You can leave Echo, it will finish on its own</string>
+    <string name="push_status_confirming_locked">Connecting chats. After the app locks, Echo will continue when you open it</string>
     <string name="push_status_silent">The servers have not confirmed some chats. Echo will try again while it is open. You can also refresh the connection manually.</string>
     <string name="push_status_connected">Connected to Google</string>
     <string name="push_status_pending">Waiting for Google registration</string>
     <string name="push_status_error">Registration failed. Echo will retry while open. You can also refresh the connection manually.</string>
     <string name="push_status_manual">Could not register device. Check Google Play services.</string>
-    <string name="push_no_chats_note">Once you have connected chats, you can select them here.</string>
-    <string name="push_select_chats_note">Choose chats you want to receive notifications for.</string>
+    <string name="push_no_chats_note">Notifications will turn on for new chats automatically.</string>
+    <string name="push_select_chats_note">Notifications are on for all chats, including new ones. Turn off the ones you don\'t need.</string>
+    <string name="push_chat_ready">Connected</string>
+    <string name="push_chat_waiting">Connecting</string>
+    <string name="push_chat_silent">No answer from the server</string>
     <string name="push_disable">Disable notifications</string>
     <string name="push_no_bundled_note">No public servers are included in this build. You need a catalog with Watcher and Gateway keys from trusted operators.</string>
     <string name="push_scan_catalog">Scan catalog</string>
@@ -236,7 +240,6 @@
     <string name="push_operators_note">Verify that the servers belong to different people or companies. The app selects a pair using the operator names in the catalog.</string>
     <string name="push_refresh_connection">Refresh connection</string>
     <string name="push_enable_google">Allow via Google</string>
-    <string name="push_pending_note">Changes are waiting to be sent. Keep the app open until Tor connects.</string>
 
     <!-- Calls -->
     <string name="call_need_mic_and_camera">Microphone and camera access required</string>

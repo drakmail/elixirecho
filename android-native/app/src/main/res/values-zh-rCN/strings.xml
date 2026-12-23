@@ -219,14 +219,18 @@
     <string name="push_privacy_note">通过 Google Play 推送不经过 Tor。Google 可能会看到手机的 IP 地址和送达时间。关闭通知后，Echo 会在你打开应用时检查聊天。</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">正在通过 Tor 发送订阅</string>
-    <string name="push_status_confirming">正在确认订阅。请保持 Echo 打开一两分钟</string>
+    <string name="push_status_confirming">正在连接聊天。你可以离开 Echo，它会自动完成</string>
+    <string name="push_status_confirming_locked">正在连接聊天。应用锁定后，下次打开 Echo 时会继续</string>
     <string name="push_status_silent">服务器尚未确认部分聊天。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>
     <string name="push_status_connected">已连接到 Google</string>
     <string name="push_status_pending">正在等待 Google 注册</string>
     <string name="push_status_error">注册失败。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>
     <string name="push_status_manual">无法注册设备，请检查 Google Play 服务。</string>
-    <string name="push_no_chats_note">建立连接后的聊天将在此处供你选择。</string>
-    <string name="push_select_chats_note">选择需要接收通知的聊天。</string>
+    <string name="push_no_chats_note">新聊天会自动开启通知。</string>
+    <string name="push_select_chats_note">所有聊天（包括新聊天）都已开启通知。你可以关闭不需要的聊天。</string>
+    <string name="push_chat_ready">已连接</string>
+    <string name="push_chat_waiting">正在连接</string>
+    <string name="push_chat_silent">服务器没有响应</string>
     <string name="push_disable">关闭通知</string>
     <string name="push_no_bundled_note">此版本不包含公共服务器。你需要来自可信运营方的 Watcher 和 Gateway 密钥目录。</string>
     <string name="push_scan_catalog">扫描目录</string>
@@ -234,7 +238,6 @@
     <string name="push_operators_note">请确认两个服务器由不同个人或公司运营。应用会根据目录中的运营方名称配对选择。</string>
     <string name="push_refresh_connection">刷新连接</string>
     <string name="push_enable_google">允许通过 Google</string>
-    <string name="push_pending_note">更改正在等待发送。请保持应用打开直到连接 Tor。</string>
 
     <!-- Calls -->
     <string name="call_need_mic_and_camera">需要麦克风和相机权限</string>

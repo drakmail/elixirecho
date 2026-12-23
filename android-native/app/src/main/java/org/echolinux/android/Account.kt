@@ -27,6 +27,7 @@ internal class Account(
         get() = data.getString("name")
 
     val calls = mutableListOf<Obj>() // never serialized as plaintext
+    var spokeAt = 0L // the last message of our own in this transaction
 
     // The vault owns older messages. In-memory messages and queued
     // ciphertexts are immutable once committed. See History.kt.
@@ -112,11 +113,12 @@ internal class Account(
         tag: String,
         content: String,
         ttl: Int = Wire.MONTH,
-        loud: Boolean = false,
+        mark: String = "",
     ): String {
         require(active(c))
         if (data.a("queue").length() >= OUTBOX_LIMIT) throw OutboxFull()
-        val e = Wire.packet(tag, content, ttl, if (loud) c.wakeKey() else null)
+        val e = Wire.packet(tag, content, ttl, c.mark(mark))
+        if (mark == LOUD) spokeAt = now()
         data
             .a("queue")
             .put(
@@ -125,7 +127,7 @@ internal class Account(
                     "net" to net,
                     "event" to e,
                     "until" to now() + (if (ttl == 0) 20 else ttl) * 1000L,
-                    "loud" to loud.takeIf { it },
+                    "mark" to mark.ifEmpty { null },
                 )
             )
         data.a("seen").bounded(e.s("id"), 3000)
@@ -144,6 +146,7 @@ internal class Account(
         val i = q.objects().indexOfFirst { it.s("net") == net && it.o("event").s("id") == eventId }
         if (i < 0) return false
         val chatId = q.getJSONObject(i).s("chat")
+        if (q.getJSONObject(i).s("mark") == LOUD) spokeAt = now()
         q.remove(i)
         chatOrNull(chatId)?.let { c ->
             updateEvent(c, eventId) { m -> m.remove("event") }
@@ -315,6 +318,8 @@ internal class Account(
                 "notify",
                 "deferred",
                 "wake",
+                "marks",
+                "noisy",
             )) c.remove(k)
         val q = data.a("queue")
         for (i in q.length() - 1 downTo 0) if (q.getJSONObject(i).s("chat") == c.s("id"))

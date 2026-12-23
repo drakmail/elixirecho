@@ -12,6 +12,7 @@ internal data class PushView(
     val pending: Int = 0,
     val waiting: Int = 0,
     val silent: Int = 0,
+    val chats: Map<String, PushState> = emptyMap(),
 )
 
 /**
@@ -49,8 +50,14 @@ internal class PushControl(
             a.pushQueue().size,
             waiting,
             silent,
+            if (pair == null) emptyMap()
+            else a.chats.filter { it.notifies() }.associate { it.s("id") to a.pushState(it.s("id")) },
         )
     }
+
+    /** Something would stay unfinished if Echo disconnected now. */
+    fun busy(a: Account): Boolean =
+        a.pushBusy(restored) || (a.data.has("push") && registration.state == "pending")
 
     fun refreshDue(a: Account): Boolean =
         (a.data.has("push") &&

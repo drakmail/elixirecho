@@ -18,7 +18,8 @@ private const val PAUSE_MAX = 12000L
 private const val MINUTE = 60000L
 private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
-private const val WAKE_CHANGE = 10 * MINUTE // the limit of the Watcher
+private const val CHANGE = 2 * MINUTE // the Watcher accepts ten in ten minutes
+private const val ANSWER = 90000L // a code usually comes in seconds
 internal const val PUSH_SILENT = 3 // requests without an answer
 
 internal object PushPlan {
@@ -159,10 +160,8 @@ internal fun Account.ackPush(id: String): Boolean {
     return true
 }
 
-internal fun Account.removePush() {
-    data.remove("push")
-    chats.forEach { it.remove("notify") }
-}
+/** Every chat notifies unless the user has switched it off. */
+internal fun Obj.notifies() = has("state") && !has("left") && optBoolean("notify", true)
 
 private val spreading = SecureRandom()
 
@@ -183,13 +182,13 @@ private fun Obj.leaseId() =
 
 private fun Account.notified(): Map<String, Obj> =
     if (!data.has("push")) emptyMap()
-    else chats.filter { it.optBoolean("notify") && it.has("state") }.associateBy { it.s("id") }
+    else chats.filter { it.notifies() }.associateBy { it.s("id") }
 
 private enum class PushTask {
     DROP,
     CONFIRM,
     ASK,
-    WAKE,
+    CHANGE,
 }
 
 // A lease has "live", the address that the Watcher has accepted, and "ask", a
@@ -223,10 +222,10 @@ private fun pushTask(c: Obj, lease: Obj?, sub: String?, time: Long): PushTask? {
         if (ask != null) time >= lease.optLong("next")
         else live == null || !fits(live) || time >= live.getLong("renew")
     if (sub != null && due) return PushTask.ASK
-    if (live == null || time - lease.optLong("changed") in 0 until WAKE_CHANGE) return null
+    if (live == null || time - lease.optLong("changed") in 0 until CHANGE) return null
     val key = c.optJSONObject("wake")?.s("k").orEmpty()
     val same = if (key.isEmpty()) lease.optBoolean("own") else lease.s("wake") == key
-    return if (same) null else PushTask.WAKE
+    return if (same && lease.optInt("pace") == c.pace(time)) null else PushTask.CHANGE
 }
 
 internal fun Account.pushDue(sub: Obj?, time: Long = now()): Boolean =
@@ -234,14 +233,37 @@ internal fun Account.pushDue(sub: Obj?, time: Long = now()): Boolean =
 
 private fun Account.paused(time: Long) = data.optLong("pushNext") - time in 1..PAUSE_MAX
 
+/** Whether it makes sense to stay connected until the subscriptions are complete. */
+internal fun Account.pushBusy(sub: Obj?, time: Long = now()): Boolean =
+    pushQueue().isNotEmpty() ||
+        pushTasks(sub, time + CHANGE).isNotEmpty() ||
+        data.optJSONObject("leases")?.let { leases ->
+            leases.namesList().any {
+                val lease = leases.o(it)
+                lease.has("ask") && time - lease.optLong("asked") in 0 until ANSWER
+            }
+        } == true
+
+internal enum class PushState {
+    READY,
+    WAITING,
+    SILENT, // no answer from the servers
+}
+
+internal fun Account.pushState(chat: String, time: Long = now()): PushState {
+    val lease = data.optJSONObject("leases")?.optJSONObject(chat)
+    val live = lease?.optJSONObject("live")
+    return when {
+        live != null && live.getLong("expires") > time / 1000 -> PushState.READY
+        (lease?.optInt("tries") ?: 0) >= PUSH_SILENT -> PushState.SILENT
+        else -> PushState.WAITING
+    }
+}
+
 /** Chats without a working subscription, and how many of them get no answer. */
 internal fun Account.pushWaiting(time: Long = now()): Pair<Int, Int> {
-    val waiting =
-        notified().keys.map { data.optJSONObject("leases")?.optJSONObject(it) }.filter {
-            val live = it?.optJSONObject("live")
-            live == null || live.getLong("expires") <= time / 1000
-        }
-    return waiting.size to waiting.count { (it?.optInt("tries") ?: 0) >= PUSH_SILENT }
+    val states = notified().keys.map { pushState(it, time) }
+    return states.count { it != PushState.READY } to states.count { it == PushState.SILENT }
 }
 
 /** Make the next request to the Watcher. Each chat has its own secret owner token. */
@@ -252,7 +274,7 @@ internal fun Account.syncPush(
     time: Long = now(),
 ): Boolean {
     var changed = !consent && data.has("push")
-    if (changed) removePush()
+    if (changed) data.remove("push")
     if (!data.has("push") && !data.has("leases") && !data.has("pushEvents")) return changed
     val leases = data.optJSONObject("leases") ?: obj().also { data.put("leases", it) }
     val q = data.optJSONArray("pushEvents") ?: arr().also { data.put("pushEvents", it) }
@@ -299,7 +321,7 @@ internal fun Account.syncPush(
     val revision = maxOf(now(), lease.optLong("revision") + 1)
     val command = obj("owner" to lease.s("owner"), "revision" to revision)
     fun set(grant: Obj) {
-        command.put("op", "set").put("wake", wake)
+        command.put("op", "set").put("wake", wake).put("pace", chat?.pace(time) ?: PACE)
         for (k in listOf("tag", "expires", "gateway", "box", "code")) if (grant.has(k))
             command.put(k, grant.get(k))
     }
@@ -315,13 +337,13 @@ internal fun Account.syncPush(
             leases.remove(cid)
         }
         PushTask.CONFIRM,
-        PushTask.WAKE -> {
+        PushTask.CHANGE -> {
             if (task == PushTask.CONFIRM) {
                 lease.put("live", lease.o("ask").put("renew", spread(time + 8 * DAY, time + 11 * DAY)))
-                for (k in listOf("ask", "next", "tries")) lease.remove(k)
-            }
+                for (k in listOf("ask", "next", "tries", "asked", "changed")) lease.remove(k)
+            } else lease.put("changed", time)
             set(lease.o("live"))
-            lease.put("wake", wake).put("own", key.isEmpty()).put("changed", time)
+            lease.put("wake", wake).put("own", key.isEmpty()).put("pace", command.getInt("pace"))
         }
         PushTask.ASK -> {
             val room = checkNotNull(chat)
@@ -346,6 +368,7 @@ internal fun Account.syncPush(
             lease
                 .put("ask", ask)
                 .put("tries", tries + 1)
+                .put("asked", time)
                 .put("next", time + spread(pause, pause + pause / 4))
             set(ask)
         }

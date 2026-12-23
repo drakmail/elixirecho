@@ -97,9 +97,9 @@ public:
 
 // Choose the one-time key so that members and their Watchers recognise the
 // event. For everyone else it is an ordinary random key. See watcher.py.
-void mark(const secp256k1_context *ctx, Ephemeral &sk, const Bytes &wake) {
+void mark(const secp256k1_context *ctx, Ephemeral &sk, const Bytes &wake, bool quiet) {
     check(wake.size() == 32);
-    Hmac hmac(wake, "echo/wake/v1|");
+    Hmac hmac(wake, quiet ? "echo/quiet/v1|" : "echo/wake/v1|");
     unsigned char scalar[32] = {}, encoded[33], mac[32];
     scalar[31] = 1;
     secp256k1_pubkey one, point, sum;
@@ -133,7 +133,7 @@ Json nostrRequest(const Json &req) {
         std::array<unsigned char, 64> signature;
         check(RAND_priv_bytes(sk.seed, 32) == 1 && RAND_priv_bytes(sk.aux, 32) == 1);
         if (req.contains("wake"))
-            mark(ctx, sk, field(req, "wake"));
+            mark(ctx, sk, field(req, "wake"), req.value("quiet", false));
         check(secp256k1_keypair_create(ctx, &sk.key, sk.seed) &&
               secp256k1_keypair_xonly_pub(ctx, &pub, nullptr, &sk.key) &&
               secp256k1_xonly_pubkey_serialize(ctx, encoded.data(), &pub));

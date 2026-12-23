@@ -47,8 +47,7 @@ class PushChainTest {
                 assertEquals("ready", reg.state)
                 val sub = checkNotNull(reg.subscription(key))
                 a.data.put("push", pair)
-                chat.put("notify", true)
-                val other = a.newGroup("Другая группа").put("notify", true)
+                val other = a.newGroup("Другая группа")
                 val control = PushControl(ctx, { it() }, {}, emptyList())
                 while (a.pushWaiting().first > 0) {
                     assertTrue(control.refreshDue(a))

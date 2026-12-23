@@ -43,18 +43,23 @@ from common import (
 from limits import Bucket, Busy, Rate, retry_after
 
 PREFIX = "echo-push:2:"
-MARK = b"echo/wake/v1|"
+LOUD = b"echo/wake/v1|"
+QUIET = b"echo/quiet/v1|"
 MARK_BITS = 12
 HASH = "[a-f0-9]{64}"
 CONTROL_PAGE = 256
 MAX_CONTROL_PAGES = 64
 PROBE_TTL = 600
 CONNECT = 20
+GAP = 15
+# Marked messages of members.
+QUICK = Rate(20, 60)
 # Events without a mark come from other clients or from strangers. The text of
-# a notification never changes, so late or combined signals lose nothing.
-SLOW = Rate(5, 900)
-SLOW_GAP = 12
-QUICK_GAP = 60
+# a notification never changes, so late or combined signals lose nothing. A
+# phone that has found junk in a chat chooses a slower pace for it.
+PACES = {120: Rate(20, 120), 900: Rate(5, 900), 3600: Rate(1, 3600)}
+# The same events over days, in case nobody opens Echo to look at them.
+LONG = Rate(120, 600)
 CHANGES = Rate(10, 600)
 RENEWALS = Rate(3, 3600)
 BAD = (ValueError, KeyError, TypeError, OverflowError, IndexError, RecursionError, tink.TinkError)
@@ -117,13 +122,14 @@ def lease_id(label, gateway, expiry, box):
     return digest(f"{label}|{gateway}|{expiry}|{box}".encode())
 
 
-def marked(wake, pubkey):
+def marked(wake, pubkey, kind=LOUD):
     """Members choose the one-time key of an event so that this hash starts with 12 zero bits.
 
     Anyone without the secret of the chat sees an ordinary random key. A
-    stranger hits the mark once in 4096 events and does not learn when.
+    stranger hits the mark once in 4096 events and does not learn when. The
+    other kind of mark is for receipts and reactions, which wake nobody.
     """
-    mac = hmac.digest(wake, MARK + pubkey, "sha256")
+    mac = hmac.digest(wake, kind + pubkey, "sha256")
     return int.from_bytes(mac[:4]) >> (32 - MARK_BITS) == 0
 
 
@@ -152,8 +158,11 @@ class Lease:
     gateway: str
     box: str
     wake: bytes
+    pace: int
     # Only in memory. At most one signal waits for each lease.
+    fast: float = 0
     slow: float = 0
+    long: float = 0
     free: float = 0
     changes: float = 0
     asked: float = 0
@@ -262,16 +271,17 @@ class Watcher:
           PRAGMA synchronous = NORMAL;
           PRAGMA secure_delete = ON;
           DROP TABLE IF EXISTS leases;
-          CREATE TABLE IF NOT EXISTS grants (
+          DROP TABLE IF EXISTS grants;
+          CREATE TABLE IF NOT EXISTS phones (
             owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, expiry INTEGER NOT NULL,
-            label TEXT, gateway TEXT, box TEXT, wake BLOB
+            label TEXT, gateway TEXT, box TEXT, wake BLOB, pace INTEGER
           );
-          CREATE INDEX IF NOT EXISTS cleanup ON grants(expiry);
+          CREATE INDEX IF NOT EXISTS expiry ON phones(expiry);
           CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
         """)
         row = self.db.execute("SELECT value FROM state WHERE name='alive'").fetchone()
         self.alive = row[0] if row else 0
-        for row in self.db.execute("SELECT * FROM grants WHERE expiry>?", (seconds(),)):
+        for row in self.db.execute("SELECT * FROM phones WHERE expiry>?", (seconds(),)):
             if row[3] is None:
                 self.dropped[row[0]] = (*row[1:3], 0)
             else:
@@ -310,7 +320,7 @@ class Watcher:
             self.unlink(owner)
         self.dropped = {k: v for k, v in self.dropped.items() if v[1] > now}
         with self.db:
-            self.db.execute("DELETE FROM grants WHERE expiry<=?", (now,))
+            self.db.execute("DELETE FROM phones WHERE expiry<=?", (now,))
         dates = [lease.expiry for lease in self.leases.values()]
         self.expires = min([now + 3600, *dates, *(v[1] for v in self.dropped.values())])
 
@@ -323,11 +333,12 @@ class Watcher:
         # Labels of removed leases must not stay in the write-ahead log.
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
-    def save(self, owner, revision, expiry, label=None, gateway=None, box=None, wake=None):
+    def save(self, owner, revision, expiry, *lease):
+        """Without a lease this is only a note that the owner has removed it."""
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO grants VALUES (?,?,?,?,?,?,?)",
-                (owner, revision, expiry, label, gateway, box, wake),
+                "INSERT OR REPLACE INTO phones VALUES (?,?,?,?,?,?,?,?)",
+                (owner, revision, expiry, *(lease or [None] * 5)),
             )
         self.expires = min(self.expires, expiry)
 
@@ -378,11 +389,13 @@ class Watcher:
             self.save(owner, rev, expiry)
             return True
         require(cmd["op"] == "set")
-        names |= {"tag", "gateway", "box", "wake"}
+        names |= {"tag", "gateway", "box", "wake", "pace"}
         require(set(cmd) in (names, names | {"code"}))
         label, gateway, box, wake = cmd["tag"], cmd["gateway"], cmd["box"], decode(cmd["wake"])
         require(TAG.fullmatch(label) and label != self.control and gateway in self.gateways)
         require(64 <= len(decode(box)) <= 4096 and len(wake) == 32)
+        pace = cmd["pace"]
+        require(type(pace) is int and pace in PACES)
         code = self.code(owner, label, gateway, expiry, box)
         if "code" not in cmd:
             # An old request from the history of a relay was answered long ago.
@@ -395,18 +408,20 @@ class Watcher:
         require(isinstance(cmd["code"], str) and hmac.compare_digest(cmd["code"], code))
         require(self.room(old, label, wake))
         require(CHANGES.ready(changes, clock) <= clock)
-        lease = Lease(owner, rev, expiry, label, gateway, box, wake)
+        lease = Lease(owner, rev, expiry, label, gateway, box, wake, pace)
         lease.changes = CHANGES.spend(changes, clock)
         waiting = False
         if old:
-            lease.slow, lease.free, lease.asked = old.slow, old.free, old.asked
+            lease.fast, lease.long, lease.free = old.fast, old.long, old.free
+            lease.slow = old.slow if pace == old.pace else 0
+            lease.asked = old.asked
             waiting = old.due is not None
             self.unlink(owner)
         self.dropped.pop(owner, None)
         self.link(lease)
         if waiting:
             self.schedule(lease, old.quick, clock)
-        self.save(owner, rev, expiry, label, gateway, box, wake)
+        self.save(owner, rev, expiry, label, gateway, box, wake, pace)
         return True
 
     def room(self, old, label, wake):
@@ -485,16 +500,21 @@ class Watcher:
             quick = new and marked(wake, pubkey)
             if quick:
                 self._remember(self.marks, pubkey)
+            elif marked(wake, pubkey, QUIET):
+                continue
             for lease in group.values():
                 self.schedule(lease, quick, now)
 
     def schedule(self, lease, quick, now):
         if lease.due is not None and (lease.quick or not quick):
             return
-        at = lease.free if quick else max(lease.free, SLOW.ready(lease.slow, now))
+        if quick:
+            at = QUICK.ready(lease.fast, now)
+        else:
+            at = max(PACES[lease.pace].ready(lease.slow, now), LONG.ready(lease.long, now))
         # Each phone gets its own delay, so that Gateway and Google do not see
         # the phones of one chat at the same moment.
-        self.plan(lease, max(now, at) + random.uniform(0, self.jitter), quick)
+        self.plan(lease, max(at, lease.free) + random.uniform(0, self.jitter), quick)
 
     def plan(self, lease, at, quick):
         lease.quick = quick
@@ -517,9 +537,12 @@ class Watcher:
                 self.ready[label] = queue
             if lease.due is None or lease.expiry <= seconds():
                 continue
-            if not lease.quick:
-                lease.slow = SLOW.spend(lease.slow, now)
-            lease.free = now + (QUICK_GAP if lease.quick else SLOW_GAP)
+            if lease.quick:
+                lease.fast = QUICK.spend(lease.fast, now)
+            else:
+                lease.slow = PACES[lease.pace].spend(lease.slow, now)
+                lease.long = LONG.spend(lease.long, now)
+            lease.free = now + GAP
             lease.due = None
             return lease, 0
         return None, self.heap[0][0] - now if self.heap else 3600

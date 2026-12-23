@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
@@ -28,6 +29,62 @@ internal const val CHANNEL = "updates"
 internal const val NOTICE_ID = 210
 internal const val SIGNAL = "echo:v2"
 private const val MAX_CODES = 64
+
+/** What the running app knows. Google delivers signals to the same process. */
+internal object Presence {
+    @Volatile var visible = false
+
+    /** Until this time, in milliseconds since the boot, a signal is only an echo of our own message. */
+    @Volatile var coveredUntil = 0L
+
+    val quiet
+        get() = visible || SystemClock.elapsedRealtime() < coveredUntil
+
+    fun open(ctx: Context) {
+        visible = true
+        // A notification that stays would make the next ones silent.
+        ctx.getSystemService(NotificationManager::class.java).cancel(NOTICE_ID)
+    }
+}
+
+/** The same text for every message. */
+internal fun Context.showUpdates() {
+    if (
+        Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+    )
+        return
+    val manager = getSystemService(NotificationManager::class.java)
+    manager.createNotificationChannel(
+        NotificationChannel(
+            CHANNEL,
+            getString(R.string.notification_channel_updates),
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+    )
+    if (!manager.areNotificationsEnabled()) return
+    val open =
+        PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    manager.notify(
+        NOTICE_ID,
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.app_brand))
+            .setContentText(getString(R.string.notification_updates_text))
+            .setColor(0xff284fe7.toInt())
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build(),
+    )
+}
 
 internal class PushRegistrationGate(private val clock: () -> Long = { System.currentTimeMillis() }) {
     var unregistering: String? = null
@@ -307,41 +364,6 @@ class Notifications : PushService() {
             reg.addCode(instance, text.substringAfterLast(':'))
             return
         }
-        if (!reg.allowed || text != SIGNAL) return
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED
-        )
-            return
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL,
-                getString(R.string.notification_channel_updates),
-                NotificationManager.IMPORTANCE_HIGH,
-            )
-        )
-        if (!manager.areNotificationsEnabled()) return
-        val open =
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        manager.notify(
-            NOTICE_ID,
-            Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(R.string.app_brand))
-                .setContentText(getString(R.string.notification_updates_text))
-                .setColor(0xff284fe7.toInt())
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
-                .build(),
-        )
+        if (reg.allowed && text == SIGNAL && !Presence.quiet) showUpdates()
     }
 }

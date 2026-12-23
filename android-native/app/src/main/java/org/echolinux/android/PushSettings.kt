@@ -19,15 +19,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
-internal fun NotifyChoice(c: ChatView, vm: EchoModel) {
+internal fun NotifyChoice(c: ChatView, push: PushView, vm: EchoModel) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            c.displayTitle(),
-            Modifier.weight(1f),
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                c.displayTitle(),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val state =
+                when (push.chats[c.id]) {
+                    PushState.READY -> R.string.push_chat_ready
+                    PushState.WAITING -> R.string.push_chat_waiting
+                    PushState.SILENT -> R.string.push_chat_silent
+                    null -> null
+                }
+            if (state != null) Note(stringResource(state))
+        }
         Switch(checked = c.notify, onCheckedChange = { vm.notifyChat(c.id, it) })
     }
 }
@@ -64,8 +73,10 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
                         "ready" ->
                             when {
                                 push.silent > 0 -> R.string.push_status_silent
-                                push.pending > 0 -> R.string.push_status_syncing
+                                push.waiting > 0 && s.protection ->
+                                    R.string.push_status_confirming_locked
                                 push.waiting > 0 -> R.string.push_status_confirming
+                                push.pending > 0 -> R.string.push_status_syncing
                                 else -> R.string.push_status_connected
                             }
                         "pending" -> R.string.push_status_pending
@@ -79,7 +90,7 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
             if (chats.isEmpty()) Note(stringResource(R.string.push_no_chats_note))
             else {
                 Note(stringResource(R.string.push_select_chats_note))
-                chats.forEach { NotifyChoice(it, vm) }
+                chats.forEach { NotifyChoice(it, push, vm) }
             }
             TextButton(onClick = vm::disablePush) {
                 Text(stringResource(R.string.push_disable), color = colors.error)
@@ -112,6 +123,5 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             else vm.enablePush(catalog)
         }
-        if (push.pending > 0) Note(stringResource(R.string.push_pending_note))
     }
 }

@@ -92,12 +92,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Presence.open(this)
         if (!model.screen.value.needsUnlock) model.calls.foreground(true)
         model.foreground(true)
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) model.calls.foreground(false)
+        if (!isChangingConfigurations) {
+            Presence.visible = false
+            model.calls.foreground(false)
+        }
         model.foreground(false, isChangingConfigurations)
         super.onStop()
     }
@@ -223,6 +227,7 @@ private fun Session(vm: EchoModel, s: Screen, incoming: String, consumed: () -> 
                             if (s.push.enabled)
                                 NotifyChoice(
                                     c.copy(title = stringResource(R.string.notifications)),
+                                    s.push,
                                     vm,
                                 )
                         }

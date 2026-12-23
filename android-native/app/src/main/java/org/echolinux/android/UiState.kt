@@ -399,7 +399,7 @@ internal fun Account.project(): Screen {
                         lines.lastOrNull()?.time ?: c.optLong("created"),
                         people,
                         lines,
-                        c.optBoolean("notify"),
+                        c.notifies(),
                         c.has("revoking") ||
                             c.has("awaitingWelcome") ||
                             c.optBoolean("verifyAgain"),

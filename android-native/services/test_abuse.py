@@ -1,4 +1,4 @@
-"""Replay known attacks against both roles together, in simulated time."""
+"""Replay known attacks and ordinary talks with both roles together, in simulated time."""
 
 import os
 import random
@@ -55,9 +55,10 @@ class AbuseTest(PushBase):
             for _ in range(hours * 3600):
                 watch.signal(self.tag, os.urandom(32))
                 await self.second(watch)
-            # Five at once, then four an hour, and about five that hit the mark by chance.
-            self.assertLessEqual(len(self.sent), 5 + 4 * hours + 25)
-            self.assertLessEqual(self.requests, 5 + 4 * hours + 25)
+            # Twenty at once, then thirty an hour until the budget for days is
+            # over, and about five that hit the mark by chance.
+            self.assertLessEqual(len(self.sent), 120 + 6 * hours + 25)
+            self.assertLessEqual(self.requests, 120 + 6 * hours + 25)
             # A message of a member still arrives in seconds.
             await self.clock.advance(61)
             before = len(self.sent)
@@ -68,6 +69,46 @@ class AbuseTest(PushBase):
                 await self.second(watch)
             self.assertGreater(len(self.sent), before)
             self.assertLessEqual(self.sent[before][0] - started, QUICK_LIMIT)
+
+    async def talk(self, pause, share, hours=1):
+        """The longest and the usual wait of one phone in a group of four.
+
+        `share` is the part of the messages that come from Echo for Android.
+        """
+        luck = random.Random(5)
+        watch = self.make_watcher(jitter=10)
+        keys, endpoint = self.new_phone(os.urandom(4).hex())
+        written = []
+        with self.clock.patch("watcher"), self.clock.patch("gateway"):
+            watch.command(self.request(**keys))
+            left = 5
+            for _ in range(int(hours * 3600)):
+                left -= 1
+                if left <= 0:
+                    left = luck.expovariate(1 / pause)
+                    member = luck.random() < share
+                    key = member_key(self.wake).public_key_xonly.format() if member else None
+                    watch.signal(self.tag, key or os.urandom(32))
+                    written.append(self.clock.now)
+                await self.second(watch)
+            for _ in range(200):
+                await self.second(watch)
+        heard = [at for at, to, _ in self.sent if to == endpoint]
+        waits = sorted(next(at for at in heard if at >= t) - t for t in written)
+        return waits[-1], waits[len(waits) // 2]
+
+    async def test_a_talk_of_a_group_is_heard_in_time(self):
+        for pause, share, longest, usual in [
+            (45, 1, 45, 12),  # everybody has Android
+            (360, 1, 30, 12),
+            (45, 0, 135, 60),  # everybody else has another client
+            (360, 0, 30, 12),
+            (45, 0.25, 135, 60),
+        ]:
+            with self.subTest(pause=pause, share=share):
+                most, middle = await self.talk(pause, share)
+                self.assertLessEqual(most, longest)
+                self.assertLessEqual(middle, usual)
 
     async def test_many_chats_share_the_budget_of_one_phone(self):
         watch = self.make_watcher(jitter=10)
@@ -80,7 +121,7 @@ class AbuseTest(PushBase):
                 for tag in tags:
                     watch.signal(tag, os.urandom(32))
                 await self.second(watch)
-        self.assertLessEqual(len(self.sent), 10 + 3600 // 120)
+        self.assertLessEqual(len(self.sent), 30 + 3600 // 60)
 
     async def test_strangers_with_real_phones_cannot_take_the_places_of_members(self):
         watch = self.make_watcher(max_group=8, max_groups=4)
@@ -120,7 +161,7 @@ class AbuseTest(PushBase):
                 waited.append(self.clock.now - started)
                 self.assertTrue(watch.command(self.ask(10**6, code=code, **keys)))
         self.assertEqual(len(watch.leases), 9)
-        self.assertEqual(watch.db.execute("SELECT count(*) FROM grants").fetchone(), (9,))
+        self.assertEqual(watch.db.execute("SELECT count(*) FROM phones").fetchone(), (9,))
         self.assertLess(sum(waited) / len(waited), 3600)
 
     def test_renewals_do_not_wait_behind_new_requests(self):

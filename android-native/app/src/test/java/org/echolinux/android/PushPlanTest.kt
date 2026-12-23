@@ -110,13 +110,12 @@ class PushPlanTest {
         val gateway = Node("Second", true)
         val a = mobile()
         a.data.put("push", pair(watcher, gateway))
-        a.newGroup("Чат").put("notify", true)
+        a.newGroup("Чат")
         val original = a.connect(watcher, sub, now())
         assertEquals("set", original.s("op"))
         val stale = Account(a.persistent().copy())
         assertTrue(stale.syncPush(sub, consent = false))
         assertFalse(stale.data.has("push"))
-        assertFalse(stale.chats.single().has("notify"))
         val revoke = watcher.command(stale.pushQueue().single())
         assertEquals("drop", revoke.s("op"))
         assertEquals(original.s("owner"), revoke.s("owner"))
@@ -135,11 +134,14 @@ class PushPlanTest {
         val a = mobile("Яна")
         val c = a.newGroup("Чат")
         val start = now()
-        a.data.put("push", pair(w, g))
         assertFalse(a.syncPush(sub))
-        assertFalse(a.pushDue(sub))
-        c.put("notify", true)
+        a.data.put("push", pair(w, g))
+        // Nobody has to choose chats, but one can be switched off.
         assertTrue(a.pushDue(sub))
+        c.put("notify", false)
+        assertFalse(a.pushDue(sub))
+        assertFalse(a.syncPush(sub))
+        c.remove("notify")
         assertEquals(1 to 0, a.pushWaiting())
 
         val ask = a.next(w, sub, start)
@@ -200,7 +202,7 @@ class PushPlanTest {
         val other = Node("Second")
         val g = Node("Third", true)
         val a = mobile()
-        a.newGroup("Чат").put("notify", true)
+        a.newGroup("Чат")
         a.data.put("push", pair(w, g))
         val first = a.connect(w, sub, now())
         a.data.put("push", pair(other, g))
@@ -223,7 +225,7 @@ class PushPlanTest {
     fun unansweredRequestsBackOffWithTheSameEnvelope() {
         val w = Node("First")
         val a = mobile()
-        a.newGroup("Чат").put("notify", true)
+        a.newGroup("Чат")
         a.data.put("push", pair(w, Node("Second", true)))
         val start = now()
         var time = start
@@ -249,7 +251,7 @@ class PushPlanTest {
         val w = Node("First")
         val a = mobile()
         a.data.put("push", pair(w, Node("Second", true)))
-        repeat(3) { a.newGroup("Чат $it").put("notify", true) }
+        repeat(3) { a.newGroup("Чат $it") }
         assertTrue(a.syncPush(sub))
         // Nothing else goes out until a relay has accepted the first one.
         assertFalse(a.syncPush(sub, time = now() + 60000))
@@ -273,26 +275,72 @@ class PushPlanTest {
     fun watcherLearnsTheSecretOfTheChatAndForgetsOldOnes() {
         val w = Node("First")
         val a = mobile()
-        val c = a.newGroup("Чат").put("notify", true)
+        val c = a.newGroup("Чат")
         a.data.put("push", pair(w, Node("Second", true)))
         val start = now()
         val private = a.connect(w, sub, start).s("wake")
-        val soon = start + 60000
-        val later = start + 700000
-        assertFalse(a.pushDue(sub, later))
+        assertFalse(a.pushDue(sub, start + 700000))
         a.send(c, "Привет")
         val key = c.o("wake").s("k")
         assertNotEquals(private, key)
-        // A member who keeps changing the secret cannot make the phone talk more often.
-        assertFalse(a.pushDue(sub, soon))
-        val update = a.next(w, sub, later)
+        // The first change goes out at once.
+        val update = a.next(w, sub, start)
         assertEquals(key, update.s("wake"))
         assertTrue(update.has("code"))
-        assertFalse(a.pushDue(sub, later + 700000))
+        assertFalse(a.pushDue(sub, start + 700000))
+        // A member who keeps changing the secret cannot make the phone talk all the time.
         c.put("wake", obj("v" to 1, "from" to 5))
-        val hidden = a.next(w, sub, later + 700000).s("wake")
+        assertFalse(a.pushDue(sub, start + 60000))
+        val hidden = a.next(w, sub, start + 120000).s("wake")
         assertFalse(hidden in listOf(private, key))
-        assertFalse(a.pushDue(sub, later + 1400000))
+        assertFalse(a.pushDue(sub, start + 700000))
+    }
+
+    @Test
+    fun watcherLearnsAboutJunkAndItsEnd() {
+        val w = Node("First")
+        val a = mobile()
+        val c = a.newGroup("Чат")
+        a.data.put("push", pair(w, Node("Second", true)))
+        val start = now()
+        assertEquals(120, a.connect(w, sub, start).getInt("pace"))
+        c.put("noisy", start)
+        val slower = a.next(w, sub, start)
+        assertEquals(3600, slower.getInt("pace")) // nobody else is in the chat
+        assertTrue(slower.has("code"))
+        assertFalse(a.pushDue(sub, start + day))
+        assertEquals(120, a.next(w, sub, start + 3 * day).getInt("pace"))
+    }
+
+    @Test
+    fun staysConnectedOnlyWhileAnAnswerCanCome() {
+        val w = Node("First")
+        val a = mobile()
+        a.data.put("push", pair(w, Node("Second", true)))
+        val start = now()
+        assertFalse(a.pushBusy(sub, start))
+        val c = a.newGroup("Чат")
+        assertTrue(a.pushBusy(sub, start))
+        assertEquals(PushState.WAITING, a.pushState(c.s("id"), start))
+        var time = start
+        val first = a.next(w, sub, time)
+        assertTrue(a.pushBusy(sub, time + 80000))
+        // It asks once more in this time and then gives up until the next visit.
+        while (!a.pushDue(sub, time)) time += 10000
+        assertTrue(time - start < 160000)
+        a.next(w, sub, time)
+        assertTrue(a.pushBusy(sub, time + 80000))
+        assertFalse(a.pushBusy(sub, time + 100000))
+        while (!a.pushDue(sub, time)) time += 60000
+        a.next(w, sub, time)
+        assertEquals(PushState.SILENT, a.pushState(c.s("id"), time))
+        a.next(w, sub, time, listOf(code(first)))
+        assertEquals(PushState.READY, a.pushState(c.s("id"), time))
+        assertFalse(a.pushBusy(sub, time))
+        c.put("notify", false)
+        assertTrue(a.pushBusy(sub, time))
+        a.next(w, sub, time)
+        assertFalse(a.pushBusy(sub, time))
     }
 
     @Test

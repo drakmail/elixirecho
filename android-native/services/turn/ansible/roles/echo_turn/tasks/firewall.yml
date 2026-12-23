@@ -16,7 +16,7 @@
 
 - name: Apply the ruleset with automatic rollback
   ansible.builtin.include_tasks: apply-firewall.yml
-  when: ruleset is changed or active.rc != 0
+  when: (ruleset is changed or active.rc != 0) and not ansible_check_mode
 
 - name: Load the ruleset at boot
   ansible.builtin.systemd_service:

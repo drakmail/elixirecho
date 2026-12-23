@@ -7,8 +7,8 @@ max-port={{ turn_relay_max }}
 realm={{ turn_host }}
 use-auth-secret
 
-# Media is already encrypted end to end by DTLS-SRTP. libwebrtc in the Android app does not
-# trust Let's Encrypt for TURNS, so a TLS listener would only add attack surface.
+# nginx terminates TLS for turns: on port 443 and connects here over TCP, so coturn needs no
+# private key. Its own tcp-proxy-port would replace the TCP listener on {{ turn_port }}, not add one.
 no-tls
 no-tcp-relay
 no-multicast-peers

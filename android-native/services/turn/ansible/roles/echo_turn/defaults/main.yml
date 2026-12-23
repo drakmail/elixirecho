@@ -1,4 +1,5 @@
-# Required per host: turn_ip (public IPv4), turn_host (DNS name pointing to it).
+# Required per host: turn_ip (public IPv4) and two DNS names pointing to it: turn_host for issuing
+# credentials and TURN, turns_host for TURN over TLS. They share port 443, so they must differ.
 
 # Ubuntu 26.04 ships coturn 4.6.1 without the 2026 security fixes, so a pinned release is built.
 coturn_version: 4.19.2
@@ -26,6 +27,8 @@ ip_tcp_connections: 40
 session_bytes_per_second: 375000 # per allocation and direction
 credential_allocations: 40
 total_allocations: 1000
+# TURN over TLS takes two nginx connections of 768 per worker; HTTPS needs the rest.
+turns_connections: 300
 
 # Outgoing traffic of the whole server per month. Hetzner includes 20 TB.
 month_budget_bytes: 18000000000000

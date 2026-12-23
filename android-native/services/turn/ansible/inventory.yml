@@ -5,3 +5,4 @@ turn:
       ansible_user: root
       turn_ip: 2.29.98.203
       turn_host: turn.aiomi.cloud
+      turns_host: turns.aiomi.cloud

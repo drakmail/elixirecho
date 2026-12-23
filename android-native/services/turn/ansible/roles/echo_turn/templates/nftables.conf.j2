@@ -34,10 +34,14 @@ table inet echo_turn {
         ip saddr {{ turn_ip }} udp sport { {{ turn_port }}, {{ turn_relay_min }}-{{ turn_relay_max }} } notrack
     }
 
-    chain turn_in {
+    chain client_in {
         update @rate4 { ip saddr limit rate over {{ ip_rate_mbytes }} mbytes/second burst {{ ip_rate_mbytes * 2 }} mbytes } counter name over_rate drop
         # "add" keeps the first deadline, so a quota lasts 24 h from the first packet.
         add @quota4 { ip saddr quota over {{ ip_daily_mbytes }} mbytes } counter name over_quota drop
+    }
+
+    chain turn_in {
+        jump client_in
         tcp flags & (syn | ack) == syn add @turnconn4 { ip saddr ct count over {{ ip_tcp_connections }} } drop
         accept
     }
@@ -47,6 +51,8 @@ table inet echo_turn {
         iif lo accept
         ip daddr {{ turn_ip }} meta l4proto { tcp, udp } th dport {{ turn_port }} jump turn_in
         ip daddr {{ turn_ip }} udp dport {{ turn_relay_min }}-{{ turn_relay_max }} accept
+        # TURN over TLS shares this port with HTTPS, so both count towards the limits of an IP.
+        ip daddr {{ turn_ip }} tcp dport 443 jump client_in
 
         ct state established,related accept
         ct state invalid drop
@@ -79,10 +85,16 @@ table inet echo_turn {
         counter name blocked_peer drop
     }
 
+    chain client_out {
+        update @rate4 { ip daddr limit rate over {{ ip_rate_mbytes }} mbytes/second burst {{ ip_rate_mbytes * 2 }} mbytes } counter name over_rate drop
+        add @quota4 { ip daddr quota over {{ ip_daily_mbytes }} mbytes } counter name over_quota drop
+    }
+
     chain output {
         type filter hook output priority filter; policy accept;
-        ip saddr {{ turn_ip }} meta l4proto { tcp, udp } th sport {{ turn_port }} update @rate4 { ip daddr limit rate over {{ ip_rate_mbytes }} mbytes/second burst {{ ip_rate_mbytes * 2 }} mbytes } counter name over_rate drop
-        ip saddr {{ turn_ip }} meta l4proto { tcp, udp } th sport {{ turn_port }} add @quota4 { ip daddr quota over {{ ip_daily_mbytes }} mbytes } counter name over_quota drop
+        # Not on lo: from coturn to nginx all TLS clients would share the limits of {{ turn_ip }}.
+        oif != lo ip saddr {{ turn_ip }} meta l4proto { tcp, udp } th sport {{ turn_port }} jump client_out
+        oif != lo ip saddr {{ turn_ip }} tcp sport 443 jump client_out
         meta skuid turnserver jump coturn_out
     }
 }

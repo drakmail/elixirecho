@@ -1,13 +1,16 @@
-- name: Locate the certificate
+- name: Choose where certificates live
   ansible.builtin.set_fact:
-    turn_certificate_dir: >-
-      {{ '/etc/letsencrypt/live/' ~ turn_host if turn_certificate == 'letsencrypt'
+    turn_certificate_root: >-
+      {{ '/etc/letsencrypt/live' if turn_certificate == 'letsencrypt'
          else '/etc/echo-turn/selfsigned' }}
 
-- name: Look for the certificate
+- name: Look for the certificates
   ansible.builtin.stat:
-    path: "{{ turn_certificate_dir }}/fullchain.pem"
-  register: certificate
+    path: "{{ turn_certificate_root }}/{{ item }}/fullchain.pem"
+  loop:
+    - "{{ turn_host }}"
+    - "{{ turns_host }}"
+  register: certificates
 
 - name: Remove the default site
   ansible.builtin.file:
@@ -21,16 +24,15 @@
     state: directory
     mode: "0755"
 
-- name: Get the first certificate
-  when: not certificate.stat.exists
+- name: Get the missing certificates
+  when: turn_certificates_missing | length > 0
+  vars:
+    turn_certificates_missing: >-
+      {{ certificates.results | rejectattr('stat.exists') | map(attribute='item') | list }}
   block:
-    - name: Serve only the ACME challenge
-      ansible.builtin.template:
-        src: nginx.conf.j2
-        dest: /etc/nginx/conf.d/echo-turn.conf
-        mode: "0644"
-      vars:
-        turn_certificate_ready: false
+    # A name that already has a certificate keeps working meanwhile.
+    - name: Serve the ACME challenge
+      ansible.builtin.include_tasks: nginx.yml
 
     - name: Start nginx
       ansible.builtin.systemd_service:
@@ -38,53 +40,54 @@
         state: reloaded
         enabled: true
 
-    - name: Resolve the public name
-      ansible.builtin.command: getent ahostsv4 {{ turn_host }}
+    - name: Resolve the public names
+      ansible.builtin.command: getent ahostsv4 {{ item }}
+      loop: "{{ turn_certificates_missing }}"
       register: resolved
       changed_when: false
       failed_when: false
+      check_mode: false
       when: turn_certificate == 'letsencrypt'
 
-    - name: Stop if the DNS record is missing
+    - name: Stop if a DNS record is missing
       ansible.builtin.assert:
-        that: turn_ip in resolved.stdout
-        fail_msg: "Add a DNS-only A record {{ turn_host }} -> {{ turn_ip }}, then run the playbook again."
+        that: turn_ip in item.stdout
+        fail_msg: "Add a DNS-only A record {{ item.item }} -> {{ turn_ip }}, then run the playbook again."
         quiet: true
+      loop: "{{ resolved.results }}"
+      loop_control:
+        label: "{{ item.item }}"
       when: turn_certificate == 'letsencrypt'
 
     # Creates a Let's Encrypt account without an email address. certbot.timer renews.
-    - name: Request a Let's Encrypt certificate
+    - name: Request Let's Encrypt certificates
       ansible.builtin.command: >-
-        certbot certonly --webroot -w /var/www/acme -d {{ turn_host }}
+        certbot certonly --webroot -w /var/www/acme -d {{ item }}
         --non-interactive --agree-tos --register-unsafely-without-email
         --key-type ecdsa --deploy-hook 'systemctl reload nginx'
       args:
-        creates: /etc/letsencrypt/live/{{ turn_host }}/fullchain.pem
+        creates: /etc/letsencrypt/live/{{ item }}/fullchain.pem
+      loop: "{{ turn_certificates_missing }}"
       when: turn_certificate == 'letsencrypt'
 
-    - name: Create a test certificate
+    - name: Create test certificates
       ansible.builtin.shell: |
         set -e
         umask 077
-        mkdir -p {{ turn_certificate_dir }}
-        cd {{ turn_certificate_dir }}
+        mkdir -p {{ turn_certificate_root }}/{{ item }}
+        cd {{ turn_certificate_root }}/{{ item }}
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-          -subj /CN={{ turn_host }} -addext subjectAltName=DNS:{{ turn_host }} \
+          -subj /CN={{ item }} -addext subjectAltName=DNS:{{ item }} \
           -keyout privkey.pem -out fullchain.pem
       args:
-        creates: "{{ turn_certificate_dir }}/fullchain.pem"
+        creates: "{{ turn_certificate_root }}/{{ item }}/fullchain.pem"
+      loop: "{{ turn_certificates_missing }}"
       when: turn_certificate == 'selfsigned'
 
 - name: Configure nginx
-  ansible.builtin.template:
-    src: nginx.conf.j2
-    dest: /etc/nginx/conf.d/echo-turn.conf
-    owner: root
-    group: root
-    mode: "0644"
+  ansible.builtin.include_tasks: nginx.yml
   vars:
-    turn_certificate_ready: true
-  notify: Reload nginx
+    turn_certificates_missing: []
 
 - name: Check the nginx configuration
   ansible.builtin.command: nginx -t

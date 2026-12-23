@@ -25,7 +25,7 @@ def credentials(secret, lifetime, now=None):
     return username, base64.b64encode(mac).decode()
 
 
-def answer(host, port, secret, lifetime, cache, now=None):
+def answer(host, port, tls_host, secret, lifetime, cache, now=None):
     # "ttl" is how long a client may reuse the answer for new calls. The credential itself
     # outlives it, so a call started from a nearly stale cache still refreshes its allocation.
     username, credential = credentials(secret, lifetime, now)
@@ -37,6 +37,8 @@ def answer(host, port, secret, lifetime, cache, now=None):
                 "urls": [
                     f"turn:{host}:{port}?transport=udp",
                     f"turn:{host}:{port}?transport=tcp",
+                    # For networks that let only HTTPS out.
+                    f"turns:{tls_host}:443?transport=tcp",
                 ],
                 "username": username,
                 "credential": credential,
@@ -45,7 +47,7 @@ def answer(host, port, secret, lifetime, cache, now=None):
     }
 
 
-def handler(host, port, secret, lifetime, cache, paused):
+def handler(host, port, tls_host, secret, lifetime, cache, paused):
     class Handler(BaseHTTPRequestHandler):
         server_version = "echo-turn"
         sys_version = ""
@@ -67,7 +69,7 @@ def handler(host, port, secret, lifetime, cache, paused):
                 return self.reply(404)
             if paused.exists():
                 return self.reply(503, Retry_After="3600")
-            body = json.dumps(answer(host, port, secret, lifetime, cache)).encode()
+            body = json.dumps(answer(host, port, tls_host, secret, lifetime, cache)).encode()
             self.reply(200, body, Content_Type="application/json")
 
         def do_GET(self):
@@ -88,7 +90,13 @@ def main():
     if not 0 < cache < lifetime <= 86400:
         raise SystemExit("Expected 0 < TURN_CACHE < TURN_LIFETIME <= 86400")
     serve = handler(
-        env["TURN_HOST"], int(env["TURN_PORT"]), secret, lifetime, cache, Path(env["TURN_PAUSED"])
+        env["TURN_HOST"],
+        int(env["TURN_PORT"]),
+        env["TURNS_HOST"],
+        secret,
+        lifetime,
+        cache,
+        Path(env["TURN_PAUSED"]),
     )
     ThreadingHTTPServer(("127.0.0.1", int(env["LISTEN_PORT"])), serve).serve_forever()
 

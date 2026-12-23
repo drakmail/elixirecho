@@ -3,6 +3,7 @@
     that:
       - turn_ip in ansible_facts.all_ipv4_addresses
       - turn_relay_min > 60999
+      - turns_host != turn_host
       - turn_cache < turn_lifetime
       - ansible_facts.distribution_version is version('26.04', '>=')
     quiet: true
@@ -14,6 +15,7 @@
       - gcc
       - libc6-dev
       - libevent-dev
+      - libnginx-mod-stream
       - libssl-dev
       - libsystemd-dev
       - make

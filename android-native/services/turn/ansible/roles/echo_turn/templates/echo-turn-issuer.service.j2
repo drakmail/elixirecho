@@ -6,7 +6,7 @@ After=network.target
 [Service]
 DynamicUser=yes
 LoadCredential=secret:/etc/echo-turn/secret
-Environment=TURN_HOST={{ turn_host }} TURN_PORT={{ turn_port }}
+Environment=TURN_HOST={{ turn_host }} TURN_PORT={{ turn_port }} TURNS_HOST={{ turns_host }}
 Environment=TURN_LIFETIME={{ turn_lifetime }} TURN_CACHE={{ turn_cache }}
 Environment=TURN_PAUSED=/var/lib/echo-turn-guard/paused LISTEN_PORT=8762
 ExecStart=/usr/bin/python3 -I /usr/local/lib/echo-turn/issuer.py

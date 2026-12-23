@@ -4,24 +4,25 @@ limit_req_zone $server_name zone=turn_all:1m rate={{ issue_rate_total }};
 
 server {
     listen 80;
-    server_name {{ turn_host }};
+    server_name {{ turn_host }} {{ turns_host }};
     server_tokens off;
     access_log off;
     location /.well-known/acme-challenge/ { root /var/www/acme; }
     location / { return 404; }
 }
-{% if turn_certificate_ready %}
+{% if turn_host not in turn_certificates_missing %}
 
 server {
-    listen 443 ssl;
+    # Port 443 itself is in nginx-stream.conf.j2, which passes HTTPS connections here.
+    listen 127.0.0.1:8443 ssl;
     server_name {{ turn_host }};
     server_tokens off;
     # Client addresses must not reach the logs, including rejected requests.
     access_log off;
     error_log /var/log/nginx/error.log crit;
 
-    ssl_certificate {{ turn_certificate_dir }}/fullchain.pem;
-    ssl_certificate_key {{ turn_certificate_dir }}/privkey.pem;
+    ssl_certificate {{ turn_certificate_root }}/{{ turn_host }}/fullchain.pem;
+    ssl_certificate_key {{ turn_certificate_root }}/{{ turn_host }}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_tickets off;
 

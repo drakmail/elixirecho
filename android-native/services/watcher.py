@@ -83,18 +83,41 @@ def verify(event):
 
 class Watcher:
     def __init__(
-        self, keys, path, gateways, capacity=50000, new_owner_rate=1000, new_owner_window=60
+        self,
+        keys,
+        path,
+        gateways,
+        capacity=50000,
+        new_owner_rate=300,
+        new_owner_window=3600,
+        max_labels=5000,
+        max_per_label=64,
+        label_forward_rate=3,
+        label_forward_window=30,
     ):
         require(keys["role"] == "watcher")
+        require(type(capacity) is int and capacity > 0)
         require(new_owner_rate is None or (type(new_owner_rate) is int and new_owner_rate >= 0))
         require(new_owner_window > 0)
+        require(type(max_labels) is int and max_labels > 0)
+        require(type(max_per_label) is int and max_per_label > 0)
+        require(
+            label_forward_rate is None
+            or (type(label_forward_rate) is int and label_forward_rate >= 0)
+        )
+        require(label_forward_window > 0)
         self.control = keys["public"]["id"]
         self.private = decryptor(keys)
         self.gateways = gateways
         self.capacity = capacity
         self.new_owner_rate = new_owner_rate
         self.new_owner_window = new_owner_window
+        self.max_labels = max_labels
+        self.max_per_label = max_per_label
+        self.label_forward_rate = label_forward_rate
+        self.label_forward_window = label_forward_window
         self.new_owners = deque()
+        self.label_forwards = OrderedDict()
         if path != ":memory:":
             fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
             os.close(fd)
@@ -124,16 +147,25 @@ class Watcher:
         with self.db:
             if self.db.execute("DELETE FROM leases WHERE expiry<=?", (seconds(),)).rowcount:
                 self.version += 1
+        if self.label_forwards:
+            cutoff = time.monotonic() - self.label_forward_window
+            for label in list(self.label_forwards):
+                dq = self.label_forwards[label]
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+                if not dq:
+                    del self.label_forwards[label]
 
     def command(self, body):
         require(body.startswith(PREFIX) and len(body) <= 8192)
         cmd = open_box(self.private, body[len(PREFIX) :], WATCH)
         require(len(decode(cmd["owner"])) == 32)
         owner = digest(decode(cmd["owner"]))
+        now_sec = seconds()
         rev = cmd["revision"]
-        require(type(rev) is int and 0 < rev <= (seconds() + 300) * 1000)
+        require(type(rev) is int and 0 < rev <= (now_sec + 300) * 1000)
         expiry = cmd["expires"]
-        require(type(expiry) is int and seconds() < expiry <= seconds() + LEASE + 600)
+        require(type(expiry) is int and now_sec < expiry <= now_sec + LEASE + 600)
         label = gateway = box = None
         if cmd["op"] == "set":
             require(set(cmd) == {"owner", "revision", "expires", "op", "tag", "gateway", "box"})
@@ -144,12 +176,12 @@ class Watcher:
             require(cmd["op"] == "drop" and set(cmd) == {"owner", "revision", "expires", "op"})
             # A drop may be seen first when replaying the control stream.
             # Keep only a hash and revision until all older commands expire.
-            expiry = seconds() + LEASE + 600
+            expiry = now_sec + LEASE + 600
         deleted = False
         now = None
         with self.db:
             old = self.db.execute(
-                "SELECT revision,label FROM leases WHERE owner=?", (owner,)
+                "SELECT revision,label,expiry FROM leases WHERE owner=?", (owner,)
             ).fetchone()
             if old and rev <= old[0]:
                 return False
@@ -160,11 +192,38 @@ class Watcher:
                         self.new_owners.popleft()
                     require(len(self.new_owners) < self.new_owner_rate)
                 deleted = bool(
-                    self.db.execute("DELETE FROM leases WHERE expiry<=?", (seconds(),)).rowcount
+                    self.db.execute("DELETE FROM leases WHERE expiry<=?", (now_sec,)).rowcount
                 )
                 require(
                     self.db.execute("SELECT count(*) FROM leases").fetchone()[0] < self.capacity
                 )
+            if label is not None:
+                same_active_label = old is not None and old[1] == label and old[2] > now_sec
+                if not same_active_label:
+                    if not deleted:
+                        deleted = bool(
+                            self.db.execute(
+                                "DELETE FROM leases WHERE expiry<=?", (now_sec,)
+                            ).rowcount
+                        )
+                    label_count = self.db.execute(
+                        "SELECT count(*) FROM leases WHERE label=? AND expiry>?",
+                        (label, now_sec),
+                    ).fetchone()[0]
+                    require(label_count < self.max_per_label)
+                    if label_count == 0:
+                        distinct_labels = self.db.execute(
+                            "SELECT count(DISTINCT label) FROM leases WHERE label IS NOT NULL AND expiry>?",
+                            (now_sec,),
+                        ).fetchone()[0]
+                        if old is not None and old[1] is not None and old[2] > now_sec:
+                            old_label_count = self.db.execute(
+                                "SELECT count(*) FROM leases WHERE label=? AND expiry>?",
+                                (old[1], now_sec),
+                            ).fetchone()[0]
+                            if old_label_count == 1:
+                                distinct_labels -= 1
+                        require(distinct_labels < self.max_labels)
             self.db.execute(
                 "INSERT OR REPLACE INTO leases VALUES (?,?,?,?,?,?)",
                 (owner, rev, expiry, label, gateway, box),
@@ -180,23 +239,55 @@ class Watcher:
         require(allowed is None or label in allowed)
         eid = event["id"]
         if label == self.control:
-            if eid not in self.seen:
-                self.command(event["content"])
-                self._remember(eid)
+            if eid in self.seen:
+                self.seen.move_to_end(eid)
+                return []
+            self._remember(eid)
+            self.command(event["content"])
             return []
         # Ignore replayed history and old signed events. Deduplicate across
         # relays only after EOSE, so a slow relay can't mask a live event.
-        if not live or event["created_at"] < seconds() - 120 or eid in self.seen:
+        if not live or event["created_at"] < seconds() - 120:
+            return []
+        if eid in self.seen:
+            self.seen.move_to_end(eid)
             return []
         self._remember(eid)
-        return list(
+        now = time.monotonic()
+        if self.label_forward_rate is not None:
+            if self.label_forward_rate == 0:
+                return []
+            dq = self.label_forwards.get(label)
+            if dq is not None:
+                cutoff = now - self.label_forward_window
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+                if not dq:
+                    del self.label_forwards[label]
+                elif len(dq) >= self.label_forward_rate:
+                    self.label_forwards.move_to_end(label)
+                    return []
+        jobs = list(
             self.db.execute(
-                "SELECT gateway, box FROM leases WHERE label=? AND expiry>?", (label, seconds())
+                "SELECT gateway, box FROM leases WHERE label=? AND expiry>? LIMIT ?",
+                (label, seconds(), self.max_per_label),
             )
         )
+        if jobs and self.label_forward_rate is not None:
+            dq = self.label_forwards.get(label)
+            if dq is None:
+                dq = deque()
+                self.label_forwards[label] = dq
+                if len(self.label_forwards) > self.max_labels:
+                    self.label_forwards.popitem(last=False)
+            else:
+                self.label_forwards.move_to_end(label)
+            dq.append(now)
+        return jobs
 
     def _remember(self, eid):
         self.seen[eid] = None
+        self.seen.move_to_end(eid)
         if len(self.seen) > 50000:
             self.seen.popitem(last=False)
 
@@ -251,11 +342,12 @@ async def follow_once(watcher, session, url, queue):
         auth_id = None
         auth_at = -10
         deadline = 0
+        auth_deadline = 0
         while not ws.closed:
             now = time.monotonic()
-            if deadline and now > deadline:
+            if (deadline and now > deadline) or (auth_deadline and now > auth_deadline):
                 return
-            if not deadline and current != watcher.version and now >= sync_at:
+            if not deadline and not auth_deadline and current != watcher.version and now >= sync_at:
                 current = watcher.version
                 sync_at = now + 1
                 wanted = batches(topics.values(), watcher.labels())
@@ -314,18 +406,32 @@ async def follow_once(watcher, session, url, queue):
                     topics.clear()
                     retired.clear()
                     live.clear()
-                    deadline = sync_at = 0
+                    deadline = auth_deadline = sync_at = 0
                     current = -1
                 elif kind == "CLOSED" and (
-                    sub == "control" or (control_page and sub == control_page) or sub in topics
+                    sub == "control"
+                    or (control_page and sub == control_page)
+                    or sub in topics
+                    or sub in retired
                 ):
                     reason = str(data[2]) if len(data) > 2 else ""
                     if auth_id is None and not reason.startswith("auth-required:"):
                         if sub != "control" and control_page and sub == control_page:
                             control_page = ""
                             continue
+                        if sub in retired:
+                            retired.pop(sub, None)
+                            live.discard(sub)
+                            continue
+                        if sub in topics:
+                            closed_block = set(topics.pop(sub))
+                            live.discard(sub)
+                            for rsub in list(retired):
+                                if closed_block.intersection(retired[rsub]):
+                                    topics[rsub] = retired.pop(rsub)
+                            continue
                         return
-                    deadline = time.monotonic() + 15
+                    auth_deadline = time.monotonic() + 15
                 elif kind == "EOSE" and control_page and sub == control_page:
                     if sub != "control":
                         await ws.send_json(["CLOSE", sub])
@@ -362,16 +468,29 @@ async def follow_once(watcher, session, url, queue):
                     if allowed is None:
                         continue
                     event = data[2]
-                    jobs = watcher.event(event, sub in live, allowed)
-                    if control_page and sub == control_page:
-                        created = event["created_at"]
-                        if control_since <= created and (
-                            control_until is None or created <= control_until
+                    if control_page and sub == control_page and isinstance(event, dict):
+                        created = event.get("created_at")
+                        tags = event.get("tags")
+                        if (
+                            type(event.get("kind")) is int
+                            and event["kind"] == 445
+                            and type(created) is int
+                            and isinstance(tags, list)
+                            and any(
+                                isinstance(t, list)
+                                and len(t) >= 2
+                                and t[0] == "h"
+                                and t[1] == watcher.control
+                                for t in tags
+                            )
+                            and control_since <= created
+                            and (control_until is None or created <= control_until)
                         ):
                             control_count += 1
                             control_oldest = (
                                 created if control_oldest is None else min(control_oldest, created)
                             )
+                    jobs = watcher.event(event, sub in live, allowed)
                     for job in jobs:
                         if not queue.full():
                             queue.put_nowait(job)

@@ -667,6 +667,351 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
+    async def test_control_pagination_survives_invalid_control_events(self):
+        # Page 1 has CONTROL_PAGE events total, including invalid HPKE, invalid command,
+        # and invalid signature events; older valid leases live on page 2.
+        total = CONTROL_PAGE + 5
+        base = seconds()
+        events = []
+        expected = set()
+        for i in range(total):
+            ts = base - i
+            key = PrivateKey()
+            pub = key.public_key_xonly.format().hex()
+            tags = [["h", self.wid], ["expiration", str(ts + LEASE)]]
+            if i == 1:
+                content = PREFIX + encode(b"not-valid-hpke-ciphertext")
+            elif i == 2:
+                content = self.request(
+                    owner=encode(os.urandom(32)), tag=os.urandom(16).hex(), gateway="0" * 32
+                )
+            elif i == 3:
+                content = "garbage-without-prefix"
+            else:
+                tag = os.urandom(16).hex()
+                expected.add(tag)
+                content = self.request(owner=encode(os.urandom(32)), tag=tag, box=self.box)
+            eid = digest(canonical([0, pub, ts, 445, tags, content]))
+            sig = key.sign_schnorr(bytes.fromhex(eid)).hex()
+            if i == 3:
+                sig = "0" * 128
+            events.append(
+                dict(
+                    id=eid,
+                    kind=445,
+                    pubkey=pub,
+                    created_at=ts,
+                    tags=tags,
+                    content=content,
+                    sig=sig,
+                )
+            )
+
+        older_reqs = []
+        done = asyncio.Event()
+
+        async def relay(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                frame = json.loads(msg.data)
+                if frame[0] == "CLOSE" and frame[1] == "control-older-1":
+                    done.set()
+                    await ws.close()
+                elif frame[0] == "REQ" and frame[1].startswith("control"):
+                    sub, filt = frame[1], frame[2]
+                    if sub != "control":
+                        older_reqs.append(filt)
+                    since = filt.get("since", 0)
+                    until = filt.get("until")
+                    limit = filt.get("limit", CONTROL_PAGE)
+                    matched = [
+                        e
+                        for e in events
+                        if e["created_at"] >= since and (until is None or e["created_at"] <= until)
+                    ]
+                    matched.sort(key=lambda e: e["created_at"], reverse=True)
+                    for e in matched[:limit]:
+                        await ws.send_json(["EVENT", sub, e])
+                    await ws.send_json(["EOSE", sub])
+            return ws
+
+        app = web.Application()
+        app.router.add_get("/", relay)
+        q = asyncio.Queue()
+        async with TestServer(app) as server, ClientSession() as session:
+            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/")), q), 8)
+        self.assertTrue(done.is_set())
+        self.assertEqual(len(older_reqs), 1)
+        self.assertEqual(set(self.watcher.labels()), expected)
+
+    def test_rejected_control_events_are_remembered_after_signature_check(self):
+        bad_hpke = signed(self.wid, PREFIX + encode(b"corrupted-hpke"))
+        bad_cmd = signed(self.wid, self.request(gateway="0" * 32))
+        good_cmd = signed(self.wid, self.request())
+        forged_good = {**good_cmd, "sig": "0" * 128}
+
+        # Forged signature must fail before _remember() so it cannot poison seen.
+        with self.assertRaises(ValueError):
+            self.watcher.event(forged_good, False)
+        self.assertNotIn(good_cmd["id"], self.watcher.seen)
+        self.assertEqual(self.watcher.event(good_cmd, False), [])
+        self.assertEqual(self.watcher.labels(), [self.tag])
+
+        # Valid signature with invalid HPKE or rejected command is remembered; no second decrypt.
+        with patch("watcher.open_box", wraps=open_box) as decrypt_spy:
+            with self.assertRaises(tink.TinkError):
+                self.watcher.event(bad_hpke, False)
+            self.assertEqual(decrypt_spy.call_count, 1)
+            self.assertIn(bad_hpke["id"], self.watcher.seen)
+            self.assertEqual(self.watcher.event(bad_hpke, False), [])
+            self.assertEqual(decrypt_spy.call_count, 1)
+
+            with self.assertRaises(ValueError):
+                self.watcher.event(bad_cmd, False)
+            self.assertEqual(decrypt_spy.call_count, 2)
+            self.assertIn(bad_cmd["id"], self.watcher.seen)
+            self.assertEqual(self.watcher.event(bad_cmd, False), [])
+            self.assertEqual(decrypt_spy.call_count, 2)
+
+    def test_per_label_subscription_limit_and_renewals(self):
+        watch = Watcher(self.w, ":memory:", {self.gid: True}, max_per_label=2)
+        self.addCleanup(watch.db.close)
+        now = seconds()
+        other_owner = encode(os.urandom(32))
+        third_owner = encode(os.urandom(32))
+        other_tag = os.urandom(16).hex()
+
+        with patch("watcher.seconds", return_value=now):
+            self.assertTrue(watch.command(self.request(rev=1, expires=now + 60)))
+            self.assertTrue(
+                watch.command(self.request(rev=1, owner=other_owner, expires=now + 3600))
+            )
+            # Third distinct owner on the same label is rejected.
+            with self.assertRaises(ValueError):
+                watch.command(
+                    self.request(rev=1, owner=third_owner, expires=now + 3600)
+                )
+            # Existing owner on the same label can still renew/rotate its box.
+            rotated_box = self.seal()
+            self.assertTrue(
+                watch.command(
+                    self.request(rev=2, owner=other_owner, box=rotated_box, expires=now + 3600)
+                )
+            )
+            # Another label still accepts subscriptions, but switching onto the full label fails.
+            self.assertTrue(
+                watch.command(
+                    self.request(rev=1, owner=third_owner, tag=other_tag, expires=now + 3600)
+                )
+            )
+            with self.assertRaises(ValueError):
+                watch.command(
+                    self.request(rev=2, owner=third_owner, tag=self.tag, expires=now + 3600)
+                )
+
+        # Once one lease on self.tag expires, a new subscriber is allowed on demand.
+        later = now + 120
+        with patch("watcher.seconds", return_value=later):
+            self.assertTrue(
+                watch.command(
+                    self.request(
+                        rev=1, owner=encode(os.urandom(32)), tag=self.tag, expires=later + 3600
+                    )
+                )
+            )
+            # Even if extra rows exist in SQLite, event() caps returned jobs to max_per_label.
+            watch.db.execute(
+                "INSERT INTO leases VALUES (?,?,?,?,?,?)",
+                ("extra-row", 1, later + 3600, self.tag, self.gid, self.box),
+            )
+            ev = signed(self.tag, "hello")
+            ev["created_at"] = later
+            key = PrivateKey()
+            pub = key.public_key_xonly.format().hex()
+            ev["pubkey"] = pub
+            ev["tags"] = [["h", self.tag], ["expiration", str(later + LEASE)]]
+            ev["id"] = digest(canonical([0, pub, later, 445, ev["tags"], ev["content"]]))
+            ev["sig"] = key.sign_schnorr(bytes.fromhex(ev["id"])).hex()
+            jobs = watch.event(ev, True)
+            self.assertEqual(len(jobs), 2)
+
+    def test_per_label_forwarding_rate_limit(self):
+        watch = Watcher(
+            self.w,
+            ":memory:",
+            {self.gid: True},
+            label_forward_rate=2,
+            label_forward_window=30,
+        )
+        self.addCleanup(watch.db.close)
+        other_tag = os.urandom(16).hex()
+        other_box = self.seal()
+        self.assertTrue(watch.command(self.request(rev=1)))
+        self.assertTrue(
+            watch.command(
+                self.request(rev=1, owner=encode(os.urandom(32)), tag=other_tag, box=other_box)
+            )
+        )
+
+        with patch("watcher.time.monotonic", return_value=100.0):
+            self.assertEqual(watch.event(signed(self.tag, "m1"), True), [(self.gid, self.box)])
+            self.assertEqual(watch.event(signed(self.tag, "m2"), True), [(self.gid, self.box)])
+            # Third event within window is suppressed for this label...
+            self.assertEqual(watch.event(signed(self.tag, "m3"), True), [])
+            # ...while another label is unaffected.
+            self.assertEqual(watch.event(signed(other_tag, "o1"), True), [(self.gid, other_box)])
+
+        # After the window elapses, forwarding resumes for self.tag and cleanup prunes idle state.
+        with patch("watcher.time.monotonic", return_value=131.0):
+            self.assertEqual(watch.event(signed(self.tag, "m4"), True), [(self.gid, self.box)])
+        with patch("watcher.time.monotonic", return_value=200.0):
+            watch.cleanup()
+            self.assertFalse(watch.label_forwards)
+
+    async def test_topic_batch_closed_keeps_websocket_and_other_batches_alive(self):
+        tag_a = "a" * 32
+        tag_b = "b" * 32
+        tag_c = "c" * 32
+        tag_live_ctrl = "d" * 32
+        box_a = self.seal()
+        self.assertTrue(
+            self.watcher.command(self.request(owner=encode(os.urandom(32)), tag=tag_a, box=box_a))
+        )
+        self.assertTrue(
+            self.watcher.command(self.request(owner=encode(os.urandom(32)), tag=tag_b))
+        )
+        self.assertTrue(
+            self.watcher.command(self.request(owner=encode(os.urandom(32)), tag=tag_c))
+        )
+
+        ctrl_ev = signed(
+            self.wid,
+            self.request(owner=encode(os.urandom(32)), tag=tag_live_ctrl),
+        )
+        done = asyncio.Event()
+        watch_reqs = []
+
+        async def relay_partial_closed(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                frame = json.loads(msg.data)
+                if frame[:2] == ["REQ", "control"]:
+                    await ws.send_json(["EOSE", "control"])
+                elif frame[0] == "REQ" and frame[1].startswith("watch-"):
+                    sub = frame[1]
+                    watch_reqs.append((sub, frame[2]["#h"]))
+                    if len(watch_reqs) == 1:
+                        await ws.send_json(["EOSE", sub])
+                    elif len(watch_reqs) == 2:
+                        # Reject the second batch; the first batch and control must stay open.
+                        await ws.send_json(["CLOSED", sub, "restricted: too many subscriptions"])
+                        await ws.send_json(["EVENT", watch_reqs[0][0], signed(tag_a, "ping")])
+                        await ws.send_json(["EVENT", "control", ctrl_ev])
+                        done.set()
+                        await asyncio.sleep(0.05)
+                        await ws.close()
+            return ws
+
+        app = web.Application()
+        app.router.add_get("/", relay_partial_closed)
+        q = asyncio.Queue()
+        with patch("watcher.batches", side_effect=lambda prev, labels: batches(prev, labels, size=2)):
+            async with TestServer(app) as server, ClientSession() as session:
+                await asyncio.wait_for(
+                    follow_once(self.watcher, session, str(server.make_url("/")), q), 6
+                )
+        self.assertTrue(done.is_set())
+        self.assertEqual(q.qsize(), 1)
+        self.assertEqual(q.get_nowait(), (self.gid, box_a))
+        self.assertIn(tag_live_ctrl, self.watcher.labels())
+
+        # Also verify that if a rollover batch is CLOSED, the overlapping retired batch is restored
+        # rather than closed, keeping live delivery intact.
+        w2 = Watcher(self.w, ":memory:", {self.gid: True})
+        self.addCleanup(w2.db.close)
+        w2.command(self.request(owner=encode(os.urandom(32)), tag=tag_a, box=box_a))
+        add_b = signed(self.wid, self.request(owner=encode(os.urandom(32)), tag=tag_b))
+        closed_by_client = []
+        rollover_done = asyncio.Event()
+
+        async def relay_rollover_closed(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            first_sub = None
+            async for msg in ws:
+                frame = json.loads(msg.data)
+                if frame[0] == "CLOSE":
+                    closed_by_client.append(frame[1])
+                elif frame[:2] == ["REQ", "control"]:
+                    await ws.send_json(["EOSE", "control"])
+                elif frame[0] == "REQ" and frame[1].startswith("watch-"):
+                    sub = frame[1]
+                    if first_sub is None:
+                        first_sub = sub
+                        await ws.send_json(["EOSE", sub])
+                        await ws.send_json(["EVENT", "control", add_b])
+                    else:
+                        await ws.send_json(["CLOSED", sub, "restricted: too many subscriptions"])
+                        await asyncio.sleep(0.05)
+                        await ws.send_json(["EVENT", first_sub, signed(tag_a, "still-live")])
+                        rollover_done.set()
+                        await asyncio.sleep(0.05)
+                        await ws.close()
+            return ws
+
+        app2 = web.Application()
+        app2.router.add_get("/", relay_rollover_closed)
+        q2 = asyncio.Queue()
+        async with TestServer(app2) as server, ClientSession() as session:
+            await asyncio.wait_for(follow_once(w2, session, str(server.make_url("/")), q2), 6)
+        self.assertTrue(rollover_done.is_set())
+        self.assertEqual(closed_by_client, [])
+        self.assertEqual(q2.qsize(), 1)
+        self.assertEqual(q2.get_nowait(), (self.gid, box_a))
+
+    def test_registration_quotas_and_max_labels(self):
+        # Default Watcher enforces tightened hourly new-owner rate and per-label/total-label caps.
+        self.assertLessEqual(self.watcher.new_owner_rate, 300)
+        self.assertGreaterEqual(self.watcher.new_owner_window, 3600)
+        self.assertLessEqual(self.watcher.max_labels, 5000)
+        self.assertLessEqual(self.watcher.max_per_label, 64)
+        self.assertIsNotNone(self.watcher.label_forward_rate)
+
+        watch = Watcher(self.w, ":memory:", {self.gid: True}, max_labels=2, max_per_label=2)
+        self.addCleanup(watch.db.close)
+        now = seconds()
+        owner1 = encode(os.urandom(32))
+        owner2 = encode(os.urandom(32))
+        owner3 = encode(os.urandom(32))
+        owner4 = encode(os.urandom(32))
+        tag1 = os.urandom(16).hex()
+        tag2 = os.urandom(16).hex()
+        tag3 = os.urandom(16).hex()
+        tag4 = os.urandom(16).hex()
+
+        with patch("watcher.seconds", return_value=now):
+            self.assertTrue(watch.command(self.request(rev=1, owner=owner1, tag=tag1, expires=now + 60)))
+            self.assertTrue(watch.command(self.request(rev=1, owner=owner2, tag=tag2, expires=now + 3600)))
+            # Third distinct label is rejected while 2 active labels exist.
+            with self.assertRaises(ValueError):
+                watch.command(self.request(rev=1, owner=owner3, tag=tag3, expires=now + 3600))
+            # Adding another subscriber to an existing active label is still allowed.
+            self.assertTrue(watch.command(self.request(rev=1, owner=owner3, tag=tag2, expires=now + 3600)))
+            # Moving an owner from a shared label (tag2 still has owner3) to a new label fails.
+            with self.assertRaises(ValueError):
+                watch.command(self.request(rev=2, owner=owner2, tag=tag3, expires=now + 3600))
+            # Moving the sole owner of tag1 to tag3 keeps distinct label count at 2 and succeeds.
+            self.assertTrue(watch.command(self.request(rev=2, owner=owner1, tag=tag3, expires=now + 60)))
+            self.assertEqual(set(watch.labels()), {tag2, tag3})
+
+        # Once tag3 expires, a new distinct label tag4 is accepted on demand.
+        later = now + 120
+        with patch("watcher.seconds", return_value=later):
+            self.assertTrue(watch.command(self.request(rev=1, owner=owner4, tag=tag4, expires=later + 3600)))
+            self.assertEqual(set(watch.labels()), {tag2, tag4})
+
 
 if __name__ == "__main__":
     unittest.main()

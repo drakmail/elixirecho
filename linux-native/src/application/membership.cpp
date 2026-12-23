@@ -132,12 +132,18 @@ void Account::readUpdate(Conversation &c, const QByteArray &body, bool rejoin) {
     }
     if (!next || next->state.epoch() <= before.epoch())
         return;
+    if (rejoin)
+        dropForgedEpochs(c, next->state.epoch(), c.rejoin["at"].toInteger());
     c.installRotation(std::move(next->state), next->admin);
     for (const auto cert : std::as_const(next->followed))
         control::appendCertificate(c.adminCerts, cert.toObject());
     c.rejoin = {};
     afterRotation(c);
     drain(c);
+    // Packets that arrived in the meantime get the full waiting period again.
+    // Otherwise each of them could trigger another rejoin at once.
+    if (rejoin && c.prefs.contains("behind"))
+        c.prefs["behind"] = now();
 }
 
 void Account::leaveGroup(const QString &id) {

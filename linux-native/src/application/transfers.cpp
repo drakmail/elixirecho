@@ -206,6 +206,7 @@ void Session::syncTransport() {
             large.append(event);
     }
     transport->sync(current->subscriptions(), small);
+    transport->recover(current->missing());
     if (!blobs)
         return;
     QSet<QString> valid;

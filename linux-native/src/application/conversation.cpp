@@ -104,6 +104,7 @@ QJsonObject Conversation::serialize() const {
                     {"files", files},
                     {"scheduled", scheduled},
                     {"buffered", buffered},
+                    {"evicted", evicted},
                     {"history", history.serialize()}};
     if (mls)
         obj["state"] = to64(mls->snapshot());
@@ -132,6 +133,7 @@ Conversation Conversation::load(const QJsonObject &obj) {
     c.files = obj["files"].toObject();
     c.scheduled = obj["scheduled"].toArray();
     c.buffered = obj["buffered"].toArray();
+    c.evicted = obj["evicted"].toArray();
     c.adminCerts = obj["adminCerts"].toArray();
     c.renewals = obj["renewals"].toArray();
     c.outbound = obj["outbound"].toArray();

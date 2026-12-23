@@ -27,6 +27,9 @@ constexpr int PingInterval = 22000;
 constexpr int ReplayPage = 128;
 constexpr int MaxPages = 128;
 constexpr int MaxReplayLimit = 512;
+// Relays answer newest first, and MLS++ retains ten skipped keys. A larger
+// batch of consecutive messages could discard the keys of its oldest ones.
+constexpr int RecoveryBatch = 10;
 constexpr qint64 AuthWaitMs = 15000;
 constexpr qint64 MaxHistory = std::numeric_limits<qint64>::max();
 
@@ -78,6 +81,8 @@ struct RelayPool::Relay {
     qint64 oldest = MaxHistory;
     int count = 0;
     QMap<QString, qint64> sent;
+    QString recovery;
+    QSet<QString> asked;
 
     void send(const QJsonArray &packet) {
         if (ready && socket)
@@ -297,6 +302,8 @@ void RelayPool::disconnectRelay(Relay &relay, ConnectionIssue issue) {
     const bool connected = relay.ready;
     relay.ready = false;
     relay.sent.clear();
+    relay.recovery.clear();
+    relay.asked.clear();
     relay.challenge.clear();
     relay.challengeAt = 0;
     relay.resetPaging();
@@ -330,6 +337,7 @@ void RelayPool::stop() {
     tags.clear();
     events = {};
     pending.clear();
+    missing.clear();
     for (auto &r : relays)
         disconnectRelay(*r);
     status();
@@ -354,6 +362,35 @@ void RelayPool::subscribe(Relay &r) {
     }
     r.since = QDateTime::currentSecsSinceEpoch() - 30 * 86400;
     r.requestPage(tags, Sub, MaxHistory, ReplayPage);
+}
+
+void RelayPool::recover(const QStringList &ids) {
+    missing = ids;
+    const QSet<QString> wanted(missing.cbegin(), missing.cend());
+    for (auto &r : relays) {
+        r->asked.intersect(wanted);
+        requestMissing(*r);
+    }
+}
+
+// Some of these IDs may belong to forged packets. Ask each connection for an ID
+// only once, one batch at a time.
+void RelayPool::requestMissing(Relay &r) {
+    if (!r.ready || !r.recovery.isEmpty())
+        return;
+    QJsonArray batch;
+    for (const auto &id : std::as_const(missing)) {
+        if (r.asked.contains(id))
+            continue;
+        r.asked.insert(id);
+        batch.append(id);
+        if (batch.size() == RecoveryBatch)
+            break;
+    }
+    if (batch.isEmpty())
+        return;
+    r.recovery = QStringLiteral("missed-%1").arg(++r.serial);
+    r.send({"REQ", r.recovery, QJsonObject{{"ids", batch}}});
 }
 
 void RelayPool::flush(Relay &r) {
@@ -381,8 +418,10 @@ void RelayPool::receive(Relay &r, const QByteArray &bytes) {
         return;
     if (msg[0] == "EVENT" && msg.size() >= 3) {
         const auto subId = msg[1].toString();
-        if (subId == Sub || (!r.page.isEmpty() && subId == r.page)) {
-            const auto evt = msg[2].toObject();
+        const auto evt = msg[2].toObject();
+        const bool recovered =
+            !r.recovery.isEmpty() && subId == r.recovery && r.asked.contains(evt["id"].toString());
+        if (recovered || subId == Sub || (!r.page.isEmpty() && subId == r.page)) {
             if (tags.contains(nostr::destination(evt))) {
                 if (!r.page.isEmpty() && subId == r.page) {
                     const auto createdAt = evt["created_at"].toInteger(-1);
@@ -395,9 +434,19 @@ void RelayPool::receive(Relay &r, const QByteArray &bytes) {
             }
         }
     } else if (msg[0] == "EOSE" && msg.size() >= 2) {
+        if (!r.recovery.isEmpty() && msg[1] == r.recovery) {
+            r.send({"CLOSE", std::exchange(r.recovery, {})});
+            requestMissing(r);
+            return;
+        }
         r.finishPage(tags, msg[1].toString());
     } else if (msg[0] == "CLOSED" && msg.size() >= 2) {
         const auto closedSub = msg[1].toString();
+        if (!r.recovery.isEmpty() && closedSub == r.recovery) {
+            // The next sync continues with the remaining IDs.
+            r.recovery.clear();
+            return;
+        }
         const auto reason = msg.size() > 2 ? msg[2].toString() : QString{};
         if (closedSub == Sub || (!r.page.isEmpty() && closedSub == r.page)) {
             if (!r.challenge.isEmpty() || reason.startsWith(QStringLiteral("auth-required:"))) {

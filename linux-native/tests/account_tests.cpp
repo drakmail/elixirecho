@@ -7,6 +7,7 @@
 #include "domain/vcard.h"
 #include "domain/posts.h"
 #include "callstub.h"
+#include <QtEndian>
 #include <QtTest>
 
 using namespace echo;
@@ -47,6 +48,57 @@ void restart(Account &a) {
 
 QString url(const Account &a) {
     return a.view()["chats"].toArray().first().toObject()["invite"].toString();
+}
+
+// What anyone who watches a relay can do: reuse the public header of a real
+// packet, claim any epoch and change the end of the ciphertext.
+QJsonObject forge(const QJsonObject &packet, quint64 epoch, quint32 nonce = 0, int kind = nostr::Stored) {
+    auto raw = QByteArray::fromBase64(packet["content"].toString().toLatin1());
+    qToBigEndian(epoch, raw.data() + 21);
+    auto *end = raw.data() + raw.size() - 4;
+    qToBigEndian(qFromBigEndian<quint32>(end) ^ (nonce + 1), end);
+    return nostr::packet(nostr::destination(packet), raw.toBase64(), kind);
+}
+
+struct Room {
+    QString admin, member;
+};
+
+Room join(Account &a, Account &b, const QString &name) {
+    Room room{a.createGroup(name, {}), {}};
+    b.inspect(a.groupInvite(room.admin, true));
+    deliver(take(a), b);
+    room.member = b.accept();
+    deliver(take(b), a);
+    deliver(take(a), b);
+    take(b);
+    return room;
+}
+
+QJsonObject message(Account &a, const Room &room, const QString &text) {
+    a.send(room.admin, text);
+    return take(a).last().toObject();
+}
+
+// The administrator's daily key rotation.
+QJsonObject rotate(Account &a, const Room &room) {
+    a.chat(room.admin).rotated = 0;
+    a.maintain(Account::now());
+    return take(a).last().toObject();
+}
+
+qsizetype waiting(const Conversation &c) {
+    qsizetype bytes = 0;
+    for (const auto entry : c.buffered)
+        bytes += entry.toObject()["body"].toString().size();
+    return bytes;
+}
+
+QStringList texts(const Conversation &c) {
+    QStringList list;
+    for (const auto &m : c.history.items)
+        list.append(m["text"].toString());
+    return list;
 }
 } // namespace
 
@@ -1073,6 +1125,139 @@ private slots:
         deliver(take(b), a);
         QVERIFY(!json(a.view()).contains("temporary"));
         QVERIFY(!json(b.view()).contains("temporary"));
+    }
+
+    void forgedEpochHasNoLastingEffect() {
+        auto a = user("Ada", false), b = user("Bob", false);
+        const auto room = join(a, b, "Readers");
+        auto &chat = b.chat(room.member);
+        const auto sample = message(a, room, "sample");
+        const auto epoch = chat.mls->epoch();
+        const auto before = b.serialize();
+        const auto adminBefore = a.serialize();
+        for (const auto &event : {forge(sample, epoch + 1, 0, nostr::Ephemeral), forge(sample, epoch + 201),
+                                  forge(sample, ~0ull)}) {
+            QVERIFY(!b.incoming(event));
+            QVERIFY(!b.known(event["id"].toString()));
+        }
+        QCOMPARE(b.serialize(), before);
+        // The administrator makes every commit and cannot be behind.
+        QVERIFY(!a.incoming(forge(sample, epoch + 1)));
+        QCOMPARE(a.serialize(), adminBefore);
+
+        const auto forged = forge(sample, epoch + 100);
+        QVERIFY(b.incoming(forged));
+        QVERIFY(b.known(forged["id"].toString()) && !b.seen.contains(forged["id"].toString()));
+        QVERIFY(!b.incoming(forged));
+        QVERIFY(b.maintain(Account::now() + 121000));
+        QVERIFY(!chat.rejoin.isEmpty() && chat.canSend());
+        b.send(room.member, "sending works");
+        deliver(take(b), a);
+        QCOMPARE(texts(a.chat(room.admin)).last(), "sending works");
+        // The answer proves that the claimed epoch did not exist.
+        deliver(take(a), b);
+        QVERIFY(chat.mls->epoch() > epoch);
+        QVERIFY(chat.buffered.isEmpty() && chat.rejoin.isEmpty() && !chat.prefs.contains("behind"));
+        b.maintain(Account::now() + 800000);
+        QVERIFY(chat.rejoin.isEmpty());
+    }
+
+    void forgedFloodCannotStarveOtherChats() {
+        constexpr qsizetype limit = 6 * 1024 * 1024;
+        auto a = user("Ada", false), b = user("Bob", false);
+        const QList<Room> rooms{join(a, b, "One"), join(a, b, "Two"), join(a, b, "Three")};
+        for (int i = 0; i < 2; ++i) {
+            const auto &chat = b.chat(rooms[i].member);
+            a.sendPayload(rooms[i].admin, {{"text", "sample"}, {"extra", QString(80000, 'x')}});
+            const auto sample = take(a).last().toObject();
+            const int count = int(limit / sample["content"].toString().size()) + 6;
+            const auto seen = b.seen;
+            for (int nonce = 0; nonce < count; ++nonce)
+                QVERIFY(b.incoming(forge(sample, chat.mls->epoch() + 1, nonce)));
+            QVERIFY(waiting(chat) <= limit && waiting(chat) > limit / 2);
+            QVERIFY(chat.evicted.size() >= 6 && chat.evicted.size() <= 512);
+            QCOMPARE(b.seen, seen);
+            for (const auto entry : chat.evicted)
+                QVERIFY(!b.known(entry.toObject()["event"].toString()));
+        }
+        // A chat that is not flooded keeps every packet.
+        const auto &quiet = b.chat(rooms[2].member);
+        const auto commit = rotate(a, rooms[2]);
+        QStringList expected;
+        for (int i = 0; i < 10; ++i) {
+            expected.append(QString::number(i));
+            a.sendPayload(rooms[2].admin, {{"text", expected.last()}, {"extra", QString(60000, 'x')}});
+            QVERIFY(b.incoming(take(a).last().toObject()));
+        }
+        QCOMPARE(quiet.buffered.size(), 10);
+        QVERIFY(quiet.evicted.isEmpty());
+        qsizetype total = 0;
+        for (const auto &c : std::as_const(b.chats))
+            total += waiting(c);
+        QVERIFY(total <= 2 * limit);
+        restart(b);
+        QVERIFY(b.incoming(commit));
+        QCOMPARE(texts(b.chat(rooms[2].member)), expected);
+        // The real commit throws the forged packets of its epoch away.
+        const auto &flooded = b.chat(rooms[0].member);
+        QVERIFY(b.incoming(rotate(a, rooms[0])));
+        QVERIFY(flooded.buffered.isEmpty() && !flooded.prefs.contains("behind"));
+        QVERIFY(b.incoming(message(a, rooms[0], "after the flood")));
+        QCOMPARE(texts(flooded).last(), "after the flood");
+    }
+
+    void evictedPacketsAreRequestedAgain() {
+        auto a = user("Ada", false), b = user("Bob", false);
+        const auto room = join(a, b, "Readers");
+        const auto commit = rotate(a, room);
+        QList<QJsonObject> packets;
+        QStringList expected;
+        for (int i = 0; i < 520; ++i) {
+            expected.append(QString::number(i));
+            packets.append(message(a, room, expected.last()));
+            QVERIFY(b.incoming(packets.last()));
+        }
+        QCOMPARE(b.chat(room.member).buffered.size(), 512);
+        // Nothing can be read before the commit, so there is no point in asking.
+        QVERIFY(b.missing().isEmpty());
+        restart(b);
+        QVERIFY(b.incoming(commit));
+        QCOMPARE(texts(b.chat(room.member)), expected.first(512));
+        QStringList ids;
+        for (const auto &packet : packets.last(8))
+            ids.append(packet["id"].toString());
+        QCOMPARE(b.missing(), ids);
+        for (const auto &packet : packets.last(8))
+            QVERIFY(b.incoming(packet));
+        QCOMPARE(texts(b.chat(room.member)), expected);
+        QVERIFY(b.missing().isEmpty());
+        for (const auto &packet : packets)
+            QVERIFY(!b.incoming(packet));
+    }
+
+    void largeEventWaitsForItsCommit() {
+        auto a = user("Ada"), b = user("Bob");
+        const auto room = join(a, b, "Readers");
+        const auto &chat = b.chat(room.member);
+        const auto epoch = chat.mls->epoch();
+        const auto commit = rotate(a, room);
+        // Adding many people at once makes a commit that relays only carry as
+        // a reference to an encrypted file.
+        auto admin = *a.chat(room.admin).mls;
+        QList<QByteArray> packages;
+        for (qsizetype size = 0; size <= nostr::MaxEvent; size += packages.last().size())
+            packages.append(
+                Identity::generate(admin.suite(), {{"n", QString::number(packages.size())}}).package);
+        const auto large = admin.commit(packages).commit;
+        QVERIFY(large.size() > nostr::MaxEvent);
+        const auto event = nostr::packet(chat.tag, "~blob {}");
+        QVERIFY(b.incoming(event, large.toBase64()));
+        QCOMPARE(chat.buffered.size(), 1);
+        restart(b);
+        QVERIFY(b.incoming(commit));
+        QCOMPARE(b.chat(room.member).mls->epoch(), epoch + 2);
+        QCOMPARE(b.chat(room.member).roster.leaves.size(), packages.size() + 2);
+        QVERIFY(b.seen.contains(event["id"].toString()));
     }
 };
 QTEST_GUILESS_MAIN(AccountTest)

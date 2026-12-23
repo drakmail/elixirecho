@@ -211,12 +211,16 @@ internal fun Account.handleControl(c: Obj, content: String, rejoin: Boolean = fa
         val (next, admin, followed) = joined
         require(Mls.self(next).s("key") == Mls.self(s).s("key"))
         next.put("reader", Mls.reader(s))
+        if (rejoin) c.dropForgedEpochs(next.getLong("epoch"), c.o("rejoin").getLong("at"))
         Mls.install(c, next, admin)
         if (next.getLong("epoch") > s.getLong("epoch") + 1) c.put("partial", true)
         for (cert in followed) c.a("certs").appendCert(cert)
         c.remove("rejoin")
         retryMembership(c)
         drain(c)
+        // Packets that arrived in the meantime get the full waiting period
+        // again. Otherwise each of them could trigger another rejoin at once.
+        if (rejoin && c.has("behind")) c.put("behind", now())
     }
 }
 

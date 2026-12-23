@@ -1,9 +1,15 @@
 package org.echolinux.android
 
-// Future packets carry an unauthenticated epoch until MLS can unwrap them.
-// Bound both memory and work. Never put an evicted event in the replay cache.
+// Two separate pools wait in "future". Packets of a later epoch carry an
+// unauthenticated header until MLS can unwrap them, so anyone who sees the relay
+// traffic can forge them. Packets of a known epoch have a "generation", which
+// takes the keys of that epoch to read. A forged packet may only displace other
+// unauthenticated ones, and never delays recovery or blocks sending.
+// The limits apply to each pool. Never put an evicted event in the replay cache.
 internal const val WAITING_LIMIT = 512
-internal const val WAITING_BYTES = 6 * 1024 * 1024
+internal const val WAITING_BYTES = 6 * 1024 * 1024 // per chat
+internal const val WAITING_TOTAL = 2 * WAITING_BYTES // all chats
+internal const val FUTURE_EPOCHS = 200
 private const val MISSING_IDS = 4096
 internal const val REORDER_MS = 8000L
 private const val RETRY_MS = 60000L
@@ -32,6 +38,7 @@ private fun Obj.rememberMissing(event: String) {
 }
 
 private fun Obj.recovered(event: String) {
+    keepEvicted { it.s("event") != event }
     val retry = optJSONArray("retryEvents") ?: return
     val index = retry.strings().indexOf(event)
     if (index >= 0) retry.remove(index)
@@ -46,56 +53,130 @@ private fun Account.remember(c: Obj, id: String) {
     c.recovered(id)
 }
 
+// "created" is only a hint, but it keeps the start of an epoch when a relay
+// answers newest first, so an honest backlog loses its tail and not its keys.
 private val deliveryOrder =
-    compareBy<Obj> { it.getLong("epoch") }.thenBy { it.optLong("generation", -1) }
+    compareBy<Obj> { it.getLong("epoch") }
+        .thenBy { it.optLong("generation", -1) }
+        .thenBy { it.optLong("created") }
+
+private fun Obj.authenticated() = has("generation")
+
+private fun Obj.waiting(authenticated: Boolean) =
+    a("future").objects().filter { it.authenticated() == authenticated }
+
+private fun List<Obj>.bytes() = sumOf { it.s("body").length }
+
+private fun Obj.keepEvicted(condition: (Obj) -> Boolean) {
+    val list = optJSONArray("evicted") ?: return
+    val left = list.objects().filter(condition)
+    if (left.isEmpty()) remove("evicted") else if (left.size < list.length()) put("evicted", Arr(left))
+}
+
+private fun Obj.pruneEvicted() {
+    val oldest = o("state").getLong("epoch") - PAST_EPOCHS
+    keepEvicted { it.getLong("epoch") >= oldest }
+}
+
+private fun Obj.rememberEvicted(packet: Obj) {
+    if (packet.s("event").isEmpty()) return
+    pruneEvicted()
+    val list = optJSONArray("evicted") ?: arr().also { put("evicted", it) }
+    list.put(packet.without("body"))
+    if (list.length() > WAITING_LIMIT) list.remove(list.objects().lastIndexInOrder())
+}
+
+/** Evicted packets that can be authenticated by now, in the order of delivery. */
+internal fun Obj.evictedEvents(): List<String> {
+    val epoch = optJSONObject("state")?.getLong("epoch") ?: return emptyList()
+    val list = optJSONArray("evicted")?.objects() ?: return emptyList()
+    return list
+        .filter { it.getLong("epoch") in (epoch - PAST_EPOCHS)..epoch }
+        .sortedWith(deliveryOrder)
+        .map { it.s("event") }
+}
+
+// Only the administrator advances the epoch. It answered a request that we
+// sent at this time, so a packet that was already here cannot belong to an
+// epoch after the answer: its header was forged.
+internal fun Obj.dropForgedEpochs(epoch: Long, requested: Long) {
+    fun possible(packet: Obj) =
+        packet.getLong("epoch") <= epoch || packet.optLong("at") >= requested
+    put("future", Arr(a("future").objects().filter(::possible)))
+    keepEvicted(::possible)
+}
+
+private fun List<Obj>.lastIndexInOrder() =
+    indices.maxWith(compareBy<Int, Obj>(deliveryOrder) { this[it] }.thenBy { it })
+
+private fun Account.evict(c: Obj, authenticated: Boolean) {
+    val waiting = c.a("future")
+    // Make room for earlier generations if the relay sent newest first.
+    val dropped = c.waiting(authenticated).let { it[it.lastIndexInOrder()] }
+    waiting.remove(waiting.objects().indexOfFirst { it === dropped })
+    val epoch = dropped.getLong("epoch")
+    if (epoch > c.o("state").getLong("epoch"))
+        c.put("farEpoch", maxOf(c.optLong("farEpoch"), epoch))
+    if (!authenticated) c.rememberEvicted(dropped)
+    // Relays do not store ephemeral events, so there is nothing to wait for.
+    else if (!dropped.optBoolean("ephemeral")) c.rememberMissing(dropped.s("event"))
+}
 
 private fun Account.hold(c: Obj, entry: Obj) {
     val waiting = c.a("future")
-    val list = waiting.objects()
-    if (list.any { it.s("body") == entry.s("body") }) return
-    var bytes = list.sumOf { it.s("body").length } + entry.s("body").length
-    val otherRooms =
-        chats
-            .filterNot { it === c }
-            .sumOf { room ->
-                room.a("future").objects().sumOf { it.s("body").length }
-            }
+    if (waiting.objects().any { it.s("body") == entry.s("body") }) return
     waiting.put(entry)
     c.recovered(entry.s("event"))
-    val maxBytes = (2 * WAITING_BYTES - otherRooms).coerceIn(0, WAITING_BYTES)
-    while (waiting.length() > WAITING_LIMIT || bytes > maxBytes) {
-        // Make room for earlier generations if the relay sent newest first.
-        val index =
-            (0 until waiting.length()).maxWith(
-                compareBy<Int, Obj>(deliveryOrder) { waiting.getJSONObject(it) }.thenBy { it }
-            )
-        val dropped = waiting.remove(index) as Obj
-        bytes -= dropped.s("body").length
-        if (!c.isAdmin() && dropped.getLong("epoch") > c.o("state").getLong("epoch") + PAST_EPOCHS)
-            c.put("farEpoch", maxOf(c.optLong("farEpoch"), dropped.getLong("epoch")))
-        c.rememberMissing(dropped.s("event"))
+    val pool = entry.authenticated()
+    while (c.waiting(pool).let { it.size > WAITING_LIMIT || it.bytes() > WAITING_BYTES })
+        evict(c, pool)
+    // Always charge the largest queue. A flood in some chats then cannot take
+    // the space that the others need.
+    while (true) {
+        val usage = chats.associateWith { it.waiting(pool).bytes() }
+        if (usage.values.sum() <= WAITING_TOTAL) break
+        evict(usage.maxBy { it.value }.key, pool)
     }
-    if (
-        !c.has("behind") &&
-            waiting.objects().any { it.getLong("epoch") > c.o("state").getLong("epoch") }
-    )
-        c.put("behind", now())
 }
 
-internal fun Account.acceptCiphertext(c: Obj, event: String, body: String): Boolean {
-    val packet = obj("body" to body, "event" to event, "at" to now())
+internal fun Account.acceptCiphertext(c: Obj, event: Obj, body: String): Boolean {
+    val id = event.s("id")
+    val stored = event.getInt("kind") == 445
+    val packet =
+        obj(
+            "body" to body,
+            "event" to id,
+            "at" to now(),
+            "created" to event.getLong("created_at"),
+        )
+    if (!stored) packet.put("ephemeral", true)
     val pending = receiveOne(c, packet, false)
-    if (pending != null) hold(c, pending)
-    else {
-        remember(c, event)
+    if (pending == null) {
+        remember(c, id)
         if (c.has("state") && c.a("future").length() > 0) drain(c)
+        return true
     }
+    val epoch = c.o("state").getLong("epoch")
+    val claimed = pending.getLong("epoch")
+    if (claimed > epoch) {
+        // Nobody can be ahead of the administrator, who makes every commit.
+        // Ephemeral events cannot be requested again and must not start a
+        // recovery. Another relay may still deliver a copy after the commit.
+        require(stored && !c.isAdmin())
+        if (!c.has("behind")) c.put("behind", now())
+        if (claimed > epoch + FUTURE_EPOCHS) {
+            c.put("farEpoch", epoch + FUTURE_EPOCHS + 1)
+            return true
+        }
+    }
+    hold(c, pending)
     return true
 }
 
 private fun Account.receiveOne(c: Obj, entry: Obj, allowGap: Boolean): Obj? {
     val state = c.o("state")
     val body = entry.s("body")
+    val current = state.getLong("epoch")
     val r =
         Mls.receive(
             state,
@@ -103,18 +184,13 @@ private fun Account.receiveOne(c: Obj, entry: Obj, allowGap: Boolean): Obj? {
             body,
             c.o("past"),
             allowGap,
-            c.a("future").length() > 0,
+            ordered = c.a("future").objects().any { it.getLong("epoch") <= current },
+            held = entry.authenticated(),
         )
     when {
         r.has("future") -> {
             val epoch = r.getLong("future")
             require(epoch >= 0 && body.length <= MAX_RELAY_BLOB)
-            if (epoch > state.getLong("epoch") + 200) {
-                require(!c.isAdmin())
-                c.put("farEpoch", maxOf(c.optLong("farEpoch"), epoch))
-                if (!c.has("behind")) c.put("behind", now())
-                return null
-            }
             return entry.without().put("epoch", epoch).apply {
                 if (r.has("generation")) put("generation", r.getLong("generation"))
             }
@@ -224,7 +300,8 @@ internal fun Account.drain(c: Obj, time: Long = now()) {
                     discovered = true
                     progress = true
                     // Evicted packets may already have been requested by ID.
-                    if (c.has("retryEvents")) pending.put("at", time)
+                    if (c.has("retryEvents") || c.evictedEvents().isNotEmpty())
+                        pending.put("at", time)
                 } else if (allowGap) {
                     pending.put("retry", time + RETRY_MS)
                     if (pending.has("generation")) c.put("partial", true)
@@ -245,6 +322,7 @@ internal fun Account.drain(c: Obj, time: Long = now()) {
         waiting = left
         c.put("future", Arr(left))
     } while (progress && waiting.isNotEmpty())
+    c.pruneEvicted()
     if (
         !c.has("awaitingWelcome") &&
             c.optLong("farEpoch", -1L) <= c.o("state").getLong("epoch") &&

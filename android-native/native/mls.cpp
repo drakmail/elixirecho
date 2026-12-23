@@ -142,6 +142,14 @@ Json receive(const Json &r, State &s) {
             return {{"future", msg.epoch()}, {"generation", pos->generation}};
         }
         if ((wouldEvict || reordering) && !r.value("allowGap", false)) {
+            // Sender data only covers a sample of the ciphertext. Anyone can
+            // attach another body to a genuine header, so authenticate the
+            // whole message on a copy before it may occupy the queue. The
+            // ratchet refuses larger gaps; those keep the header check only.
+            if (!r.value("held", false)) {
+                State probe = reader;
+                probe.unwrap(msg);
+            }
             return {{"future", msg.epoch()}, {"generation", pos->generation}};
         }
     }

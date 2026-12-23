@@ -268,7 +268,7 @@ void Session::reconnect() {
 }
 
 void Session::receive(const QJsonObject &event) {
-    if (!current || !routeReady() || current->seen.contains(event["id"].toString()))
+    if (!current || !routeReady() || current->known(event["id"].toString()))
         return;
     if (event["content"].toString().startsWith("~blob ")) {
         if (blobs && nostr::verify(event) && current->subscriptions().contains(nostr::destination(event)))

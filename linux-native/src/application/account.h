@@ -31,7 +31,8 @@ struct Conversation {
     QJsonObject prefs;
     QJsonObject files;
     QJsonArray scheduled;
-    QJsonArray buffered;
+    QJsonArray buffered; // packets of later epochs, not authenticated yet
+    QJsonArray evicted;  // IDs that did not fit into the buffer
     QJsonArray adminCerts;
     QJsonArray renewals;
     QJsonArray outbound;
@@ -146,6 +147,10 @@ public:
     bool canPublish(const QJsonValue &entry) const;
     QStringList subscriptions() const;
     bool incoming(const QJsonObject &event, const QByteArray &unpacked = {});
+    // Processed or already waiting. A dropped packet is neither.
+    bool known(const QString &eventId) const;
+    // Dropped packets that can be authenticated by now, in the order of delivery.
+    QStringList missing() const;
     bool maintain(qint64 now);
     static QString randomId();
     static qint64 now();
@@ -173,6 +178,8 @@ private:
     void publishPrivateInvite(Conversation &group, const Offer &offer);
     void receivePrivateInvite(Conversation &group, const Participant &sender, const QJsonObject &payload);
     void receive(Conversation &chat, const QByteArray &message);
+    bool hold(Conversation &chat, const QJsonObject &event, const QByteArray &message);
+    static void dropForgedEpochs(Conversation &chat, quint64 epoch, qint64 requested);
     void drain(Conversation &chat);
     void requestChange(Conversation &chat, QJsonObject request);
     void applyChange(Conversation &chat, const QJsonObject &body, std::optional<quint32> rejoinSender = {});

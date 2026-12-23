@@ -83,7 +83,10 @@ internal class Account(
             !c.has("left") &&
             !c.has("awaitingWelcome")
 
-    fun canSend(c: Obj) = writable(c) && !c.optBoolean("verifyAgain") && !c.has("rejoin")
+    // A pending "rejoin" must not block sending. It is requested because of
+    // epoch headers that nobody has authenticated, and peers keep the keys
+    // of past epochs. An authenticated removal sets "awaitingWelcome".
+    fun canSend(c: Obj) = writable(c) && !c.optBoolean("verifyAgain")
 
     fun forget(c: Obj) {
         val q = data.a("queue")
@@ -262,7 +265,7 @@ internal class Account(
             val channel = inviteChannels(c)[tag]
             when {
                 c.has("state") && c.s("tag") == tag ->
-                    return acceptCiphertext(c, event.s("id"), body)
+                    return acceptCiphertext(c, event, body)
                 event.getInt("kind") != 445 -> continue
                 channel != null -> handleInvite(c, channel, body)
                 c.has("state") && tag == c.controlTag() -> handleControl(c, body)
@@ -298,6 +301,7 @@ internal class Account(
                 "awaitingWelcome",
                 "verifyAgain",
                 "retryEvents",
+                "evicted",
                 "revoking",
                 "first",
                 "requests",

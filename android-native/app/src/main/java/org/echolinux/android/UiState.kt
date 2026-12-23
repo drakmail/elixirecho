@@ -402,7 +402,6 @@ internal fun Account.project(): Screen {
                         c.optBoolean("notify"),
                         c.has("revoking") ||
                             c.has("awaitingWelcome") ||
-                            c.has("rejoin") ||
                             c.optBoolean("verifyAgain"),
                         s?.let { Mls.self(it).s("id") }.orEmpty(),
                         s?.let { Mls.members(it).map { m -> m.s("id") }.toSet() }.orEmpty(),

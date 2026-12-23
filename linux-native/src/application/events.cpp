@@ -1,12 +1,62 @@
 #include "actions.h"
 #include "domain/posts.h"
+#include "protocol/attachment.h"
 #include "protocol/control.h"
 #include "protocol/crypto.h"
 #include "protocol/nostr.h"
 #include <QJsonDocument>
 #include <QSet>
+#include <algorithm>
 
 namespace echo {
+namespace {
+// The epoch of a packet is readable by anyone who sees the relay traffic, and
+// cannot be authenticated before the preceding commit arrives. Bound what such
+// packets can occupy, in each chat and in the profile. Same limits as on Android.
+constexpr int WaitingLimit = 512;
+constexpr qsizetype WaitingBytes = 6 * 1024 * 1024;
+constexpr qsizetype WaitingTotal = 2 * WaitingBytes;
+constexpr quint64 FutureEpochs = 200;
+constexpr qint64 PastEpochs = 4; // see Conversation::retainReceiver
+
+qsizetype waitingBytes(const Conversation &c) {
+    qsizetype bytes = 0;
+    for (const QJsonValue entry : c.buffered) {
+        const auto size = entry["size"];
+        bytes += size.isDouble() ? size.toInteger() : entry["body"].toString().size();
+    }
+    return bytes;
+}
+
+// "created" is only a hint, but relays answer newest first. An honest backlog
+// then loses its end and not the start of an epoch, whose keys come first.
+void insertInOrder(QJsonArray &list, const QJsonObject &entry) {
+    const auto position = [](const QJsonValue &e) {
+        return std::pair(e["epoch"].toInteger(), e["created"].toInteger());
+    };
+    auto i = list.size();
+    while (i > 0 && position(QJsonValue(entry)) < position(list.at(i - 1)))
+        --i;
+    list.insert(i, entry);
+}
+
+template <typename Condition> void removeWhere(QJsonArray &list, Condition condition) {
+    for (auto i = list.size() - 1; i >= 0; --i)
+        if (condition(list.at(i)))
+            list.removeAt(i);
+}
+
+void evict(Conversation &c) {
+    auto entry = c.buffered.takeAt(c.buffered.size() - 1).toObject();
+    if (entry["event"].toString().isEmpty())
+        return; // buffered by an older version
+    entry.remove("body");
+    insertInOrder(c.evicted, entry);
+    if (c.evicted.size() > WaitingLimit)
+        c.evicted.removeLast();
+}
+} // namespace
+
 void Account::remember(const QString &id) {
     seen.append(id);
     if (seen.size() > 5000)
@@ -74,13 +124,32 @@ QStringList Account::subscriptions() const {
     return tags;
 }
 
+bool Account::known(const QString &id) const {
+    return seen.contains(id) || std::any_of(chats.cbegin(), chats.cend(), [&](const Conversation &c) {
+               return std::any_of(c.buffered.cbegin(), c.buffered.cend(),
+                                  [&](const QJsonValue &entry) { return entry["event"] == id; });
+           });
+}
+
+QStringList Account::missing() const {
+    QStringList ids;
+    for (const auto &c : chats) {
+        if (!onNetwork(c) || !c.mls)
+            continue;
+        for (const QJsonValue entry : c.evicted)
+            if (entry["epoch"].toInteger() <= qint64(c.mls->epoch()))
+                ids.append(entry["event"].toString());
+    }
+    return ids;
+}
+
 bool Account::incoming(const QJsonObject &event, const QByteArray &unpacked) {
     const auto tag = nostr::destination(event);
     const auto eventId = event["id"].toString();
     const auto kind = event["kind"].toInt();
     const auto created = event["created_at"].toInteger();
     const auto time = now();
-    if (tag.isEmpty() || seen.contains(eventId) || (kind != nostr::Stored && kind != nostr::Ephemeral) ||
+    if (tag.isEmpty() || known(eventId) || (kind != nostr::Stored && kind != nostr::Ephemeral) ||
         created > time / 1000 + 300 || created < (time - Day * 31) / 1000 || !nostr::verify(event))
         return false;
     const auto inlineBody = event["content"].toString().toLatin1();
@@ -102,7 +171,11 @@ bool Account::incoming(const QJsonObject &event, const QByteArray &unpacked) {
             return true;
         }
         if (c.tag == tag && c.mls && !c.prefs.value("removed").toBool()) {
-            receive(c, QByteArray::fromBase64(body, QByteArray::AbortOnBase64DecodingErrors));
+            const auto message = QByteArray::fromBase64(body, QByteArray::AbortOnBase64DecodingErrors);
+            if (MlsGroup::messageEpoch(message, c.mls->id()) > c.mls->epoch())
+                return hold(c, event, message);
+            receive(c, message);
+            removeWhere(c.evicted, [&](const QJsonValue &entry) { return entry["event"] == eventId; });
             remember(eventId);
             return true;
         }
@@ -138,24 +211,66 @@ bool Account::incoming(const QJsonObject &event, const QByteArray &unpacked) {
     return false;
 }
 
+// A relay may answer a query newest first. Keep same-group ciphertext until the
+// preceding commit arrives. A dropped packet must stay unknown: its ID is not
+// remembered, so any relay can deliver it again.
+bool Account::hold(Conversation &c, const QJsonObject &event, const QByteArray &message) {
+    const auto epoch = MlsGroup::messageEpoch(message, c.mls->id());
+    // Nobody can be ahead of the administrator, who makes every commit. Relays
+    // do not store ephemeral events, so these must not start a recovery.
+    if (c.isAdmin() || event["kind"].toInt() != nostr::Stored || epoch - c.mls->epoch() > FutureEpochs)
+        return false;
+    const auto body = to64(message);
+    if (body.size() > attachment::MaxEventBytes)
+        return false;
+    for (const QJsonValue entry : std::as_const(c.buffered))
+        if (entry["body"] == body)
+            return false;
+    const auto id = event["id"].toString();
+    removeWhere(c.evicted, [&](const QJsonValue &entry) { return entry["event"] == id; });
+    insertInOrder(c.buffered, {{"epoch", qint64(epoch)},
+                               {"created", event["created_at"].toInteger()},
+                               {"at", now()},
+                               {"event", id},
+                               {"size", body.size()},
+                               {"body", body}});
+    while (c.buffered.size() > WaitingLimit || waitingBytes(c) > WaitingBytes)
+        evict(c);
+    // Always charge the largest buffer. A flood in some chats then cannot take
+    // the space that the others need.
+    for (;;) {
+        qsizetype total = 0, most = 0;
+        Conversation *largest = nullptr;
+        for (auto &room : chats) {
+            const auto bytes = waitingBytes(room);
+            total += bytes;
+            if (bytes > most) {
+                most = bytes;
+                largest = &room;
+            }
+        }
+        if (total <= WaitingTotal)
+            break;
+        evict(*largest);
+    }
+    if (!c.prefs.contains("behind"))
+        c.prefs["behind"] = now();
+    return true;
+}
+
+// Only the administrator advances the epoch. It answered a request that we sent
+// at this time, so a packet that was already here cannot belong to an epoch
+// after the answer: its header was forged.
+void Account::dropForgedEpochs(Conversation &c, quint64 epoch, qint64 requested) {
+    const auto forged = [&](const QJsonValue &entry) {
+        return entry["epoch"].toInteger() > qint64(epoch) && entry["at"].toInteger() < requested;
+    };
+    removeWhere(c.buffered, forged);
+    removeWhere(c.evicted, forged);
+}
+
 void Account::receive(Conversation &c, const QByteArray &message) {
     const auto epoch = MlsGroup::messageEpoch(message, c.mls->id());
-    if (epoch > c.mls->epoch()) {
-        // A relay may answer a query newest first. Store only bounded, same-group
-        // ciphertext. Authentication happens after its preceding commit arrives.
-        if (epoch - c.mls->epoch() <= 200 && message.size() <= 131072) {
-            const auto encoded = to64(message);
-            for (const auto entry : std::as_const(c.buffered))
-                if (entry.toObject()["body"] == encoded)
-                    return;
-            if (c.buffered.size() >= 100)
-                c.buffered.removeFirst();
-            c.buffered.append(QJsonObject{{"epoch", qint64(epoch)}, {"body", encoded}});
-            if (!c.prefs.contains("behind"))
-                c.prefs["behind"] = now();
-        }
-        return;
-    }
     auto next = *c.mls;
     Received r;
     if (epoch < c.mls->epoch()) {
@@ -175,6 +290,7 @@ void Account::receive(Conversation &c, const QByteArray &message) {
         c.roster = {};
         c.receivers.clear();
         c.buffered = {};
+        c.evicted = {};
         c.scheduled = {};
         c.outbound = {};
         c.renewals = {};
@@ -209,10 +325,16 @@ void Account::drain(Conversation &c) {
         const auto entry = c.buffered.takeAt(i);
         try {
             receive(c, from64(entry["body"]));
+            if (const auto id = entry["event"].toString(); !id.isEmpty())
+                remember(id);
         } catch (const std::exception &) {
             // One invalid buffered packet must not prevent the commit.
         }
     }
+    if (c.mls)
+        removeWhere(c.evicted, [oldest = qint64(c.mls->epoch()) - PastEpochs](const QJsonValue &entry) {
+            return entry["epoch"].toInteger() < oldest;
+        });
     if (c.buffered.isEmpty())
         c.prefs.remove("behind");
 }

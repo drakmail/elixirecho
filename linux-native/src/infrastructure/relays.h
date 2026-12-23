@@ -17,6 +17,7 @@ public:
     ~RelayPool() override;
     void setTorProxy(std::optional<quint16> port) override;
     void sync(const QStringList &tags, const QJsonArray &outbox) override;
+    void recover(const QStringList &ids) override;
     void reconnect() override;
     void stop() override;
 
@@ -27,6 +28,7 @@ private:
     QStringList tags;
     QJsonArray events;
     QSet<QString> pending;
+    QStringList missing;
     QTimer *timer;
     int count = 0;
     int total = 0;
@@ -39,5 +41,6 @@ private:
     void receive(Relay &relay, const QByteArray &bytes);
     void subscribe(Relay &relay);
     void flush(Relay &relay);
+    void requestMissing(Relay &relay);
 };
 } // namespace echo

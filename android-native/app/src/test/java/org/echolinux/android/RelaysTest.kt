@@ -174,6 +174,70 @@ class RelaysTest {
     }
 
     @Test
+    fun evictedIdsAreRequestedOncePerConnection() {
+        val todo = LinkedBlockingQueue<() -> Unit>()
+        val tag = id() + id()
+        val wanted = List(RECOVERY_BATCH + 1) { Wire.packet(tag, "$it") }
+        val requests = LinkedBlockingQueue<Arr>()
+        val closed = LinkedBlockingQueue<String>()
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val m = Arr(text)
+                            val name = m.optString(1)
+                            if (m.optString(0) == "CLOSE") closed.add(name)
+                            if (m.optString(0) != "REQ") return
+                            if (name != "echo") {
+                                requests.add(m)
+                                val other = Wire.packet(tag, "not requested")
+                                for (e in listOf(other) + wanted)
+                                    webSocket.send(arr("EVENT", name, e).toString())
+                            }
+                            webSocket.send(arr("EOSE", name).toString())
+                        }
+                    }
+                )
+                .build()
+        )
+        server.start()
+        val received = mutableListOf<String>()
+        val relays =
+            Relays(
+                { todo.add(it) },
+                { received.add(it.s("id")) },
+                {},
+                listOf(server.url("/").toString().replace("http:", "ws:")),
+            )
+        fun until(condition: () -> Boolean) {
+            val start = now()
+            while (!condition() && now() - start < 6000) todo
+                .poll(100, TimeUnit.MILLISECONDS)
+                ?.invoke()
+            assertTrue(condition())
+        }
+        try {
+            relays.sync(httpClient(), setOf(tag), emptyList())
+            until { relays.caughtUpOnce }
+            val ids = wanted.map { it.s("id") }
+            repeat(3) { relays.refetch(ids) }
+            until { closed.isNotEmpty() }
+            assertEquals(ids, received)
+            val request = requests.single()
+            assertEquals(
+                ids.chunked(RECOVERY_BATCH),
+                (2 until request.length()).map { request.getJSONObject(it).a("ids").strings() },
+            )
+            assertEquals(request.optString(1), closed.single())
+        } finally {
+            relays.stop()
+            server.close()
+        }
+    }
+
+    @Test
     fun burstLargerThanOldReaderQueueIsProcessedInOrder() {
         val todo = LinkedBlockingQueue<() -> Unit>()
         val tag = id() + id()

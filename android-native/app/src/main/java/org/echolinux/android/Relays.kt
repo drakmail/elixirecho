@@ -32,6 +32,7 @@ internal class Relays(
     private val slots = Semaphore(64, true)
     private var peers = emptyList<Peer>()
     private var requested = emptySet<String>()
+    private var evicted = emptySet<String>()
     private var lastRecovery = 0L
     private var cursor = 0
 
@@ -62,6 +63,7 @@ internal class Relays(
 
     private val sub = "echo"
     private val recovery = "missed"
+    private val refetching = "evicted-"
 
     fun recover(missing: List<String>) {
         if (missing.isEmpty()) {
@@ -84,6 +86,15 @@ internal class Relays(
         peers.filter { it.ready }.forEach { it.ws?.send(req) }
     }
 
+    /**
+     * Requests packets that a bounded queue dropped before they could be authenticated. Some may be
+     * forged, so they do not share the slots of [recover], and each connection asks only once.
+     */
+    fun refetch(ids: List<String>) {
+        evicted = ids.toSet()
+        peers.filter { it.ready }.forEach { it.refetch(ids) }
+    }
+
     fun stop() {
         peers.forEach {
             it.ws?.cancel()
@@ -98,6 +109,7 @@ internal class Relays(
         caughtUpOnce = false
         syncStartedAt = 0L
         requested = emptySet()
+        evicted = emptySet()
         lastRecovery = 0
         cursor = 0
         receipts.clear()
@@ -147,6 +159,7 @@ internal class Relays(
         var authWaitUntil = 0L
         var caughtUpDone = false
         val sent = mutableMapOf<String, Long>()
+        private val asked = mutableSetOf<String>()
         private var since = 0L
         private var page = ""
         private var pages = 0
@@ -208,11 +221,21 @@ internal class Relays(
                 ready = false
                 ws = null
                 sent.clear()
+                asked.clear()
                 authId = ""
                 authWaitUntil = 0L
                 caughtUpDone = false
                 next = now() + (1000L shl min(6, failures++)) + Random.nextLong(1500)
             }
+        }
+
+        fun refetch(ids: List<String>) {
+            asked.retainAll(evicted)
+            val batch = ids.filter { it !in asked }.take(WAITING_LIMIT)
+            if (batch.isEmpty()) return
+            val req = arr("REQ", refetching + ++serial)
+            for (part in batch.chunked(RECOVERY_BATCH)) req.put(obj("ids" to Arr(part)))
+            if (ws?.send(req.toString()) == true) asked.addAll(batch)
         }
 
         fun subscribe() {
@@ -296,15 +319,18 @@ internal class Relays(
 
         fun receive(frame: String) {
             val msg = parseObj("{\"m\":" + frame + "}", 131100).a("m")
+            val refetched = msg.optString(1).startsWith(refetching)
             when (msg.optString(0)) {
                 "EVENT" ->
                     if (
                         msg.optString(1) == sub ||
                             msg.optString(1) == recovery ||
+                            refetched ||
                             (page.isNotEmpty() && msg.optString(1) == page)
                     ) {
                         val e = msg.getJSONObject(2)
                         if (msg.optString(1) == recovery && e.s("id") !in requested) return
+                        if (refetched && e.s("id") !in asked) return
                         if (
                             e.a("tags").length() <= 64 &&
                                 (0 until e.a("tags").length()).any {
@@ -322,7 +348,8 @@ internal class Relays(
                         }
                     }
                 "EOSE" ->
-                    if (msg.optString(1) == recovery) ws?.send(arr("CLOSE", recovery).toString())
+                    if (msg.optString(1) == recovery || refetched)
+                        ws?.send(arr("CLOSE", msg.optString(1)).toString())
                     else finishedPage(msg.optString(1))
                 "CLOSED" -> {
                     val closedSub = msg.optString(1)

@@ -422,6 +422,7 @@ internal class EchoModel(
                 it.optJSONArray("retryEvents")?.strings().orEmpty().asReversed()
             } + downloads.pending(labels, SystemClock.elapsedRealtime())
         )
+        relays.refetch(a.chats.filter(a::active).flatMap { it.evictedEvents() })
         push.sync(a, route)
         status()
     }

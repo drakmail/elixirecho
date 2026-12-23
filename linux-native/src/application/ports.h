@@ -85,6 +85,8 @@ public:
     // Stops all sockets. The next sync starts only on the selected route.
     virtual void setTorProxy(std::optional<quint16> port) = 0;
     virtual void sync(const QStringList &tags, const QJsonArray &outbox) = 0;
+    // Requests stored events by ID, in this order.
+    virtual void recover(const QStringList &ids) = 0;
     virtual void reconnect() = 0;
     virtual void stop() = 0;
 

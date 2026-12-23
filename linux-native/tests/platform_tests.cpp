@@ -18,6 +18,7 @@ namespace {
 class StubRelay : public Transport {
 public:
     QStringList tags;
+    QStringList missing;
     QJsonArray out;
     std::optional<quint16> torPort;
     QList<std::optional<quint16>> syncRoutes;
@@ -32,6 +33,8 @@ public:
         tags = t;
         out = o;
     }
+
+    void recover(const QStringList &ids) override { missing = ids; }
 
     void stop() override {
         tags.clear();

@@ -348,6 +348,7 @@ void Account::unlinkDevice(const QString &id, bool inform) {
             c.rejoin = {};
             c.outbound = {};
             c.buffered = {};
+            c.evicted = {};
             c.scheduled = {};
             c.tag.clear();
             continue;

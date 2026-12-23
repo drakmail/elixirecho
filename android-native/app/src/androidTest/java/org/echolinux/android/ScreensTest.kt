@@ -243,7 +243,7 @@ class ScreensTest {
         tap("Старая группа")
         visible(R.string.open_new_invitation)
         compose.onNodeWithText(str(R.string.banner_keys_expired_group)).assertExists()
-        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertExists()
         tap(R.string.open_new_invitation)
         visible(R.string.accept_invitation)
     }

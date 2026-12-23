@@ -487,6 +487,11 @@ internal fun Conversation(
                     scroll.scrollToItem(0)
             }
         }
+        // Expired keys do not block sending, but only a new invitation restores the chat.
+        if (canSend && c.keyExpired)
+            TextButton(onClick = { nav("join") }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_new_invitation))
+            }
         if (!canSend) {
             TextButton(
                 onClick = {

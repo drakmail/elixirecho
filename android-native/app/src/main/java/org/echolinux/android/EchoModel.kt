@@ -481,7 +481,10 @@ internal class EchoModel(
             val next = a.candidate()
             val pair =
                 if (catalog.isNotBlank()) PushPlan.select(catalog)
-                else next.data.optJSONObject("push") ?: PushPlan.select(push.bundled)
+                else
+                    push.replacement(next)
+                        ?: next.data.optJSONObject("push")
+                        ?: PushPlan.select(push.bundled)
             next.data.put("push", pair)
             commit(next, enrolling = true)
             push.registration.register(pair.o("gateway").s("vapid"))
@@ -638,6 +641,9 @@ internal class EchoModel(
                         tag,
                         "~blob " + info,
                         if (event.optInt("kind") == 21445) 0 else remaining,
+                        next.chatOrNull(entry.s("chat"))
+                            ?.takeIf { entry.optBoolean("loud") }
+                            ?.wakeKey(),
                     )
                 entry.put("event", small)
                 next.data.a("seen").bounded(small.s("id"), 3000)

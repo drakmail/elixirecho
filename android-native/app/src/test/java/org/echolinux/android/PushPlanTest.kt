@@ -81,6 +81,29 @@ class PushPlanTest {
         assertFalse(shouldRefreshPush("ready", 0, 86400000L, false))
     }
 
+    /** The Watcher answers with a code that only the owner of the envelope receives. */
+    private fun code(command: Obj) =
+        (command.s("box").toByteArray().sha().copyOf(6) + randomBytes(16)).url64()
+
+    private fun Account.next(w: Node, sub: Obj?, time: Long, codes: List<String> = emptyList()): Obj {
+        assertTrue(syncPush(sub, codes = codes, time = time))
+        val event = pushQueue().single()
+        assertTrue(ackPush(event.s("id")))
+        data.remove("pushNext")
+        return w.command(event)
+    }
+
+    private fun Account.lease() = data.o("leases").let { it.o(it.namesList().first()) }
+
+    private fun Account.connect(w: Node, sub: Obj, time: Long): Obj {
+        val ask = next(w, sub, time)
+        val confirmed = next(w, sub, time, listOf(code(ask)))
+        assertTrue(confirmed.has("code"))
+        return confirmed
+    }
+
+    private val day = 86400000L
+
     @Test
     fun locallyRevokedRegistrationCannotBeRestoredByStaleDatabase() {
         val watcher = Node("First")
@@ -88,8 +111,7 @@ class PushPlanTest {
         val a = mobile()
         a.data.put("push", pair(watcher, gateway))
         a.newGroup("Чат").put("notify", true)
-        assertTrue(a.syncPush(sub))
-        val original = watcher.command(a.pushQueue().single())
+        val original = a.connect(watcher, sub, now())
         assertEquals("set", original.s("op"))
         val stale = Account(a.persistent().copy())
         assertTrue(stale.syncPush(sub, consent = false))
@@ -98,57 +120,179 @@ class PushPlanTest {
         val revoke = watcher.command(stale.pushQueue().single())
         assertEquals("drop", revoke.s("op"))
         assertEquals(original.s("owner"), revoke.s("owner"))
+        assertEquals(original.s("code"), revoke.s("code"))
+        assertTrue(revoke.getLong("revision") > original.getLong("revision"))
         assertTrue(stale.ackPush(stale.pushQueue().single().s("id")))
         assertFalse(stale.syncPush(sub, consent = false))
         assertTrue(stale.pushQueue().isEmpty())
+        assertFalse(stale.pushDue(sub, now() + day))
     }
 
     @Test
-    fun renewAndRotateWithoutKeepingAnyOldGrantsQueued() {
+    fun confirmRenewAndRotate() {
         val w = Node("First")
-        val other = Node("Second")
         val g = Node("Third", true)
         val a = mobile("Яна")
         val c = a.newGroup("Чат")
+        val start = now()
         a.data.put("push", pair(w, g))
         assertFalse(a.syncPush(sub))
+        assertFalse(a.pushDue(sub))
         c.put("notify", true)
-        assertTrue(a.syncPush(sub))
-        val initial = a.pushQueue().single()
-        assertFalse(a.syncPush(sub))
-        val lease = w.command(initial)
-        assertEquals(c.s("tag"), lease.s("tag"))
-        assertFalse(lease.has("endpoint"))
-        val clear = g.open(lease.s("box"), DELIVERY_CONTEXT, 1536)
+        assertTrue(a.pushDue(sub))
+        assertEquals(1 to 0, a.pushWaiting())
+
+        val ask = a.next(w, sub, start)
+        assertFalse(ask.has("code"))
+        assertEquals(c.s("tag"), ask.s("tag"))
+        assertFalse(ask.has("endpoint"))
+        assertEquals(32, ask.s("wake").unUrl().size)
+        assertEquals(0, ask.getLong("expires") % 3600)
+        assertTrue(ask.getLong("expires") * 1000 in (start + 12 * day - 3600000)..(start + 14 * day))
+        val clear = g.open(ask.s("box"), DELIVERY_CONTEXT, 1536)
         assertEquals(sub.s("endpoint"), clear.s("endpoint"))
         assertFalse(clear.has("tag"))
+        // Codes for other envelopes change nothing.
+        val foreign = code(obj("box" to "another"))
+        assertFalse(a.syncPush(sub, codes = listOf(foreign, "nonsense", ""), time = start))
+        assertEquals(1 to 0, a.pushWaiting())
+
+        val answer = code(ask)
+        val confirmed = a.next(w, sub, start, listOf(answer))
+        assertEquals(answer, confirmed.s("code"))
+        for (k in listOf("owner", "tag", "expires", "gateway", "box"))
+            assertEquals(ask.get(k), confirmed.get(k))
+        assertTrue(confirmed.getLong("revision") > ask.getLong("revision"))
+        assertEquals(0 to 0, a.pushWaiting())
+        assertFalse(a.pushDue(sub, start + 8 * day - 1))
+        assertTrue(a.pushDue(sub, start + 11 * day))
+        assertEquals(1 to 0, a.pushWaiting(start + 14 * day))
+
+        // The old address stays until the new one is confirmed.
         val newSub = sub.copy().put("endpoint", sub.s("endpoint") + "2")
         val restored = Account(a.persistent().copy())
-        assertTrue(restored.syncPush(newSub))
-        val next = w.command(restored.pushQueue().single())
-        assertEquals(lease.s("owner"), next.s("owner"))
-        assertTrue(next.getLong("revision") > lease.getLong("revision"))
-        assertNotEquals(lease.s("box"), next.s("box"))
-        restored.data.put("push", pair(other, g))
-        assertTrue(restored.syncPush(newSub))
-        val (drop, grant) = restored.pushQueue()
-        val cancel = w.command(drop)
-        assertEquals("drop", cancel.s("op"))
-        assertEquals(lease.s("owner"), cancel.s("owner"))
-        val moved = other.command(grant)
-        assertEquals("set", moved.s("op"))
-        assertNotEquals(lease.s("owner"), moved.s("owner"))
-        restored.pushQueue().forEach { assertTrue(restored.ackPush(it.s("id"))) }
-        val newGateway = Node("Fourth", true)
-        restored.data.put("push", pair(other, newGateway))
-        assertTrue(restored.syncPush(null))
-        assertEquals("drop", other.command(restored.pushQueue().single()).s("op"))
-        assertTrue(restored.syncPush(newSub))
-        val last = other.command(restored.pushQueue().last())
-        assertEquals(newGateway.node.s("id"), last.s("gateway"))
+        val again = restored.next(w, newSub, start)
+        assertEquals(ask.s("owner"), again.s("owner"))
+        assertNotEquals(ask.s("box"), again.s("box"))
+        assertFalse(again.has("code"))
+        assertEquals(confirmed.s("box"), restored.lease().o("live").s("box"))
+        assertEquals(0 to 0, restored.pushWaiting())
+        restored.next(w, newSub, start, listOf(code(again)))
+        assertEquals(again.s("box"), restored.lease().o("live").s("box"))
+        assertFalse(restored.lease().has("ask"))
+
+        // A drop names the last confirmed lease. The same vector is in test_push.py.
         restored.close(restored.chats.single())
-        assertTrue(restored.syncPush(newSub))
-        assertTrue(restored.pushQueue().all { other.command(it).s("op") == "drop" })
+        val drop = restored.next(w, newSub, start)
+        assertEquals("drop", drop.s("op"))
+        assertEquals(
+            listOf(again.s("tag"), again.s("gateway"), again.get("expires"), again.s("box"))
+                .joinToString("|")
+                .shaHex(),
+            drop.s("lease"),
+        )
+        assertFalse(restored.data.o("leases").keys().hasNext())
+    }
+
+    @Test
+    fun changedServersGetNewOwners() {
+        val w = Node("First")
+        val other = Node("Second")
+        val g = Node("Third", true)
+        val a = mobile()
+        a.newGroup("Чат").put("notify", true)
+        a.data.put("push", pair(w, g))
+        val first = a.connect(w, sub, now())
+        a.data.put("push", pair(other, g))
+        val cancel = a.next(w, sub, now())
+        assertEquals("drop", cancel.s("op"))
+        assertEquals(first.s("owner"), cancel.s("owner"))
+        val moved = a.next(other, sub, now())
+        assertEquals("set", moved.s("op"))
+        assertNotEquals(first.s("owner"), moved.s("owner"))
+        // The Watcher keeps nothing about an unconfirmed lease, so just forget it.
+        val newGateway = Node("Fourth", true)
+        a.data.put("push", pair(other, newGateway))
+        val last = a.next(other, sub, now())
+        assertEquals("set", last.s("op"))
+        assertEquals(newGateway.node.s("id"), last.s("gateway"))
+        assertNotEquals(moved.s("owner"), last.s("owner"))
+    }
+
+    @Test
+    fun unansweredRequestsBackOffWithTheSameEnvelope() {
+        val w = Node("First")
+        val a = mobile()
+        a.newGroup("Чат").put("notify", true)
+        a.data.put("push", pair(w, Node("Second", true)))
+        val start = now()
+        var time = start
+        val first = a.next(w, sub, time)
+        val pauses =
+            List(6) {
+                val before = time
+                while (!a.pushDue(sub, time)) time += 60000
+                val again = a.next(w, sub, time)
+                assertEquals(first.s("box"), again.s("box"))
+                (time - before) / 60000
+            }
+        assertEquals(pauses.take(4).sorted(), pauses.take(4))
+        assertTrue(pauses.first() in 2..3 && pauses.last() in 120..151)
+        assertEquals(1 to 1, a.pushWaiting())
+        // A late code still works. An envelope that ends soon is replaced.
+        assertTrue(Account(a.data.copy()).next(w, sub, time, listOf(code(first))).has("code"))
+        assertNotEquals(first.s("box"), a.next(w, sub, start + 12 * day).s("box"))
+    }
+
+    @Test
+    fun requestsOfOnePhoneAreSpreadInTime() {
+        val w = Node("First")
+        val a = mobile()
+        a.data.put("push", pair(w, Node("Second", true)))
+        repeat(3) { a.newGroup("Чат $it").put("notify", true) }
+        assertTrue(a.syncPush(sub))
+        // Nothing else goes out until a relay has accepted the first one.
+        assertFalse(a.syncPush(sub, time = now() + 60000))
+        assertEquals(1, a.pushQueue().size)
+        assertTrue(a.ackPush(a.pushQueue().single().s("id")))
+        val pause = a.data.getLong("pushNext") - now()
+        assertTrue(pause in 2000..12000)
+        assertFalse(a.pushDue(sub))
+        assertFalse(a.syncPush(sub))
+        assertTrue(a.pushDue(sub, now() + pause + 1))
+        // A clock that was moved back cannot stop everything.
+        assertTrue(a.pushDue(sub, now() - day))
+        // Owners, addresses and secrets of the chats have nothing in common.
+        val found = mutableListOf(a.lease().s("owner"))
+        repeat(2) { a.data.remove("pushNext"); found += a.next(w, sub, now()).s("owner") }
+        assertEquals(3, found.distinct().size)
+        assertEquals(3 to 0, a.pushWaiting())
+    }
+
+    @Test
+    fun watcherLearnsTheSecretOfTheChatAndForgetsOldOnes() {
+        val w = Node("First")
+        val a = mobile()
+        val c = a.newGroup("Чат").put("notify", true)
+        a.data.put("push", pair(w, Node("Second", true)))
+        val start = now()
+        val private = a.connect(w, sub, start).s("wake")
+        val soon = start + 60000
+        val later = start + 700000
+        assertFalse(a.pushDue(sub, later))
+        a.send(c, "Привет")
+        val key = c.o("wake").s("k")
+        assertNotEquals(private, key)
+        // A member who keeps changing the secret cannot make the phone talk more often.
+        assertFalse(a.pushDue(sub, soon))
+        val update = a.next(w, sub, later)
+        assertEquals(key, update.s("wake"))
+        assertTrue(update.has("code"))
+        assertFalse(a.pushDue(sub, later + 700000))
+        c.put("wake", obj("v" to 1, "from" to 5))
+        val hidden = a.next(w, sub, later + 700000).s("wake")
+        assertFalse(hidden in listOf(private, key))
+        assertFalse(a.pushDue(sub, later + 1400000))
     }
 
     @Test

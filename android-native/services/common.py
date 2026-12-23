@@ -10,14 +10,15 @@ from pathlib import Path
 
 import tink
 from cryptography.hazmat.primitives import serialization as ser
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from tink import hybrid, secret_key_access
 
 hybrid.register()
-WATCH = b"echo/push/v1/lease"
-DELIVERY = b"echo/push/v1/delivery"
+WATCH = b"echo/push/v2/lease"
+DELIVERY = b"echo/push/v2/delivery"
 LEASE = 14 * 86400
 TAG = re.compile(r"[a-f0-9]{32}")
+CODE = re.compile(r"[A-Za-z0-9_-]{30}")
 ENDPOINT = re.compile(r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9._:=-]{1,1024}")
 
 
@@ -65,13 +66,47 @@ def new_keys(role, operator):
     return private
 
 
-def write_keys(filename, role, operator):
-    data = new_keys(role, operator)
+def write_pair(filename, private, public):
     path = Path(filename)
     with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "wb") as f:
-        f.write(canonical(data))
+        f.write(canonical(private))
     with Path(str(path) + ".public").open("xb") as f:
-        f.write(canonical(data["public"]))
+        f.write(canonical(public))
+
+
+def write_keys(filename, role, operator):
+    data = new_keys(role, operator)
+    write_pair(filename, data, data["public"])
+
+
+def base32(data):
+    return base64.b32encode(data).decode().rstrip("=")
+
+
+def new_access():
+    """What one Watcher needs to reach one Gateway. The Gateway only gets hashes and public keys."""
+    key = x25519.X25519PrivateKey.generate()
+    token = encode(os.urandom(32))
+    private = dict(
+        token=token,
+        onion=base32(
+            key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+        ),
+    )
+    public = dict(
+        token=digest(token.encode()),
+        onion=base32(key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)),
+    )
+    return private, public
+
+
+def onion_host(host):
+    """Check a v3 address, its version and its checksum."""
+    if not re.fullmatch(r"[a-z2-7]{56}\.onion", host or ""):
+        return False
+    raw = base64.b32decode(host[:56].upper())
+    check = hashlib.sha3_256(b".onion checksum" + raw[:32] + raw[34:]).digest()[:2]
+    return raw[34] == 3 and raw[32:34] == check
 
 
 def decryptor(keys):

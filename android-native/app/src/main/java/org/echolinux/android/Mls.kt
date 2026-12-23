@@ -182,6 +182,7 @@ internal object Mls {
         val old = chat.optJSONObject("state")
         if (old != null) {
             require(old.s("gid") == next.s("gid") && old.getLong("epoch") < next.getLong("epoch"))
+            chat.updateWake(old, next)
         }
         val state = obj()
         for (k in listOf("suite", "me", "gid", "epoch", "snapshot", "members")) state.put(

@@ -221,6 +221,8 @@
     <string name="push_privacy_note">Delivery via Google Play works outside Tor. Google may see your phone\'s IP address and delivery time. When notifications are off, Echo checks chats when you open it.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Sending subscriptions via Tor</string>
+    <string name="push_status_confirming">Confirming subscriptions. Keep Echo open for a minute or two</string>
+    <string name="push_status_silent">The servers have not confirmed some chats. Echo will try again while it is open. You can also refresh the connection manually.</string>
     <string name="push_status_connected">Connected to Google</string>
     <string name="push_status_pending">Waiting for Google registration</string>
     <string name="push_status_error">Registration failed. Echo will retry while open. You can also refresh the connection manually.</string>

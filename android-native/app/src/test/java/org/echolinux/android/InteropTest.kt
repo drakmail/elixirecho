@@ -41,6 +41,30 @@ private fun Obj.events() = a("events").objects()
 
 class InteropTest {
     @Test
+    fun desktopIgnoresTheSecretAndTheMarkOfAndroid() =
+        Linux().use { pc ->
+            val a = mobile()
+            val room = a.newGroup("Семья")
+            pc.cmd("inspect", "link" to a.createInvite(room))
+            pc.receive(a.takeEvents().single())
+            a.incoming(pc.cmd("accept").events().single())
+            pc.receive(a.takeEvents().first())
+            for ((i, text) in listOf("Первое", "Второе").withIndex()) {
+                a.send(room, text)
+                assertNotNull(room.wakeKey())
+                val got = pc.receive(a.takeEvents().single())
+                val lines = got.a("history").objects()
+                assertEquals(i + 1, lines.size)
+                assertEquals(text, lines.last().s("text"))
+                assertFalse(got.toString().contains(room.o("wake").s("k")))
+                // The secret comes again a week later.
+                room.o("wake").put("told", now() - 8 * 86400000L)
+            }
+            a.incoming(pc.cmd("send", "text" to "Ответ").events().single())
+            assertEquals("Ответ", room.history().last().s("text"))
+        }
+
+    @Test
     fun androidRecoversFromMissingDesktopCommit() =
         Linux().use { pc ->
             val a = mobile()

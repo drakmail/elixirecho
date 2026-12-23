@@ -5,9 +5,13 @@
 #include <secp256k1_schnorrsig.h>
 #include <array>
 #include <memory>
+#include <string_view>
+#include <utility>
 
 namespace mobile {
 namespace {
+constexpr int MARK_BITS = 12;
+
 const secp256k1_context *context() {
     static const auto value = [] {
         const auto destroy = [](secp256k1_context *c) {
@@ -61,6 +65,62 @@ struct Ephemeral {
 
     ~Ephemeral() { OPENSSL_cleanse(this, sizeof *this); }
 };
+
+// HMAC-SHA256 with a fixed key, prepared once for many short messages.
+class Hmac {
+    using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+    Context inner{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    Context outer{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    Context work{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+
+public:
+    Hmac(const Bytes &key, std::string_view prefix) {
+        check(key.size() <= 64 && inner && outer && work);
+        for (auto [ctx, pad] : {std::pair{inner.get(), 0x36}, std::pair{outer.get(), 0x5c}}) {
+            unsigned char block[64];
+            for (size_t i = 0; i < 64; ++i)
+                block[i] = uint8_t((i < key.size() ? key[i] : 0) ^ pad);
+            const bool ok = EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) && EVP_DigestUpdate(ctx, block, 64);
+            OPENSSL_cleanse(block, sizeof(block));
+            check(ok);
+        }
+        check(EVP_DigestUpdate(inner.get(), prefix.data(), prefix.size()));
+    }
+
+    void operator()(const unsigned char *data, size_t size, unsigned char *out) {
+        check(EVP_MD_CTX_copy_ex(work.get(), inner.get()) && EVP_DigestUpdate(work.get(), data, size) &&
+              EVP_DigestFinal_ex(work.get(), out, nullptr) &&
+              EVP_MD_CTX_copy_ex(work.get(), outer.get()) && EVP_DigestUpdate(work.get(), out, 32) &&
+              EVP_DigestFinal_ex(work.get(), out, nullptr));
+    }
+};
+
+// Choose the one-time key so that members and their Watchers recognise the
+// event. For everyone else it is an ordinary random key. See watcher.py.
+void mark(const secp256k1_context *ctx, Ephemeral &sk, const Bytes &wake) {
+    check(wake.size() == 32);
+    Hmac hmac(wake, "echo/wake/v1|");
+    unsigned char scalar[32] = {}, encoded[33], mac[32];
+    scalar[31] = 1;
+    secp256k1_pubkey one, point, sum;
+    check(secp256k1_ec_pubkey_create(ctx, &one, scalar) && secp256k1_ec_pubkey_create(ctx, &point, sk.seed));
+    // Adding one to the key is much cheaper than starting from a new one.
+    for (uint32_t step = 0; step < 1 << 20; ++step) {
+        size_t size = sizeof(encoded);
+        check(secp256k1_ec_pubkey_serialize(ctx, encoded, &size, &point, SECP256K1_EC_COMPRESSED));
+        hmac(encoded + 1, 32, mac);
+        if (mac[0] == 0 && mac[1] < 1 << (16 - MARK_BITS)) {
+            for (int i = 0; i < 4; ++i)
+                scalar[31 - i] = uint8_t(step >> (8 * i));
+            check(!step || secp256k1_ec_seckey_tweak_add(ctx, sk.seed, scalar));
+            return;
+        }
+        const secp256k1_pubkey *parts[] = {&point, &one};
+        check(secp256k1_ec_pubkey_combine(ctx, &sum, parts, 2));
+        point = sum;
+    }
+    check(false);
+}
 } // namespace
 
 Json nostrRequest(const Json &req) {
@@ -71,8 +131,10 @@ Json nostrRequest(const Json &req) {
         Ephemeral sk;
         std::array<unsigned char, 32> encoded;
         std::array<unsigned char, 64> signature;
-        check(RAND_priv_bytes(sk.seed, 32) == 1 && RAND_priv_bytes(sk.aux, 32) == 1 &&
-              secp256k1_keypair_create(ctx, &sk.key, sk.seed) &&
+        check(RAND_priv_bytes(sk.seed, 32) == 1 && RAND_priv_bytes(sk.aux, 32) == 1);
+        if (req.contains("wake"))
+            mark(ctx, sk, field(req, "wake"));
+        check(secp256k1_keypair_create(ctx, &sk.key, sk.seed) &&
               secp256k1_keypair_xonly_pub(ctx, &pub, nullptr, &sk.key) &&
               secp256k1_xonly_pubkey_serialize(ctx, encoded.data(), &pub));
         e["pubkey"] = hex(encoded);

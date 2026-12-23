@@ -217,6 +217,8 @@ private fun Account.receiveOne(c: Obj, entry: Obj, allowGap: Boolean): Obj? {
             if (!c.has("left")) {
                 val payload =
                     parseObj(r.bin("plaintext").decodeToString(throwOnInvalidSequence = true))
+                val epoch = if (r.has("reader")) r.getLong("readEpoch") else current
+                (payload.remove("wake") as? Obj)?.let { c.receiveWake(it, epoch) }
                 applyPayload(c, Mls.member(state, r.getInt("sender")), payload)
             }
         }

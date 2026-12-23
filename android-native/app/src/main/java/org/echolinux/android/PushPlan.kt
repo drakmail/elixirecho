@@ -7,9 +7,19 @@ import com.google.crypto.tink.hybrid.HybridConfig2026
 import java.security.SecureRandom
 
 internal const val LEASE_SECONDS = 14L * 86400
-internal const val WATCH_CONTEXT = "echo/push/v1/lease"
-internal const val DELIVERY_CONTEXT = "echo/push/v1/delivery"
-internal const val CONTROL_PREFIX = "echo-push:1:"
+internal const val WATCH_CONTEXT = "echo/push/v2/lease"
+internal const val DELIVERY_CONTEXT = "echo/push/v2/delivery"
+internal const val CONTROL_PREFIX = "echo-push:2:"
+
+// The Watcher must not see that several requests come from one phone. They go
+// out one at a time, with a random pause after each.
+private const val PAUSE_MIN = 3000L
+private const val PAUSE_MAX = 12000L
+private const val MINUTE = 60000L
+private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
+private const val WAKE_CHANGE = 10 * MINUTE // the limit of the Watcher
+internal const val PUSH_SILENT = 3 // requests without an answer
 
 internal object PushPlan {
     private val url =
@@ -81,11 +91,11 @@ internal object PushPlan {
         return encryptor(node).encrypt(padded, context.toByteArray()).url64()
     }
 
-    fun grant(pair: Obj, sub: Obj, tag: String, owner: String, version: Long): Obj {
-        require(tag.isHex(32) && owner.unUrl().size == 32)
+    /** An address for the Gateway, valid for a random time. Only the Gateway can read it. */
+    fun grant(gateway: Obj, sub: Obj, tag: String, time: Long): Obj {
+        require(tag.isHex(32))
         checkSubscription(sub)
-        val gateway = pair.o("gateway")
-        val expiry = now() / 1000 + LEASE_SECONDS
+        val expiry = spread(time + 12 * DAY, time + 14 * DAY) / HOUR * 3600
         val hidden =
             obj(
                 "endpoint" to sub.s("endpoint"),
@@ -94,15 +104,11 @@ internal object PushPlan {
                 "expires" to expiry,
                 "gateway" to gateway.s("id"),
             )
-        val box = seal(gateway, hidden, DELIVERY_CONTEXT, 1536)
         return obj(
-            "op" to "set",
-            "revision" to version,
-            "owner" to owner,
             "tag" to tag,
             "expires" to expiry,
             "gateway" to gateway.s("id"),
-            "box" to box,
+            "box" to seal(gateway, hidden, DELIVERY_CONTEXT, 1536),
         )
     }
 
@@ -149,6 +155,7 @@ internal fun Account.ackPush(id: String): Boolean {
     val n = q.objects().indexOfFirst { it.o("event").s("id") == id }
     if (n < 0) return false
     q.remove(n)
+    data.put("pushNext", now() + spread(PAUSE_MIN, PAUSE_MAX))
     return true
 }
 
@@ -157,84 +164,199 @@ internal fun Account.removePush() {
     chats.forEach { it.remove("notify") }
 }
 
-// One revocation capability per lease, never shared between chats. A rotated
-// subscription or changed operator triggers a fresh sealed envelope.
-internal fun Account.syncPush(sub: Obj?, consent: Boolean = true): Boolean {
-    val revoked = !consent && data.has("push")
-    if (revoked) removePush()
+private val spreading = SecureRandom()
+
+internal fun spread(from: Long, to: Long) = from + ((to - from) * spreading.nextDouble()).toLong()
+
+private fun Obj.fingerprint() =
+    (s("endpoint") + "|" + s("auth") + "|" + s("p256dh")).shaHex()
+
+// The Watcher sends a code through Google, so that nobody can subscribe the
+// phone of someone else. The start of the code names the envelope.
+private fun Obj.expects(code: String): Boolean {
+    val raw = runCatching { code.unUrl() }.getOrNull() ?: return false
+    return raw.size == 22 && raw.copyOf(6).contentEquals(s("box").toByteArray().sha().copyOf(6))
+}
+
+private fun Obj.leaseId() =
+    (s("tag") + "|" + s("gateway") + "|" + getLong("expires") + "|" + s("box")).shaHex()
+
+private fun Account.notified(): Map<String, Obj> =
+    if (!data.has("push")) emptyMap()
+    else chats.filter { it.optBoolean("notify") && it.has("state") }.associateBy { it.s("id") }
+
+private enum class PushTask {
+    DROP,
+    CONFIRM,
+    ASK,
+    WAKE,
+}
+
+// A lease has "live", the address that the Watcher has accepted, and "ask", a
+// newer address that waits for its code. Until then the old one keeps working.
+private fun Account.pushTasks(sub: Obj?, time: Long): List<Pair<String, PushTask>> {
+    val leases = data.optJSONObject("leases") ?: obj()
+    val chosen = notified()
     val pair = data.optJSONObject("push")
-    if (pair == null && !data.has("leases") && !data.has("pushEvents")) return revoked
+    val fingerprint = sub?.fingerprint()
+    val drops =
+        leases.namesList().filter {
+            val lease = leases.o(it)
+            it !in chosen ||
+                lease.s("gateway") != pair?.o("gateway")?.s("id") ||
+                lease.o("watcher").s("id") != pair.o("watcher").s("id")
+        }
+    return drops.map { it to PushTask.DROP } +
+        chosen
+            .filterKeys { it !in drops }
+            .mapNotNull { (cid, c) ->
+                pushTask(c, leases.optJSONObject(cid), fingerprint, time)?.let { cid to it }
+            }
+}
+
+private fun pushTask(c: Obj, lease: Obj?, sub: String?, time: Long): PushTask? {
+    fun fits(grant: Obj) = grant.s("tag") == c.s("tag") && (sub == null || grant.s("sub") == sub)
+    val live = lease?.optJSONObject("live")
+    val ask = lease?.optJSONObject("ask")?.takeIf(::fits)
+    if (ask?.has("code") == true) return PushTask.CONFIRM
+    val due =
+        if (ask != null) time >= lease.optLong("next")
+        else live == null || !fits(live) || time >= live.getLong("renew")
+    if (sub != null && due) return PushTask.ASK
+    if (live == null || time - lease.optLong("changed") in 0 until WAKE_CHANGE) return null
+    val key = c.optJSONObject("wake")?.s("k").orEmpty()
+    val same = if (key.isEmpty()) lease.optBoolean("own") else lease.s("wake") == key
+    return if (same) null else PushTask.WAKE
+}
+
+internal fun Account.pushDue(sub: Obj?, time: Long = now()): Boolean =
+    pushQueue().isEmpty() && !paused(time) && pushTasks(sub, time).isNotEmpty()
+
+private fun Account.paused(time: Long) = data.optLong("pushNext") - time in 1..PAUSE_MAX
+
+/** Chats without a working subscription, and how many of them get no answer. */
+internal fun Account.pushWaiting(time: Long = now()): Pair<Int, Int> {
+    val waiting =
+        notified().keys.map { data.optJSONObject("leases")?.optJSONObject(it) }.filter {
+            val live = it?.optJSONObject("live")
+            live == null || live.getLong("expires") <= time / 1000
+        }
+    return waiting.size to waiting.count { (it?.optInt("tries") ?: 0) >= PUSH_SILENT }
+}
+
+/** Make the next request to the Watcher. Each chat has its own secret owner token. */
+internal fun Account.syncPush(
+    sub: Obj?,
+    consent: Boolean = true,
+    codes: Collection<String> = emptyList(),
+    time: Long = now(),
+): Boolean {
+    var changed = !consent && data.has("push")
+    if (changed) removePush()
+    if (!data.has("push") && !data.has("leases") && !data.has("pushEvents")) return changed
     val leases = data.optJSONObject("leases") ?: obj().also { data.put("leases", it) }
     val q = data.optJSONArray("pushEvents") ?: arr().also { data.put("pushEvents", it) }
-    var changed = revoked
-    val time = now() / 1000
-    for (i in q.length() - 1 downTo 0) if (q.getJSONObject(i).getLong("expires") <= time) {
-        q.remove(i)
-        changed = true
-    }
-    fun request(watcher: Obj, command: Obj) {
-        val owner = command.s("owner")
-        for (i in q.length() - 1 downTo 0) if (q.getJSONObject(i).s("owner") == owner) q.remove(i)
-        q.put(
-            obj(
-                "owner" to owner,
-                "expires" to command.getLong("expires"),
-                "event" to PushPlan.envelope(watcher, command),
-            )
-        )
-        changed = true
-    }
-    val selected =
-        chats.filter { it.optBoolean("notify") && it.has("state") }.associateBy { it.s("id") }
-    for (cid in leases.namesList()) {
-        val lease = leases.o(cid)
-        if (
-            pair != null &&
-                cid in selected &&
-                lease.s("gateway") == pair.o("gateway").s("id") &&
-                lease.o("watcher").s("id") == pair.o("watcher").s("id")
-        )
-            continue
-        request(
-            lease.o("watcher"),
-            obj(
-                "op" to "drop",
-                "owner" to lease.s("owner"),
-                "revision" to maxOf(now(), lease.getLong("revision") + 1),
-                "expires" to time + LEASE_SECONDS,
-            ),
-        )
-        leases.remove(cid)
-    }
-    if (pair != null && sub != null) {
-        val w = pair.o("watcher")
-        val fingerprint = (sub.s("endpoint") + "|" + sub.s("auth") + "|" + sub.s("p256dh")).shaHex()
-        for ((cid, c) in selected) {
-            val old = leases.optJSONObject(cid)
-            if (
-                old != null &&
-                    old.s("sub") == fingerprint &&
-                    old.s("tag") == c.s("tag") &&
-                    old.getLong("expires") > time + 3 * 86400
-            )
-                continue
-            val owner = old?.s("owner") ?: randomBytes(32).url64()
-            val version = maxOf(now(), (old?.optLong("revision") ?: 0) + 1)
-            val command = PushPlan.grant(pair, sub, c.s("tag"), owner, version)
-            request(w, command)
-            leases.put(
-                cid,
-                obj(
-                    "owner" to owner,
-                    "revision" to version,
-                    "watcher" to w,
-                    "gateway" to command.s("gateway"),
-                    "tag" to c.s("tag"),
-                    "sub" to fingerprint,
-                    "expires" to command.getLong("expires"),
-                ),
-            )
+    fun cancel(condition: (Obj) -> Boolean) {
+        for (i in q.length() - 1 downTo 0) if (condition(q.getJSONObject(i))) {
+            q.remove(i)
+            changed = true
         }
     }
-    return changed
+    cancel { it.getLong("expires") <= time / 1000 }
+    for (cid in leases.namesList()) {
+        val ask = leases.o(cid).optJSONObject("ask") ?: continue
+        val code = codes.firstOrNull(ask::expects) ?: continue
+        ask.put("code", code)
+        changed = true
+    }
+    for ((cid, task) in pushTasks(sub, time)) {
+        if (task != PushTask.DROP) continue
+        val lease = leases.o(cid)
+        cancel { it.s("owner") == lease.s("owner") && !it.optBoolean("drop") }
+        // The Watcher keeps nothing about a request without a code.
+        if (!lease.has("live")) {
+            leases.remove(cid)
+            changed = true
+        }
+    }
+    val tasks = pushTasks(sub, time)
+    if (tasks.isEmpty() || q.length() > 0 || paused(time)) return changed
+    val urgent = tasks.minOf { it.second }
+    val (cid, task) = tasks.filter { it.second == urgent }.random()
+    val lease =
+        leases.optJSONObject(cid)
+            ?: obj(
+                    "owner" to randomBytes(32).url64(),
+                    "watcher" to data.o("push").o("watcher"),
+                    "gateway" to data.o("push").o("gateway").s("id"),
+                )
+                .also { leases.put(cid, it) }
+    val chat = chatOrNull(cid)
+    val key = chat?.optJSONObject("wake")?.s("k").orEmpty()
+    // Without a common secret use one of our own. The Watcher sees no difference.
+    val wake =
+        key.ifEmpty { if (lease.optBoolean("own")) lease.s("wake") else randomBytes(32).url64() }
+    val revision = maxOf(now(), lease.optLong("revision") + 1)
+    val command = obj("owner" to lease.s("owner"), "revision" to revision)
+    fun set(grant: Obj) {
+        command.put("op", "set").put("wake", wake)
+        for (k in listOf("tag", "expires", "gateway", "box", "code")) if (grant.has(k))
+            command.put(k, grant.get(k))
+    }
+    lease.put("revision", revision)
+    when (task) {
+        PushTask.DROP -> {
+            val live = lease.o("live")
+            command
+                .put("op", "drop")
+                .put("expires", time / 1000 + LEASE_SECONDS)
+                .put("lease", live.leaseId())
+                .put("code", live.s("code"))
+            leases.remove(cid)
+        }
+        PushTask.CONFIRM,
+        PushTask.WAKE -> {
+            if (task == PushTask.CONFIRM) {
+                lease.put("live", lease.o("ask").put("renew", spread(time + 8 * DAY, time + 11 * DAY)))
+                for (k in listOf("ask", "next", "tries")) lease.remove(k)
+            }
+            set(lease.o("live"))
+            lease.put("wake", wake).put("own", key.isEmpty()).put("changed", time)
+        }
+        PushTask.ASK -> {
+            val room = checkNotNull(chat)
+            val fingerprint = checkNotNull(sub).fingerprint()
+            val same =
+                lease.optJSONObject("ask")?.takeIf {
+                    it.s("sub") == fingerprint &&
+                        it.s("tag") == room.s("tag") &&
+                        it.getLong("expires") * 1000 > time + 3 * DAY
+                }
+            val ask =
+                same
+                    ?: PushPlan.grant(data.o("push").o("gateway"), sub, room.s("tag"), time)
+                        .put("sub", fingerprint)
+            if (same == null) lease.remove("tries")
+            val tries = lease.optInt("tries")
+            // The Watcher answers a few renewals an hour.
+            val pauses =
+                if (lease.has("live")) listOf(20 * MINUTE, 2 * HOUR, 12 * HOUR)
+                else listOf(2 * MINUTE, 10 * MINUTE, 30 * MINUTE, 2 * HOUR)
+            val pause = pauses[tries.coerceAtMost(pauses.size - 1)]
+            lease
+                .put("ask", ask)
+                .put("tries", tries + 1)
+                .put("next", time + spread(pause, pause + pause / 4))
+            set(ask)
+        }
+    }
+    q.put(
+        obj(
+            "owner" to command.s("owner"),
+            "expires" to time / 1000 + LEASE_SECONDS,
+            "drop" to (task == PushTask.DROP).takeIf { it },
+            "event" to PushPlan.envelope(lease.o("watcher"), command),
+        )
+    )
+    return true
 }

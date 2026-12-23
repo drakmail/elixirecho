@@ -80,7 +80,7 @@ Gradle создаёт неподписанный `android/app/build/outputs/apk/
 | Сеть | [Routes](app/src/main/java/org/echolinux/android/Routes.kt), [Relays](app/src/main/java/org/echolinux/android/Relays.kt), [Blobs](app/src/main/java/org/echolinux/android/Blobs.kt) |
 | Доставка и восстановление | [Delivery](app/src/main/java/org/echolinux/android/Delivery.kt), [Membership](app/src/main/java/org/echolinux/android/Membership.kt), [History](app/src/main/java/org/echolinux/android/History.kt) |
 | Локальные данные | [Vault](app/src/main/java/org/echolinux/android/Vault.kt), [Store](app/src/main/java/org/echolinux/android/Store.kt), Room, SQLCipher и [Android Keystore](https://developer.android.com/privacy-and-security/keystore) |
-| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md) |
+| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md) |
 | WebRTC | [CallController](app/src/main/java/org/echolinux/android/CallController.kt), [RtcEngine](app/src/main/java/org/echolinux/android/RtcEngine.kt) |
 
 Изменения состояния MLS, истории и исходящей очереди сохраняются одной транзакцией до отправки в сеть. Каждое сообщение хранится в отдельной строке. При изменении профиля Echo записывает только изменившиеся данные и проверяет версию предыдущей транзакции. В приложении нет JavaScript, WebView или Qt. Qt применяется только в эталонном клиенте на компьютере для [тестов совместимости](TESTING.md).

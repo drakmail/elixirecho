@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from aiohttp import web
 from common import canonical, new_keys, require
 from gateway import delivery
+from limits import Busy
 from push import DEFAULT_RELAYS
 from watcher import BAD, Watcher, observe
 
@@ -29,12 +29,12 @@ def write_catalog(folder, w, g):
 async def operate(watcher, gateway, relays):
     rejected = 0
 
-    async def forward(identifier, box):
+    async def forward(identifier, box, code=None):
         nonlocal rejected
         try:
             require(identifier == gateway.identifier)
-            gateway.accept({"box": box})
-        except (*BAD, web.HTTPTooManyRequests):
+            gateway.accept({"box": box} if code is None else {"box": box, "code": code})
+        except (*BAD, Busy):
             rejected += 1
 
     async def counts():
@@ -59,7 +59,7 @@ async def lab(contact):
     g = new_keys("gateway", "LAB - Gateway (same PC)")
     watcher = Watcher(w, ":memory:", {g["public"]["id"]: True})
     try:
-        async with delivery(g, contact, 10) as gateway:
+        async with delivery(g, contact, 2) as gateway:
             with tempfile.TemporaryDirectory(prefix="echo-push-") as folder:
                 write_catalog(folder, w, g)
                 await operate(watcher, gateway, DEFAULT_RELAYS)

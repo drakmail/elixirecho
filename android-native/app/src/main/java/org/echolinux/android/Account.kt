@@ -107,10 +107,16 @@ internal class Account(
         }
     }
 
-    fun queue(c: Obj, tag: String, content: String, ttl: Int = Wire.MONTH): String {
+    fun queue(
+        c: Obj,
+        tag: String,
+        content: String,
+        ttl: Int = Wire.MONTH,
+        loud: Boolean = false,
+    ): String {
         require(active(c))
         if (data.a("queue").length() >= OUTBOX_LIMIT) throw OutboxFull()
-        val e = Wire.packet(tag, content, ttl)
+        val e = Wire.packet(tag, content, ttl, if (loud) c.wakeKey() else null)
         data
             .a("queue")
             .put(
@@ -119,6 +125,7 @@ internal class Account(
                     "net" to net,
                     "event" to e,
                     "until" to now() + (if (ttl == 0) 20 else ttl) * 1000L,
+                    "loud" to loud.takeIf { it },
                 )
             )
         data.a("seen").bounded(e.s("id"), 3000)
@@ -307,6 +314,7 @@ internal class Account(
                 "requests",
                 "notify",
                 "deferred",
+                "wake",
             )) c.remove(k)
         val q = data.a("queue")
         for (i in q.length() - 1 downTo 0) if (q.getJSONObject(i).s("chat") == c.s("id"))

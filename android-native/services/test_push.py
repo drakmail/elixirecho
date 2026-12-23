@@ -1,12 +1,18 @@
 """Offline regression tests. All identities are ephemeral and localhost only."""
 
 import asyncio
+import base64
 import contextlib
+import hashlib
+import heapq
 import io
+import itertools
 import json
 import os
+import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -16,8 +22,9 @@ import tink
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 from chain_test import relay_roundtrip
-from coincurve import PrivateKey, PublicKeyXOnly
+from coincurve import PrivateKey, PublicKey, PublicKeyXOnly
 from common import (
+    CODE,
     DELIVERY,
     LEASE,
     WATCH,
@@ -26,6 +33,7 @@ from common import (
     decryptor,
     digest,
     encode,
+    new_access,
     new_keys,
     open_box,
     seal,
@@ -36,15 +44,33 @@ from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
 from gateway import Gateway, SubscriptionGone, delivery, encrypted_signal, make_server
 from lab import operate, write_catalog
+from limits import Bucket, Busy, Rate, retry_after
+from push import gateway_url, same_operator
 from push import main as push_main
-from push import same_operator
-from watcher import CONTROL_PAGE, PREFIX, Watcher, batches, follow_once
+from watcher import (
+    CONTROL_PAGE,
+    PREFIX,
+    PROBE_TTL,
+    Watcher,
+    batches,
+    follow_once,
+    lease_id,
+    marked,
+    message,
+)
 
 
-def signed(tag, content, age=0):
-    key = PrivateKey()
+def mls(content_type=1, size=200):
+    """The public header of an MLS PrivateMessage, then noise."""
+    head = b"\0\1\0\2\x10" + os.urandom(16) + bytes(8) + bytes([content_type])
+    return base64.b64encode(head + os.urandom(size)).decode()
+
+
+def signed(tag, content=None, age=0, ts=None, key=None):
+    content = mls() if content is None else content
+    key = key or PrivateKey()
     pub = key.public_key_xonly.format().hex()
-    ts = seconds() - age
+    ts = seconds() - age if ts is None else ts
     tags = [["h", tag], ["expiration", str(ts + LEASE)]]
     eid = digest(canonical([0, pub, ts, 445, tags, content]))
     return dict(
@@ -58,7 +84,73 @@ def signed(tag, content, age=0):
     )
 
 
-class PushFixture(unittest.IsolatedAsyncioTestCase):
+def member_key(wake):
+    """What Echo for Android does before it signs a message."""
+    start = PrivateKey()
+    one = PublicKey.from_secret(b"\1")
+    point = start.public_key
+    for step in itertools.count(1):
+        point = PublicKey.combine_keys([point, one])
+        if marked(wake, point.format()[1:]):
+            return start.add(step.to_bytes(32))
+
+
+def due(watcher, now=None):
+    """Every signal that the workers would send at this moment."""
+    now = time.monotonic() if now is None else now
+    found = []
+    while lease := watcher.next_signal(now)[0]:
+        found.append((lease.gateway, lease.box))
+    return found
+
+
+def codes(watcher, now=None):
+    now = time.monotonic() if now is None else now
+    found = []
+    while probe := watcher.next_probe(now)[0]:
+        found.append((probe.gateway, probe.box, probe.code))
+    return found
+
+
+real_sleep = asyncio.sleep
+
+
+class Clock:
+    """Simulated time for one module. Sleeping tasks wake in the right order."""
+
+    def __init__(self):
+        self.now = 100000.0
+        self.waiting = []
+
+    def monotonic(self):
+        return self.now
+
+    async def sleep(self, delay):
+        if delay <= 0:
+            return await real_sleep(0)
+        wake = asyncio.get_running_loop().create_future()
+        heapq.heappush(self.waiting, (self.now + delay, id(wake), wake))
+        await wake
+
+    async def advance(self, delay):
+        end = self.now + delay
+        while True:
+            for _ in range(5):
+                await real_sleep(0)
+            if not self.waiting or self.waiting[0][0] > end:
+                break
+            self.now, _, wake = heapq.heappop(self.waiting)
+            if not wake.done():
+                wake.set_result(None)
+        self.now = end
+
+    @contextlib.contextmanager
+    def patch(self, module):
+        with patch(module + ".time", self), patch(module + ".asyncio.sleep", self.sleep):
+            yield
+
+
+class PushBase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.w = new_keys("watcher", "Alpha")
         self.g = new_keys("gateway", "Beta")
@@ -78,21 +170,62 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             expires=seconds() + 3600,
         )
         self.box = self.seal()
-        self.watcher = Watcher(self.w, ":memory:", {self.gid: True})
-        self.addCleanup(self.watcher.db.close)
+        self.wake = os.urandom(32)
+        self.expires = seconds() + 3600
+        self.watcher = self.make_watcher()
+
+    def make_watcher(self, path=":memory:", **options):
+        options.setdefault("jitter", 0)
+        watcher = Watcher(self.w, path, {self.gid: True}, **options)
+        self.addCleanup(watcher.db.close)
+        return watcher
 
     def seal(self, **change):
         return seal(self.g["public"], {**self.sub, **change}, DELIVERY)
 
-    def request(self, rev=1, drop=False, **changes):
+    def ask(self, rev=1, **changes):
         cmd = dict(
-            owner=self.token, revision=rev, expires=seconds() + 3600, op="drop" if drop else "set"
+            op="set",
+            owner=self.token,
+            revision=rev,
+            expires=self.expires,
+            box=self.box,
+            gateway=self.gid,
+            tag=self.tag,
+            wake=encode(self.wake),
         )
-        if not drop:
-            cmd.update(box=self.box, gateway=self.gid, tag=self.tag)
         cmd.update(changes)
         return PREFIX + seal(self.w["public"], cmd, WATCH)
 
+    def code(self, owner=None, tag=None, gateway=None, expires=None, box=None, **_):
+        """The code that the Watcher would send to the phone. It depends only on its key."""
+        return self.watcher.code(
+            digest(decode(owner or self.token)),
+            tag or self.tag,
+            gateway or self.gid,
+            expires or self.expires,
+            box or self.box,
+        )
+
+    def request(self, rev=1, **changes):
+        """A registration of a phone that has received its code."""
+        return self.ask(rev, **{"code": self.code(**changes), **changes})
+
+    def drop(self, rev=2, owner=None, **changes):
+        lease = dict(tag=self.tag, gateway=self.gid, expires=self.expires, box=self.box)
+        lease.update(changes)
+        cmd = dict(
+            op="drop",
+            owner=owner or self.token,
+            revision=rev,
+            expires=self.expires,
+            lease=lease_id(lease["tag"], lease["gateway"], lease["expires"], lease["box"]),
+            code=self.code(owner, **changes),
+        )
+        return PREFIX + seal(self.w["public"], cmd, WATCH)
+
+
+class PushTest(PushBase):
     def test_private_keys_never_in_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "operator.key"
@@ -104,18 +237,20 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                 write_keys(path, "gateway", "Another")
 
     def test_signed_labels_history_replay_and_expiry(self):
-        register = signed(self.wid, self.request())
-        self.assertFalse(self.watcher.event(register, False))
+        self.watcher.event(signed(self.wid, self.request()), False)
         self.assertEqual(self.watcher.labels(), [self.tag])
-        self.assertFalse(self.watcher.event(signed(self.tag, "ciphertext", age=160), True))
-        event = signed(self.tag, "ciphertext")
+        self.watcher.event(signed(self.tag, age=160), True)
+        event = signed(self.tag)
         with self.assertRaises(ValueError):
-            self.watcher.event({**event, "content": "wrong"}, True)
+            self.watcher.event({**event, "content": mls()}, True)
         with self.assertRaises(ValueError):
             self.watcher.event(event, True, [self.wid])
-        self.assertFalse(self.watcher.event(event, False))
-        self.assertEqual(self.watcher.event(event, True), [(self.gid, self.box)])
-        self.assertFalse(self.watcher.event(event, True))
+        self.watcher.event(event, False)
+        self.assertFalse(due(self.watcher))
+        self.watcher.event(event, True)
+        self.assertEqual(due(self.watcher), [(self.gid, self.box)])
+        self.watcher.event(event, True)
+        self.assertFalse(due(self.watcher, time.monotonic() + 3600))
         with patch("watcher.seconds", return_value=seconds() + 4000):
             self.watcher.cleanup()
             self.assertFalse(self.watcher.labels())
@@ -125,31 +260,39 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             signed(self.wid, self.request()),
             signed(self.wid, self.request(owner=encode(os.urandom(32)), tag=os.urandom(16).hex())),
         ]
-        first = await relay_roundtrip(self.watcher, grants, signed(self.tag, "first"))
-        second = await relay_roundtrip(self.watcher, [], signed(self.tag, "second"))
-        self.assertEqual(first, (self.gid, self.box))
-        self.assertEqual(first, second)
+        await relay_roundtrip(self.watcher, grants, signed(self.tag))
+        self.assertEqual(due(self.watcher), [(self.gid, self.box)])
+        await relay_roundtrip(self.watcher, [], signed(self.tag))
+        self.assertEqual(due(self.watcher, time.monotonic() + 12), [(self.gid, self.box)])
 
     def test_only_owner_can_rotate_and_drop(self):
         watch = self.watcher
         first = self.request()
         self.assertTrue(watch.command(first))
         # Another participant knows the tag but never receives the lease secret.
-        self.assertTrue(watch.command(self.request(2, True, owner=encode(os.urandom(32)))))
+        self.assertTrue(watch.command(self.drop(owner=encode(os.urandom(32)))))
         self.assertFalse(watch.command(first))
         self.assertEqual(watch.labels(), [self.tag])
         new_box = self.seal()
         self.assertNotEqual(new_box, self.box)
-        self.assertTrue(watch.command(self.request(2, box=new_box)))
-        self.assertEqual(watch.event(signed(self.tag, "msg"), True), [(self.gid, new_box)])
-        self.assertTrue(watch.command(self.request(3, True)))
-        self.assertFalse(watch.command(self.request(2)))
+        # A new envelope needs its own code. Until then the old one works.
+        with self.assertRaises(ValueError):
+            watch.command(self.ask(2, box=new_box, code=self.code()))
+        self.assertFalse(watch.command(self.ask(2, box=new_box)))
+        watch.event(signed(self.tag), True)
+        self.assertEqual(due(watch), [(self.gid, self.box)])
+        self.assertTrue(watch.command(self.request(3, box=new_box)))
+        watch.event(signed(self.tag), True)
+        self.assertEqual(due(watch, time.monotonic() + 12), [(self.gid, new_box)])
+        self.assertTrue(watch.command(self.drop(4, box=new_box)))
+        self.assertFalse(watch.command(self.request(3, box=new_box)))
         self.assertFalse(watch.labels())
-        rows = list(watch.db.execute("SELECT owner,label,gateway,box FROM leases"))
-        self.assertTrue(all(r[0] != self.token and r[1:] == (None, None, None) for r in rows))
+        rows = list(watch.db.execute("SELECT owner,label,gateway,box,wake FROM grants"))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r[0] != self.token and r[1:] == (None,) * 4 for r in rows))
 
     def test_drop_first_and_invalid_commands(self):
-        self.watcher.command(self.request(100, True))
+        self.watcher.command(self.drop(100))
         self.assertFalse(self.watcher.command(self.request(88)))
         self.assertFalse(self.watcher.labels())
         for invalid in [
@@ -159,41 +302,218 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             dict(expires=seconds() + LEASE + 1000),
             dict(owner="wrong"),
             dict(extra="x"),
+            dict(wake="AA"),
+            dict(code="x" * 30),
+            dict(code=None),
         ]:
             with self.assertRaises(ValueError):
-                self.watcher.command(self.request(101, **invalid))
+                self.watcher.command(self.ask(101, **{"code": self.code(), **invalid}))
         with self.assertRaises(tink.TinkError):
             open_box(decryptor(self.w), self.box, DELIVERY)
         with self.assertRaises(tink.TinkError):
             open_box(decryptor(self.g), self.box, WATCH)
 
+    def test_registration_waits_for_the_code(self):
+        watch = self.watcher
+        self.assertFalse(watch.command(self.ask()))
+        # Nothing about an unconfirmed request is kept, on disk or as a label.
+        self.assertFalse(watch.labels())
+        self.assertFalse(list(watch.db.execute("SELECT * FROM grants")))
+        [(gateway, box, code)] = codes(watch)
+        self.assertEqual((gateway, box), (self.gid, self.box))
+        self.assertRegex(code, CODE)
+        self.assertEqual(code, self.code())
+        # The first part names the envelope and nothing else.
+        self.assertEqual(decode(code)[:6], hashlib.sha256(self.box.encode()).digest()[:6])
+        self.assertEqual(decode(code)[:6], decode(self.code(tag="0" * 32))[:6])
+        # It does not work for another chat, phone, lifetime or envelope.
+        for other in [
+            dict(tag=os.urandom(16).hex()),
+            dict(owner=encode(os.urandom(32))),
+            dict(expires=self.expires + 1),
+            dict(box=self.seal()),
+        ]:
+            with self.assertRaises(ValueError):
+                watch.command(self.ask(2, code=code, **other))
+            with self.assertRaises(ValueError):
+                command = self.drop(2, **other)
+                with patch.object(self, "code", return_value=code):
+                    command = self.drop(2, **other)
+                watch.command(command)
+        self.assertTrue(watch.command(self.ask(2, code=code)))
+        self.assertEqual(watch.labels(), [self.tag])
+        # The secret of the chat can change without another code.
+        wake = os.urandom(32)
+        self.assertTrue(watch.command(self.ask(3, code=code, wake=encode(wake))))
+        self.assertEqual(list(watch.chats[self.tag]), [wake])
+
+    def test_old_requests_in_the_history_get_no_code(self):
+        watch = self.watcher
+        with self.assertRaises(ValueError):
+            watch.event(signed(self.wid, self.ask(), age=PROBE_TTL + 60), False)
+        self.assertFalse(codes(watch))
+        watch.event(signed(self.wid, self.ask(), age=PROBE_TTL - 60), False)
+        self.assertEqual(len(codes(watch)), 1)
+        # A phone with a slow clock is heard while the Watcher is connected.
+        watch.event(signed(self.wid, self.ask(), age=PROBE_TTL + 60), True)
+        self.assertEqual(len(codes(watch)), 1)
+
+    def test_restart_keeps_grants_and_replaces_the_first_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "watcher.db"
+            old = sqlite3.connect(path)
+            old.execute("CREATE TABLE leases (owner TEXT, label TEXT)")
+            old.execute("INSERT INTO leases VALUES ('someone', ?)", ("e" * 32,))
+            old.commit()
+            old.close()
+            first = Watcher(self.w, path, {self.gid: True})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            other = encode(os.urandom(32))
+            first.command(self.request())
+            first.command(self.request(owner=other))
+            first.command(self.drop(owner=other))
+            first.synced.add("relay")
+            first.cleanup()
+            # Neither file keeps the label of a removed chat.
+            self.assertFalse(Path(str(path) + "-wal").read_bytes())
+            self.assertNotIn(b"e" * 32, path.read_bytes())
+            first.db.close()
+            second = self.make_watcher(path)
+            self.assertAlmostEqual(second.alive, seconds(), delta=2)
+            self.assertEqual(second.labels(), [self.tag])
+            self.assertFalse(second.command(self.request(1, owner=other)))
+            second.event(signed(self.tag, key=member_key(self.wake)), True)
+            self.assertTrue(second.leases[digest(decode(self.token))].quick)
+            self.assertEqual(due(second), [(self.gid, self.box)])
+
     def test_webpush_plaintext_is_constant(self):
+        def clear(data):
+            return http_ece.decrypt(
+                data, private_key=self.phone, auth_secret=decode(self.sub["auth"])
+            )
+
         first = encrypted_signal(self.sub)
         self.assertNotEqual(first, encrypted_signal(self.sub))
-        clear = http_ece.decrypt(
-            first, private_key=self.phone, auth_secret=decode(self.sub["auth"])
-        )
-        self.assertEqual(clear, b"echo:v1")
+        self.assertEqual(clear(first), b"echo:v2".ljust(64))
+        # Google sees the same size for a confirmation and for a message.
+        code = encrypted_signal(self.sub, self.code())
+        self.assertEqual(len(code), len(first))
+        self.assertEqual(clear(code).split(), [b"echo:v2:" + self.code().encode()])
         self.assertEqual(
             set(open_box(decryptor(self.g), self.box, DELIVERY)),
             {"auth", "p256dh", "endpoint", "expires", "gateway"},
         )
 
-    async def test_coalesce_and_rate_limit(self):
+    async def test_coalesce_and_capacity(self):
         send = AsyncMock(return_value=True)
         service = Gateway(self.g, send, capacity=1)
-        with patch("gateway.secrets.randbelow", return_value=3) as choose:
+        with patch("gateway.secrets.randbelow", return_value=3):
             service.accept(dict(box=self.box))
             service.accept(dict(box=self.seal()))
-            with self.assertRaises(web.HTTPTooManyRequests):
-                service.accept(dict(box=self.seal(endpoint=self.sub["endpoint"] + "2")))
+            other = dict(box=self.seal(endpoint=self.sub["endpoint"] + "2"))
+            with self.assertRaises(Busy):
+                service.accept(other)
+            # One Watcher cannot use up the places of another.
+            service.accept(other, "second")
             await service.drain()
+        self.assertEqual(send.await_count, 2)
+        send.assert_any_await(self.sub, None)
+        self.assertEqual(service.stats, dict(combined=1, sent=2, failed=0, limited=0))
+        self.assertNotIn(self.sub["endpoint"], str(service.phones))
+
+    async def test_expired_state_is_removed_before_refusing(self):
+        service = Gateway(self.g, AsyncMock(return_value=True), jitter=0, capacity=1)
+        with patch("gateway.time") as clock:
+            clock.monotonic.return_value = 100
             service.accept(dict(box=self.box))
-            choose.assert_called_once_with(10001)
-        send.assert_awaited_once_with(self.sub)
-        self.assertEqual(service.stats, dict(combined=2, sent=1, failed=0))
-        self.assertFalse(service.pending)
-        self.assertNotIn(self.sub["endpoint"], str(service.cooldown))
+            await service.drain()
+            other = dict(box=self.seal(endpoint=self.sub["endpoint"] + "2"))
+            clock.monotonic.return_value = 105
+            with self.assertRaises(Busy):
+                service.accept(other)
+            # The cleanup every 15 seconds has not come yet.
+            service.last_cleanup = 210
+            clock.monotonic.return_value = 221
+            service.accept(other)
+            await service.drain()
+        self.assertEqual(service.stats["sent"], 2)
+        self.assertEqual(len(service.phones), 1)
+
+    async def test_one_phone_has_a_budget_and_late_signals_are_not_lost(self):
+        clock = Clock()
+        sent = []
+
+        async def send(sub, code):
+            sent.append(clock.now)
+            return True
+
+        service = Gateway(self.g, send, jitter=0)
+        with clock.patch("gateway"):
+            for _ in range(3550):
+                service.accept(dict(box=self.seal()))
+                await clock.advance(1)
+            busy = len(sent)
+            await clock.advance(120)
+        # Ten at once, then one every two minutes.
+        self.assertLessEqual(busy, 10 + 3600 // 120)
+        self.assertGreaterEqual(busy, 3600 // 120)
+        self.assertEqual(len(sent), busy + 1)
+        self.assertLessEqual(max(b - a for a, b in itertools.pairwise(sent)), 121)
+
+    async def test_confirmations_have_their_own_budget(self):
+        send = AsyncMock(return_value=True)
+        service = Gateway(self.g, send, jitter=0)
+        for _ in range(40):
+            service.accept(dict(box=self.seal(), code=self.code()))
+        await service.drain()
+        self.assertEqual(send.await_count, 32)
+        self.assertEqual(service.stats["limited"], 8)
+        service.accept(dict(box=self.box))
+        await service.drain()
+        send.assert_awaited_with(self.sub, None)
+
+    async def test_gateway_waits_when_google_asks(self):
+        clock = Clock()
+        send = AsyncMock(side_effect=[Busy(30), True])
+        service = Gateway(self.g, send, jitter=0)
+        with clock.patch("gateway"):
+            service.accept(dict(box=self.box))
+            await clock.advance(29)
+            self.assertEqual(send.await_count, 1)
+            await clock.advance(7)
+            self.assertEqual(send.await_count, 2)
+            self.assertEqual(service.stats["sent"], 1)
+            # After five refusals in a row everybody waits.
+            send.side_effect = Busy(1000)
+            for i in range(5):
+                service.accept(dict(box=self.seal(endpoint=self.sub["endpoint"] + str(i))))
+            await clock.advance(1)
+            count = send.await_count
+            service.accept(dict(box=self.seal(endpoint=self.sub["endpoint"] + "last")))
+            await clock.advance(900)
+            self.assertEqual(send.await_count, count)
+            send.side_effect = None
+            await clock.advance(400)
+            self.assertGreater(send.await_count, count)
+        await service.close()
+
+    async def test_few_connections_and_waiting_is_not_a_timeout(self):
+        running = most = 0
+
+        async def send(sub, code):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return True
+
+        service = Gateway(self.g, send, jitter=0)
+        for i in range(200):
+            service.accept(dict(box=self.seal(endpoint=self.sub["endpoint"] + str(i))))
+        await service.drain()
+        self.assertEqual(service.stats["sent"], 200)
+        self.assertEqual(most, 32)
 
     async def test_gone_suppresses_only_the_rejected_envelope(self):
         send = AsyncMock(side_effect=[SubscriptionGone(), True, True])
@@ -219,12 +539,36 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(service.gone)
             self.assertEqual(send.await_count, 3)
 
+    async def test_new_address_is_confirmed_after_a_first_refusal(self):
+        # Google answered 410 in the first seconds after a registration.
+        clock = Clock()
+        send = AsyncMock(side_effect=[SubscriptionGone(), True])
+        service = Gateway(self.g, send, jitter=0)
+        request = dict(box=self.box, code=self.code())
+        with clock.patch("gateway"):
+            service.accept(request)
+            await clock.advance(5)
+            self.assertEqual(send.await_count, 1)
+            await clock.advance(8)
+            self.assertEqual(service.stats["sent"], 1)
+            # A dead address costs two attempts and does not block later ones.
+            send.side_effect = SubscriptionGone()
+            service.accept(request)
+            await clock.advance(600)
+            self.assertEqual(send.await_count, 4)
+            self.assertFalse(service.gone)
+            send.side_effect = None
+            service.accept(dict(box=self.box))
+            await clock.advance(1)
+            self.assertEqual(send.await_count, 5)
+            self.assertFalse(service.tasks)
+
     async def test_gone_cache_cannot_block_another_phone(self):
         send = AsyncMock(side_effect=[SubscriptionGone(), SubscriptionGone(), True])
         service = Gateway(self.g, send, jitter=0, capacity=1)
         with patch("gateway.time") as clock:
             for i in range(3):
-                clock.monotonic.return_value = 100 + 25 * i
+                clock.monotonic.return_value = 100 + 130 * i
                 service.accept(dict(box=self.seal(endpoint=self.sub["endpoint"] + str(i))))
                 await service.drain()
                 self.assertLessEqual(len(service.gone), 1)
@@ -232,7 +576,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.stats["failed"], 2)
 
     async def test_service_distinguishes_expired_and_temporary_failures(self):
-        for status in [404, 410, 429, 503, 201]:
+        for status in [404, 410, 400, 500, 201]:
             reports = []
             with patch("gateway.aiohttp.ClientSession.post") as post:
                 post.return_value.__aenter__.return_value.status = status
@@ -246,11 +590,49 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(service.stats["sent"], int(status == 201))
                     self.assertEqual(service.stats["failed"], int(status != 201))
                     self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        for status in [429, 503]:
+            with patch("gateway.aiohttp.ClientSession.post") as post:
+                reply = post.return_value.__aenter__.return_value
+                reply.status, reply.headers = status, {"Retry-After": "77"}
+                async with delivery(self.g, "mailto:tests@example.org", 0) as service:
+                    with self.assertRaises(Busy) as busy:
+                        await service.deliver(self.sub, None)
+                self.assertEqual(busy.exception.after, 77)
+
+    def test_retry_after(self):
+        for value, expected in [
+            ("5", 5),
+            ("0", 1),
+            ("99999", 3600),
+            ("-3", 30),
+            ("9" * 5000, 30),
+            ("Wed, 21 Oct 2026 07:28:00 GMT", 30),
+            ("²", 30),
+        ]:
+            self.assertEqual(retry_after({"Retry-After": value}), expected)
+        self.assertEqual(retry_after({}), 30)
+
+    def test_rate(self):
+        rate = Rate(3, 10)
+        state = 0
+        for expected in [100, 100, 100, 110, 120]:
+            at = rate.ready(state, 100)
+            self.assertAlmostEqual(at, expected, places=3)
+            state = rate.spend(state, at)
+        self.assertEqual(rate.ready(state, 500), 500)
+        bucket = Bucket(2, 1)
+        self.assertEqual([bucket.take(5) for _ in range(3)], [True, True, False])
+        self.assertAlmostEqual(bucket.ready(5), 6, places=3)
 
     async def test_reject_redirects_tokens_and_metadata(self):
-        app = make_server(self.g, "mailto:tests@example.org", 0)
+        private, public = new_access()
+        app = make_server(self.g, "mailto:tests@example.org", 0, {public["token"]: "one"})
+        headers = {"Authorization": "Bearer " + private["token"]}
         bad = [
+            [self.box],
             dict(box=self.box, tag=self.tag),
+            dict(box=self.box, code="short"),
+            dict(box=self.box, code=None),
             dict(box="bad"),
             dict(box=self.seal(auth="AA")),
             dict(box=self.seal(gateway=self.wid)),
@@ -268,16 +650,59 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         )
         async with TestServer(app) as server, ClientSession() as client:
             for value in bad:
-                async with client.post(server.make_url("/v1/push"), json=value) as res:
+                async with client.post(
+                    server.make_url("/v2/push"), json=value, headers=headers
+                ) as res:
                     self.assertEqual(res.status, 400)
+
+    async def test_only_known_watchers_reach_the_gateway(self):
+        accesses = [new_access() for _ in range(2)]
+        app = make_server(
+            self.g,
+            "mailto:tests@example.org",
+            0,
+            {public["token"]: str(i) for i, (_, public) in enumerate(accesses)},
+        )
+        tokens = ["Bearer " + private["token"] for private, _ in accesses]
+        async with TestServer(app) as server, ClientSession() as client:
+
+            async def post(token, value):
+                headers = {"Authorization": token} if token else {}
+                url = server.make_url("/v2/push")
+                async with client.post(url, json=value, headers=headers) as res:
+                    return res.status, res.headers.get("Retry-After")
+
+            with (
+                patch("gateway.open_box", wraps=open_box) as decrypt,
+                patch("gateway.Gateway._send", AsyncMock()) as send,
+            ):
+                for wrong in ["", "Bearer", "Bearer x", tokens[0].lower(), "Basic " + tokens[0][7:]]:
+                    self.assertEqual(await post(wrong, dict(box=self.box)), (401, None))
+                decrypt.assert_not_called()
+                # Each Watcher has its own limit for confirmations and for requests.
+                value = dict(box=self.box, code=self.code())
+                with patch("limits.time.monotonic", return_value=time.monotonic()):
+                    statuses = [await post(tokens[0], value) for _ in range(301)]
+                    self.assertEqual(statuses, [(202, None)] * 300 + [(429, "30")])
+                    self.assertEqual(await post(tokens[0], dict(box=self.box)), (202, None))
+                    self.assertEqual(await post(tokens[1], value), (202, None))
+                    self.assertEqual(send.await_count, 33)  # 32 codes for one phone, one signal
+                    for _ in range(500 - 302):
+                        await post(tokens[0], [])
+                    self.assertEqual(await post(tokens[0], []), (429, "5"))
+                    self.assertEqual(await post(tokens[1], []), (400, None))
 
     async def test_disposable_lab_uses_catalog_and_never_logs_addresses(self):
         output = io.StringIO()
         sent = asyncio.Event()
+        answers = asyncio.Queue()
 
-        async def transmit(sub):
+        async def transmit(sub, code):
             self.assertEqual(self.sub, sub)
-            sent.set()
+            if code:
+                answers.put_nowait(code)
+            else:
+                sent.set()
             return True
 
         async def relay(request):
@@ -286,11 +711,14 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             async for msg in socket:
                 frame = json.loads(msg.data)
                 if frame[:2] == ["REQ", "control"]:
-                    await socket.send_json(["EVENT", "control", signed(self.wid, self.request())])
+                    await socket.send_json(["EVENT", "control", signed(self.wid, self.ask())])
                     await socket.send_json(["EOSE", "control"])
+                    code = await answers.get()
+                    command = signed(self.wid, self.ask(2, code=code))
+                    await socket.send_json(["EVENT", "control", command])
                 elif frame[0] == "REQ" and self.tag in frame[2]["#h"]:
                     await socket.send_json(["EOSE", frame[1]])
-                    await socket.send_json(["EVENT", frame[1], signed(self.tag, "new")])
+                    await socket.send_json(["EVENT", frame[1], signed(self.tag)])
             return socket
 
         app = web.Application()
@@ -313,7 +741,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                     running.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await running
-        self.assertEqual(gateway.stats["sent"], 1)
+        self.assertEqual(gateway.stats["sent"], 2)
         for secret in [
             self.tag,
             self.box,
@@ -334,7 +762,6 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
     async def test_relay_auth_and_live_rollover(self):
         w = self.watcher
-        q = asyncio.Queue()
         w.command(self.request())
         fresh = os.urandom(16).hex()
         done = asyncio.Event()
@@ -360,7 +787,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                 sub = frame[1]
                 if old is None:
                     old = sub
-                    await ws.send_json(["EVENT", sub, signed(self.tag, "history")])
+                    await ws.send_json(["EVENT", sub, signed(self.tag)])
                     await ws.send_json(["EOSE", sub])
                     await ws.send_json(
                         [
@@ -375,7 +802,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                         ]
                     )
                 else:
-                    live = signed(self.tag, "live")
+                    live = signed(self.tag)
                     await ws.send_json(["EVENT", old, live])
                     await ws.send_json(["EOSE", sub])
                     await ws.send_json(["EVENT", sub, live])
@@ -386,10 +813,9 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_get("/", relay)
         async with TestServer(app) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(w, session, str(server.make_url("/")), q), 6)
+            await asyncio.wait_for(follow_once(w, session, str(server.make_url("/"))), 6)
         self.assertTrue(done.is_set())
-        self.assertEqual(q.qsize(), 1)
-        self.assertEqual(q.get_nowait(), (self.gid, self.box))
+        self.assertEqual(due(w), [(self.gid, self.box)])
 
     async def test_control_pagination_backfill_and_live_stays_open(self):
         total = CONTROL_PAGE + 10
@@ -399,21 +825,9 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         for i in range(total):
             tag = os.urandom(16).hex()
             expected.add(tag)
-            ev = signed(
-                self.wid,
-                self.request(owner=encode(os.urandom(32)), tag=tag, box=self.box),
-                age=i,
-            )
             # Ensure strictly descending timestamps for pagination across pages.
-            ts = base - i
-            ev["created_at"] = ts
-            ev["tags"] = [["h", self.wid], ["expiration", str(ts + LEASE)]]
-            key = PrivateKey()
-            pub = key.public_key_xonly.format().hex()
-            ev["pubkey"] = pub
-            ev["id"] = digest(canonical([0, pub, ts, 445, ev["tags"], ev["content"]]))
-            ev["sig"] = key.sign_schnorr(bytes.fromhex(ev["id"])).hex()
-            events.append(ev)
+            command = self.request(owner=encode(os.urandom(32)), tag=tag, box=self.box)
+            events.append(signed(self.wid, command, ts=base - i))
 
         live_tag = os.urandom(16).hex()
         live_ev = signed(
@@ -459,9 +873,8 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_get("/", relay)
-        q = asyncio.Queue()
         async with TestServer(app) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/")), q), 8)
+            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/"))), 8)
         self.assertTrue(done.is_set())
         self.assertIn("control-older-1", closed)
         self.assertNotIn("control", closed)
@@ -477,23 +890,8 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         ts = seconds()
         events = []
         for _ in range(total):
-            tag = os.urandom(16).hex()
-            key = PrivateKey()
-            pub = key.public_key_xonly.format().hex()
-            content = self.request(owner=encode(os.urandom(32)), tag=tag, box=self.box)
-            tags = [["h", self.wid], ["expiration", str(ts + LEASE)]]
-            eid = digest(canonical([0, pub, ts, 445, tags, content]))
-            events.append(
-                dict(
-                    id=eid,
-                    kind=445,
-                    pubkey=pub,
-                    created_at=ts,
-                    tags=tags,
-                    content=content,
-                    sig=key.sign_schnorr(bytes.fromhex(eid)).hex(),
-                )
-            )
+            content = self.request(owner=encode(os.urandom(32)), tag=os.urandom(16).hex())
+            events.append(signed(self.wid, content, ts=ts))
         limits = []
         closed = []
         done = asyncio.Event()
@@ -519,9 +917,8 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_get("/", relay_same_second)
-        q = asyncio.Queue()
         async with TestServer(app) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/")), q), 8)
+            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/"))), 8)
         self.assertTrue(done.is_set())
         self.assertEqual(limits, [("control", 256), ("control-older-1", 256), ("control-older-2", 512)])
         self.assertNotIn("control", closed)
@@ -554,10 +951,9 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app2 = web.Application()
         app2.router.add_get("/", relay_closed_older)
-        w2 = Watcher(self.w, ":memory:", {self.gid: True})
-        self.addCleanup(w2.db.close)
+        w2 = self.make_watcher()
         async with TestServer(app2) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(w2, session, str(server.make_url("/")), q), 6)
+            await asyncio.wait_for(follow_once(w2, session, str(server.make_url("/"))), 6)
         self.assertTrue(live_received.is_set())
         self.assertIn(live_tag, w2.labels())
 
@@ -573,9 +969,8 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_get("/", relay)
-        q = asyncio.Queue()
         async with TestServer(app) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/")), q), 3)
+            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/"))), 3)
 
     def test_catalog_rejects_same_operator_case_and_duplicate_ids(self):
         self.assertTrue(same_operator("Alpha", " alpha "))
@@ -627,45 +1022,16 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
             )
 
     def test_expired_lease_cleanup_frees_capacity_on_demand(self):
-        watch = Watcher(self.w, ":memory:", {self.gid: True}, capacity=1)
-        self.addCleanup(watch.db.close)
+        watch = self.make_watcher(capacity=1)
         now = seconds()
         with patch("watcher.seconds", return_value=now):
             self.assertTrue(watch.command(self.request(expires=now + 60)))
         later = now + 120
         new_tag = os.urandom(16).hex()
+        fresh = dict(owner=encode(os.urandom(32)), tag=new_tag, expires=later + 3600)
         with patch("watcher.seconds", return_value=later):
-            self.assertTrue(
-                watch.command(
-                    self.request(
-                        owner=encode(os.urandom(32)), tag=new_tag, expires=later + 3600
-                    )
-                )
-            )
+            self.assertTrue(watch.command(self.request(**fresh)))
             self.assertEqual(watch.labels(), [new_tag])
-
-    def test_new_owner_rate_limit_allows_existing_owner_updates(self):
-        watch = Watcher(self.w, ":memory:", {self.gid: True}, new_owner_rate=2, new_owner_window=60)
-        self.addCleanup(watch.db.close)
-        with patch("watcher.time.monotonic", return_value=100.0):
-            self.assertTrue(watch.command(self.request(rev=1)))
-            self.assertTrue(
-                watch.command(
-                    self.request(rev=1, owner=encode(os.urandom(32)), tag=os.urandom(16).hex())
-                )
-            )
-            with self.assertRaises(ValueError):
-                watch.command(
-                    self.request(rev=1, owner=encode(os.urandom(32)), tag=os.urandom(16).hex())
-                )
-            # Updating an existing owner is unaffected by the new-owner rate limit.
-            self.assertTrue(watch.command(self.request(rev=2, box=self.seal())))
-        with patch("watcher.time.monotonic", return_value=161.0):
-            self.assertTrue(
-                watch.command(
-                    self.request(rev=1, owner=encode(os.urandom(32)), tag=os.urandom(16).hex())
-                )
-            )
 
     async def test_control_pagination_survives_invalid_control_events(self):
         # Page 1 has CONTROL_PAGE events total, including invalid HPKE, invalid command,
@@ -675,10 +1041,6 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         events = []
         expected = set()
         for i in range(total):
-            ts = base - i
-            key = PrivateKey()
-            pub = key.public_key_xonly.format().hex()
-            tags = [["h", self.wid], ["expiration", str(ts + LEASE)]]
             if i == 1:
                 content = PREFIX + encode(b"not-valid-hpke-ciphertext")
             elif i == 2:
@@ -691,21 +1053,8 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                 tag = os.urandom(16).hex()
                 expected.add(tag)
                 content = self.request(owner=encode(os.urandom(32)), tag=tag, box=self.box)
-            eid = digest(canonical([0, pub, ts, 445, tags, content]))
-            sig = key.sign_schnorr(bytes.fromhex(eid)).hex()
-            if i == 3:
-                sig = "0" * 128
-            events.append(
-                dict(
-                    id=eid,
-                    kind=445,
-                    pubkey=pub,
-                    created_at=ts,
-                    tags=tags,
-                    content=content,
-                    sig=sig,
-                )
-            )
+            event = signed(self.wid, content, ts=base - i)
+            events.append({**event, "sig": "0" * 128} if i == 3 else event)
 
         older_reqs = []
         done = asyncio.Event()
@@ -738,16 +1087,15 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_get("/", relay)
-        q = asyncio.Queue()
         async with TestServer(app) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/")), q), 8)
+            await asyncio.wait_for(follow_once(self.watcher, session, str(server.make_url("/"))), 8)
         self.assertTrue(done.is_set())
         self.assertEqual(len(older_reqs), 1)
         self.assertEqual(set(self.watcher.labels()), expected)
 
     def test_rejected_control_events_are_remembered_after_signature_check(self):
         bad_hpke = signed(self.wid, PREFIX + encode(b"corrupted-hpke"))
-        bad_cmd = signed(self.wid, self.request(gateway="0" * 32))
+        bad_cmd = signed(self.wid, self.request(2, gateway="0" * 32))
         good_cmd = signed(self.wid, self.request())
         forged_good = {**good_cmd, "sig": "0" * 128}
 
@@ -755,7 +1103,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.watcher.event(forged_good, False)
         self.assertNotIn(good_cmd["id"], self.watcher.seen)
-        self.assertEqual(self.watcher.event(good_cmd, False), [])
+        self.watcher.event(good_cmd, False)
         self.assertEqual(self.watcher.labels(), [self.tag])
 
         # Valid signature with invalid HPKE or rejected command is remembered; no second decrypt.
@@ -764,110 +1112,15 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                 self.watcher.event(bad_hpke, False)
             self.assertEqual(decrypt_spy.call_count, 1)
             self.assertIn(bad_hpke["id"], self.watcher.seen)
-            self.assertEqual(self.watcher.event(bad_hpke, False), [])
+            self.watcher.event(bad_hpke, False)
             self.assertEqual(decrypt_spy.call_count, 1)
 
             with self.assertRaises(ValueError):
                 self.watcher.event(bad_cmd, False)
             self.assertEqual(decrypt_spy.call_count, 2)
             self.assertIn(bad_cmd["id"], self.watcher.seen)
-            self.assertEqual(self.watcher.event(bad_cmd, False), [])
+            self.watcher.event(bad_cmd, False)
             self.assertEqual(decrypt_spy.call_count, 2)
-
-    def test_per_label_subscription_limit_and_renewals(self):
-        watch = Watcher(self.w, ":memory:", {self.gid: True}, max_per_label=2)
-        self.addCleanup(watch.db.close)
-        now = seconds()
-        other_owner = encode(os.urandom(32))
-        third_owner = encode(os.urandom(32))
-        other_tag = os.urandom(16).hex()
-
-        with patch("watcher.seconds", return_value=now):
-            self.assertTrue(watch.command(self.request(rev=1, expires=now + 60)))
-            self.assertTrue(
-                watch.command(self.request(rev=1, owner=other_owner, expires=now + 3600))
-            )
-            # Third distinct owner on the same label is rejected.
-            with self.assertRaises(ValueError):
-                watch.command(
-                    self.request(rev=1, owner=third_owner, expires=now + 3600)
-                )
-            # Existing owner on the same label can still renew/rotate its box.
-            rotated_box = self.seal()
-            self.assertTrue(
-                watch.command(
-                    self.request(rev=2, owner=other_owner, box=rotated_box, expires=now + 3600)
-                )
-            )
-            # Another label still accepts subscriptions, but switching onto the full label fails.
-            self.assertTrue(
-                watch.command(
-                    self.request(rev=1, owner=third_owner, tag=other_tag, expires=now + 3600)
-                )
-            )
-            with self.assertRaises(ValueError):
-                watch.command(
-                    self.request(rev=2, owner=third_owner, tag=self.tag, expires=now + 3600)
-                )
-
-        # Once one lease on self.tag expires, a new subscriber is allowed on demand.
-        later = now + 120
-        with patch("watcher.seconds", return_value=later):
-            self.assertTrue(
-                watch.command(
-                    self.request(
-                        rev=1, owner=encode(os.urandom(32)), tag=self.tag, expires=later + 3600
-                    )
-                )
-            )
-            # Even if extra rows exist in SQLite, event() caps returned jobs to max_per_label.
-            watch.db.execute(
-                "INSERT INTO leases VALUES (?,?,?,?,?,?)",
-                ("extra-row", 1, later + 3600, self.tag, self.gid, self.box),
-            )
-            ev = signed(self.tag, "hello")
-            ev["created_at"] = later
-            key = PrivateKey()
-            pub = key.public_key_xonly.format().hex()
-            ev["pubkey"] = pub
-            ev["tags"] = [["h", self.tag], ["expiration", str(later + LEASE)]]
-            ev["id"] = digest(canonical([0, pub, later, 445, ev["tags"], ev["content"]]))
-            ev["sig"] = key.sign_schnorr(bytes.fromhex(ev["id"])).hex()
-            jobs = watch.event(ev, True)
-            self.assertEqual(len(jobs), 2)
-
-    def test_per_label_forwarding_rate_limit(self):
-        watch = Watcher(
-            self.w,
-            ":memory:",
-            {self.gid: True},
-            label_forward_rate=2,
-            label_forward_window=30,
-        )
-        self.addCleanup(watch.db.close)
-        other_tag = os.urandom(16).hex()
-        other_box = self.seal()
-        self.assertTrue(watch.command(self.request(rev=1)))
-        self.assertTrue(
-            watch.command(
-                self.request(rev=1, owner=encode(os.urandom(32)), tag=other_tag, box=other_box)
-            )
-        )
-
-        with patch("watcher.time.monotonic", return_value=100.0):
-            self.assertEqual(watch.event(signed(self.tag, "m1"), True), [(self.gid, self.box)])
-            self.assertEqual(watch.event(signed(self.tag, "m2"), True), [(self.gid, self.box)])
-            # Third event within window is suppressed for this label...
-            self.assertEqual(watch.event(signed(self.tag, "m3"), True), [])
-            # ...while another label is unaffected.
-            self.assertEqual(watch.event(signed(other_tag, "o1"), True), [(self.gid, other_box)])
-
-        # After the window elapses, forwarding resumes for self.tag and cleanup prunes idle state.
-        with patch("watcher.time.monotonic", return_value=131.0):
-            self.assertEqual(watch.event(signed(self.tag, "m4"), True), [(self.gid, self.box)])
-        with patch("watcher.time.monotonic", return_value=200.0):
-            watch.cleanup()
-            self.assertFalse(watch.label_forwards)
 
     async def test_topic_batch_closed_keeps_websocket_and_other_batches_alive(self):
         tag_a = "a" * 32
@@ -907,7 +1160,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                     elif len(watch_reqs) == 2:
                         # Reject the second batch; the first batch and control must stay open.
                         await ws.send_json(["CLOSED", sub, "restricted: too many subscriptions"])
-                        await ws.send_json(["EVENT", watch_reqs[0][0], signed(tag_a, "ping")])
+                        await ws.send_json(["EVENT", watch_reqs[0][0], signed(tag_a)])
                         await ws.send_json(["EVENT", "control", ctrl_ev])
                         done.set()
                         await asyncio.sleep(0.05)
@@ -916,21 +1169,18 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_get("/", relay_partial_closed)
-        q = asyncio.Queue()
         with patch("watcher.batches", side_effect=lambda prev, labels: batches(prev, labels, size=2)):
             async with TestServer(app) as server, ClientSession() as session:
                 await asyncio.wait_for(
-                    follow_once(self.watcher, session, str(server.make_url("/")), q), 6
+                    follow_once(self.watcher, session, str(server.make_url("/"))), 6
                 )
         self.assertTrue(done.is_set())
-        self.assertEqual(q.qsize(), 1)
-        self.assertEqual(q.get_nowait(), (self.gid, box_a))
+        self.assertEqual(due(self.watcher), [(self.gid, box_a)])
         self.assertIn(tag_live_ctrl, self.watcher.labels())
 
         # Also verify that if a rollover batch is CLOSED, the overlapping retired batch is restored
         # rather than closed, keeping live delivery intact.
-        w2 = Watcher(self.w, ":memory:", {self.gid: True})
-        self.addCleanup(w2.db.close)
+        w2 = self.make_watcher()
         w2.command(self.request(owner=encode(os.urandom(32)), tag=tag_a, box=box_a))
         add_b = signed(self.wid, self.request(owner=encode(os.urandom(32)), tag=tag_b))
         closed_by_client = []
@@ -955,7 +1205,7 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
                     else:
                         await ws.send_json(["CLOSED", sub, "restricted: too many subscriptions"])
                         await asyncio.sleep(0.05)
-                        await ws.send_json(["EVENT", first_sub, signed(tag_a, "still-live")])
+                        await ws.send_json(["EVENT", first_sub, signed(tag_a)])
                         rollover_done.set()
                         await asyncio.sleep(0.05)
                         await ws.close()
@@ -963,54 +1213,192 @@ class PushFixture(unittest.IsolatedAsyncioTestCase):
 
         app2 = web.Application()
         app2.router.add_get("/", relay_rollover_closed)
-        q2 = asyncio.Queue()
         async with TestServer(app2) as server, ClientSession() as session:
-            await asyncio.wait_for(follow_once(w2, session, str(server.make_url("/")), q2), 6)
+            await asyncio.wait_for(follow_once(w2, session, str(server.make_url("/"))), 6)
         self.assertTrue(rollover_done.is_set())
         self.assertEqual(closed_by_client, [])
-        self.assertEqual(q2.qsize(), 1)
-        self.assertEqual(q2.get_nowait(), (self.gid, box_a))
+        self.assertEqual(due(w2), [(self.gid, box_a)])
 
-    def test_registration_quotas_and_max_labels(self):
-        # Default Watcher enforces tightened hourly new-owner rate and per-label/total-label caps.
-        self.assertLessEqual(self.watcher.new_owner_rate, 300)
-        self.assertGreaterEqual(self.watcher.new_owner_window, 3600)
-        self.assertLessEqual(self.watcher.max_labels, 5000)
-        self.assertLessEqual(self.watcher.max_per_label, 64)
-        self.assertIsNotNone(self.watcher.label_forward_rate)
+    def test_limits_of_labels_and_groups(self):
+        watch = self.make_watcher(max_labels=2, max_groups=2, max_group=2)
+        a, b, c = (os.urandom(16).hex() for _ in range(3))
+        mine, theirs, third = (encode(os.urandom(32)) for _ in range(3))
 
-        watch = Watcher(self.w, ":memory:", {self.gid: True}, max_labels=2, max_per_label=2)
-        self.addCleanup(watch.db.close)
-        now = seconds()
-        owner1 = encode(os.urandom(32))
-        owner2 = encode(os.urandom(32))
-        owner3 = encode(os.urandom(32))
-        owner4 = encode(os.urandom(32))
-        tag1 = os.urandom(16).hex()
-        tag2 = os.urandom(16).hex()
-        tag3 = os.urandom(16).hex()
-        tag4 = os.urandom(16).hex()
+        def add(tag, wake, rev=1, owner=None):
+            owner = owner or encode(os.urandom(32))
+            return watch.command(self.request(rev, owner=owner, tag=tag, wake=wake))
 
-        with patch("watcher.seconds", return_value=now):
-            self.assertTrue(watch.command(self.request(rev=1, owner=owner1, tag=tag1, expires=now + 60)))
-            self.assertTrue(watch.command(self.request(rev=1, owner=owner2, tag=tag2, expires=now + 3600)))
-            # Third distinct label is rejected while 2 active labels exist.
+        mover = encode(os.urandom(32))
+        self.assertTrue(add(a, theirs))
+        self.assertTrue(add(a, theirs))
+        with self.assertRaises(ValueError):
+            add(a, theirs)
+        # A stranger can fill only a group of their own.
+        self.assertTrue(add(a, mine, owner=mover))
+        self.assertTrue(add(a, mine))
+        with self.assertRaises(ValueError):
+            add(a, third)
+        # A member always keeps the place, also with a new secret.
+        self.assertTrue(add(a, third, rev=2, owner=mover))
+        self.assertTrue(add(b, mine))
+        with self.assertRaises(ValueError):
+            add(c, mine)
+        self.assertEqual(set(watch.labels()), {a, b})
+        # A request without room gets no code either.
+        with self.assertRaises(ValueError):
+            watch.command(self.ask(owner=encode(os.urandom(32)), tag=c))
+        self.assertFalse(codes(watch))
+
+    def test_marks_are_hidden_and_belong_to_one_chat(self):
+        key = member_key(self.wake).public_key_xonly.format()
+        self.assertTrue(marked(self.wake, key))
+        self.assertFalse(any(marked(os.urandom(32), key) for _ in range(20)))
+        # The same values are in WakeTest.kt.
+        self.assertTrue(
+            marked(
+                b"\7" * 32,
+                bytes.fromhex("9d0ed57ff38d06ee9b7c85888387601bc599d14340258f4585285dfcdaee668f"),
+            )
+        )
+        hits = sum(marked(self.wake, os.urandom(32)) for _ in range(40000))
+        self.assertLess(hits, 40)  # 10 of 40 000 on average
+
+    def test_only_messages_wake(self):
+        self.assertTrue(message(mls(1)))
+        self.assertTrue(message('~blob {"x":"y"}'))
+        proposal, commit = mls(2), mls(3)
+        welcome = base64.b64encode(b"\0\1\0\3" + bytes(80)).decode()
+        for content in [proposal, commit, welcome, "", "AAEAAg==", "text", "~blob", "é" * 100]:
+            self.assertFalse(message(content))
+            if content:
+                self.watcher.command(self.request(int(time.time() * 1000)))
+                self.watcher.event(signed(self.tag, content), True)
+        self.assertFalse(due(self.watcher))
+
+    def test_marked_and_unmarked_lanes(self):
+        watch = self.watcher
+        watch.command(self.request())
+        clock = Clock()
+        with patch("watcher.time", clock):
+            start = clock.now
+
+            def fire(at):
+                clock.now = start + at
+                return len(due(watch, clock.now))
+
+            def junk():
+                watch.event(signed(self.tag), True)
+
+            def member(key=None):
+                watch.event(signed(self.tag, key=key or member_key(self.wake)), True)
+
+            # Five signals from strangers pass, then one in 15 minutes.
+            for i in range(20):
+                junk()
+                self.assertEqual(fire(i * 12), int(i < 5))
+            # A message of a member does not wait for that.
+            junk()
+            key = member_key(self.wake)
+            member(key)
+            self.assertEqual(fire(240), 1)
+            # It covered the waiting signals too.
+            self.assertEqual(fire(5000), 0)
+            # The next one comes a minute after the last, once for all messages.
+            member()
+            self.assertEqual(fire(5000), 1)
+            for _ in range(5):
+                member()
+            self.assertEqual(fire(5059), 0)
+            self.assertEqual(fire(5061), 1)
+            self.assertEqual(fire(9000), 0)
+            # A key works once. Someone who copies it gets the slow lane.
+            member(key)
+            self.assertFalse(watch.leases[digest(decode(self.token))].quick)
+
+    def test_owner_limits(self):
+        watch = self.watcher
+        clock = Clock()
+        with patch("watcher.time", clock):
+            for i in range(1, 11):
+                self.assertTrue(watch.command(self.request(i)))
             with self.assertRaises(ValueError):
-                watch.command(self.request(rev=1, owner=owner3, tag=tag3, expires=now + 3600))
-            # Adding another subscriber to an existing active label is still allowed.
-            self.assertTrue(watch.command(self.request(rev=1, owner=owner3, tag=tag2, expires=now + 3600)))
-            # Moving an owner from a shared label (tag2 still has owner3) to a new label fails.
+                watch.command(self.request(11))
+            # Removal always works, but switching back and forth is not a way out.
+            self.assertTrue(watch.command(self.drop(12)))
+            self.assertFalse(watch.labels())
+            for command in [self.drop(13), self.request(13)]:
+                with self.assertRaises(ValueError):
+                    watch.command(command)
+            clock.now += 1300
+            self.assertTrue(watch.command(self.request(14)))
+            # The same for new codes of an active subscription.
+            for i in range(15, 18):
+                watch.command(self.ask(i, box=self.seal()))
             with self.assertRaises(ValueError):
-                watch.command(self.request(rev=2, owner=owner2, tag=tag3, expires=now + 3600))
-            # Moving the sole owner of tag1 to tag3 keeps distinct label count at 2 and succeeds.
-            self.assertTrue(watch.command(self.request(rev=2, owner=owner1, tag=tag3, expires=now + 60)))
-            self.assertEqual(set(watch.labels()), {tag2, tag3})
+                watch.command(self.ask(18, box=self.seal()))
+            self.assertEqual(len(codes(watch, clock.now)), 1)
 
-        # Once tag3 expires, a new distinct label tag4 is accepted on demand.
-        later = now + 120
-        with patch("watcher.seconds", return_value=later):
-            self.assertTrue(watch.command(self.request(rev=1, owner=owner4, tag=tag4, expires=later + 3600)))
-            self.assertEqual(set(watch.labels()), {tag2, tag4})
+    async def test_failed_signals_are_repeated(self):
+        watch = self.watcher
+        watch.command(self.request())
+        clock = Clock()
+        forward = AsyncMock(side_effect=[OSError(), Busy(100), None])
+        with clock.patch("watcher"):
+            watch.event(signed(self.tag), True)
+            for pause in [10, 100]:
+                await watch.deliver(watch.next_signal(clock.now)[0], forward)
+                self.assertIsNone(watch.next_signal(clock.now + pause - 1)[0])
+                clock.now += pause + 1
+            await watch.deliver(watch.next_signal(clock.now)[0], forward)
+            self.assertEqual(forward.await_count, 3)
+            self.assertEqual(due(watch, clock.now + 9000), [])
+            # A broken connection is tried three times.
+            forward.side_effect = OSError()
+            watch.event(signed(self.tag), True)
+            for _ in range(3):
+                clock.now += 1000
+                await watch.deliver(watch.next_signal(clock.now)[0], forward)
+            self.assertEqual(due(watch, clock.now + 9000), [])
+
+    def test_operator_files_for_tor(self):
+        host = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion"
+        with tempfile.TemporaryDirectory() as folder:
+            access = str(Path(folder, "access"))
+
+            def run(*args):
+                output = io.StringIO()
+                with (
+                    contextlib.redirect_stdout(output),
+                    patch.object(sys, "argv", ["push.py", *args]),
+                ):
+                    push_main()
+                return output.getvalue().strip()
+
+            run("access", access)
+            self.assertEqual(Path(access).stat().st_mode & 0o777, 0o600)
+            private = json.loads(Path(access).read_bytes())
+            public = json.loads(Path(access + ".public").read_bytes())
+            self.assertEqual(public["token"], digest(private["token"].encode()))
+            self.assertNotIn(private["token"], str(public))
+            line = run("tor-gateway", access + ".public")
+            self.assertRegex(line, "^descriptor:x25519:[A-Z2-7]{52}$")
+            line = run("tor-watcher", access, host)
+            self.assertRegex(line, f"^{host[:56]}:descriptor:x25519:[A-Z2-7]{{52}}$")
+            for wrong in ["a" * 56 + ".onion", host[:-7] + ".org"]:
+                with self.assertRaises(ValueError):
+                    run("tor-watcher", access, wrong)
+        for good in [f"http://{host}/v2/push", "https://push.example.org/v2/push"]:
+            self.assertEqual(gateway_url(good), good)
+        for wrong in [
+            "http://push.example.org/v2/push",
+            f"http://{host}/v1/push",
+            f"http://{host}:81/v2/push",
+            f"http://user@{host}/v2/push",
+            "http://" + "a" * 56 + ".onion/v2/push",
+            "https://push.example.org/v2/push?x",
+        ]:
+            with self.assertRaises(ValueError):
+                gateway_url(wrong)
 
 
 if __name__ == "__main__":

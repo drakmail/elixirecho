@@ -47,7 +47,7 @@ start_local() {
 finish_local() {
     wait "$pid"
     pid=
-    grep -E '^(Call |EchoLinux|Two distinct|Generic Android|FCM HTTP)' "$work/server.log"
+    grep -E '^(Call |EchoLinux|Google|Two distinct|Generic Android|FCM HTTP)' "$work/server.log"
 }
 case "${1:-local}" in
   install)

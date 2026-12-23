@@ -219,6 +219,8 @@
     <string name="push_privacy_note">Die Zustellung über Google Play erfolgt außerhalb von Tor. Google kann die IP-Adresse deines Telefons und den Zustellzeitpunkt sehen. Sind Benachrichtigungen aus, prüft Echo Chats beim Öffnen.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Abonnements werden über Tor gesendet</string>
+    <string name="push_status_confirming">Abonnements werden bestätigt. Lass Echo ein bis zwei Minuten geöffnet</string>
+    <string name="push_status_silent">Die Server haben einige Chats nicht bestätigt. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>
     <string name="push_status_connected">Mit Google verbunden</string>
     <string name="push_status_pending">Warten auf Google-Registrierung</string>
     <string name="push_status_error">Registrierung fehlgeschlagen. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>

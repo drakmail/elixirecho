@@ -34,7 +34,12 @@ internal fun Account.transmit(c: Obj, payload: Obj, ttl: Int = Wire.MONTH): Stri
     )
     if (!payload.has("id")) payload.put("id", id())
     if (!payload.has("ts")) payload.put("ts", now())
-    return queue(c, c.s("tag"), Mls.protect(c.o("state"), payload), ttl)
+    // Relays do not keep other events, and no Watcher listens to them.
+    val loud = ttl > 0 && payload.isLoud()
+    if (loud) shareWake(c, payload)
+    val body = Mls.protect(c.o("state"), payload)
+    payload.remove("wake") // not a part of the message in the history
+    return queue(c, c.s("tag"), body, ttl, loud)
 }
 
 internal fun Account.send(c: Obj, text: String, replyUid: String? = null) {

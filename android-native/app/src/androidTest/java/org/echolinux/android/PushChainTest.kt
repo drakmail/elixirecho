@@ -50,13 +50,24 @@ class PushChainTest {
                 chat.put("notify", true)
                 val other = a.newGroup("Другая группа").put("notify", true)
                 val control = PushControl(ctx, { it() }, {}, emptyList())
-                assertTrue(control.reconcile(a))
-                val events = a.pushQueue()
-                assertEquals(2, events.size)
-                assertFalse(events.toString().contains(chat.s("tag")))
-                assertFalse(events.toString().contains(sub.s("endpoint")))
-                events.forEach { a.ackPush(it.s("id")) }
-                var result = ask(obj("op" to "watch", "events" to Arr(events)))
+                while (a.pushWaiting().first > 0) {
+                    assertTrue(control.refreshDue(a))
+                    assertTrue(control.reconcile(a))
+                    val event = a.pushQueue().single()
+                    assertFalse(event.toString().contains(chat.s("tag")))
+                    assertFalse(event.toString().contains(sub.s("endpoint")))
+                    a.ackPush(event.s("id"))
+                    assertFalse(a.pushDue(sub))
+                    a.data.remove("pushNext")
+                    val answer = ask(obj("op" to "register", "event" to event))
+                    val wait = now()
+                    // The code arrives through Google and shows no notification.
+                    if (answer.getBoolean("asked"))
+                        while (!reg.hasCodes && now() - wait < 40000) Thread.sleep(200)
+                    assertEquals(answer.getBoolean("asked"), reg.hasCodes)
+                }
+                assertTrue(notice.activeNotifications.none { it.id == NOTICE_ID })
+                var result = ask(obj("op" to "watch"))
                 if (!result.optBoolean("park")) {
                     assertTrue(result.getBoolean("queued"))
                     val wait = now()
@@ -88,8 +99,13 @@ class PushChainTest {
                 val stale = a.candidate()
                 chat.put("notify", false)
                 other.put("notify", false)
-                assertTrue(a.syncPush(sub))
-                val dropped = ask(obj("op" to "revoke", "events" to Arr(a.pushQueue())))
+                val drops =
+                    List(2) {
+                        a.data.remove("pushNext")
+                        assertTrue(a.syncPush(sub))
+                        a.pushQueue().single().also { a.ackPush(it.s("id")) }
+                    }
+                val dropped = ask(obj("op" to "revoke", "events" to Arr(drops)))
                 assertTrue(dropped.getBoolean("empty"))
                 reg.unregister()
                 reg.refresh(key)
@@ -97,7 +113,7 @@ class PushChainTest {
                 assertFalse(reg.allowed)
                 assertTrue(control.reconcile(stale))
                 assertFalse(stale.data.has("push"))
-                assertEquals(2, stale.pushQueue().size)
+                assertEquals(1, stale.pushQueue().size)
             } finally {
                 if (!parked) {
                     reg.unregister()

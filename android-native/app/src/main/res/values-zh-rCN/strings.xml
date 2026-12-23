@@ -219,6 +219,8 @@
     <string name="push_privacy_note">通过 Google Play 推送不经过 Tor。Google 可能会看到手机的 IP 地址和送达时间。关闭通知后，Echo 会在你打开应用时检查聊天。</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">正在通过 Tor 发送订阅</string>
+    <string name="push_status_confirming">正在确认订阅。请保持 Echo 打开一两分钟</string>
+    <string name="push_status_silent">服务器尚未确认部分聊天。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>
     <string name="push_status_connected">已连接到 Google</string>
     <string name="push_status_pending">正在等待 Google 注册</string>
     <string name="push_status_error">注册失败。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>

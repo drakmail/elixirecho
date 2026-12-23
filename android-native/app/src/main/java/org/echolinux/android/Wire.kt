@@ -217,7 +217,8 @@ internal object Wire {
             .joinToString(" ")
     }
 
-    fun event(kind: Int, tags: Arr, content: String): Obj =
+    /** The one-time key of the event is random. With [wake] it also carries the mark of the chat. */
+    fun event(kind: Int, tags: Arr, content: String, wake: ByteArray? = null): Obj =
         Native.run(
             "nostrSign",
             "event" to
@@ -227,13 +228,14 @@ internal object Wire {
                     "content" to content,
                     "created_at" to now() / 1000,
                 ),
+            "wake" to wake?.b64(),
         )
 
-    fun packet(tag: String, body: String, ttl: Int = MONTH): Obj {
+    fun packet(tag: String, body: String, ttl: Int = MONTH, wake: ByteArray? = null): Obj {
         require(tag.isHex(32))
         val tags = arr(arr("h", tag))
         if (ttl > 0) tags.put(arr("expiration", (now() / 1000 + ttl).toString()))
-        return event(if (ttl > 0) 445 else 21445, tags, body)
+        return event(if (ttl > 0) 445 else 21445, tags, body, wake)
     }
 
     fun destination(e: Obj): String {

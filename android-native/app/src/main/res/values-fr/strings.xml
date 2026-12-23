@@ -219,6 +219,8 @@
     <string name="push_privacy_note">La distribution via Google Play passe hors de Tor. Google peut voir l\'adresse IP de votre téléphone et l\'heure de livraison. Lorsque les notifications sont désactivées, Echo vérifie les discussions à l\'ouverture.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Envoi des abonnements via Tor</string>
+    <string name="push_status_confirming">Confirmation des abonnements. Gardez Echo ouvert une ou deux minutes</string>
+    <string name="push_status_silent">Les serveurs n\'ont pas confirmé certaines discussions. Echo réessaiera tant qu\'il est ouvert. Vous pouvez aussi actualiser la connexion manuellement.</string>
     <string name="push_status_connected">Connecté à Google</string>
     <string name="push_status_pending">En attente d\'enregistrement Google</string>
     <string name="push_status_error">Échec de l\'enregistrement. Echo réessaiera tant qu\'il est ouvert. Vous pouvez aussi actualiser la connexion manuellement.</string>

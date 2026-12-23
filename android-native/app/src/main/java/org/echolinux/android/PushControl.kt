@@ -10,6 +10,8 @@ internal data class PushView(
     val gateway: String = "",
     val status: String = "",
     val pending: Int = 0,
+    val waiting: Int = 0,
+    val silent: Int = 0,
 )
 
 /**
@@ -31,11 +33,13 @@ internal class PushControl(
     private val arti = Routes(File(ctx.noBackupFilesDir, "arti").absolutePath)
     private var revision = -1L
     private var checked = 0L
+    private var used = 0L
     private var restored: Obj? = null
     private var previous = ""
 
     fun view(a: Account): PushView {
         val pair = a.data.optJSONObject("push")
+        val (waiting, silent) = a.pushWaiting()
         return PushView(
             pair != null,
             available,
@@ -43,11 +47,27 @@ internal class PushControl(
             pair?.o("gateway")?.s("operator").orEmpty(),
             registration.state,
             a.pushQueue().size,
+            waiting,
+            silent,
         )
     }
 
     fun refreshDue(a: Account): Boolean =
-        a.data.has("push") && (revision != registration.version || now() - checked > 3600000)
+        (a.data.has("push") &&
+            (revision != registration.version ||
+                registration.hasCodes ||
+                now() - checked > 3600000)) || a.pushDue(restored)
+
+    /** Another pair from our own catalog, if the servers of this one do not answer. */
+    fun replacement(a: Account): Obj? {
+        val pair = a.data.optJSONObject("push") ?: return null
+        val known = Obj(bundled)
+        val ours =
+            listOf("watchers" to "watcher", "gateways" to "gateway").all { (list, role) ->
+                known.a(list).objects().any { it.s("id") == pair.o(role).s("id") }
+            }
+        return if (ours && a.pushWaiting().second > 0) PushPlan.select(bundled) else null
+    }
 
     fun reconcile(a: Account, enrolling: Boolean = false): Boolean {
         val key = a.data.optJSONObject("push")?.o("gateway")?.s("vapid").orEmpty()
@@ -59,13 +79,20 @@ internal class PushControl(
                 if (!consent) null else runCatching { registration.subscription(key) }.getOrNull()
         }
         checked = now()
-        return a.syncPush(restored, consent)
+        // The codes belong to the profile that has registered this phone.
+        val codes = if (consent) registration.takeCodes() else emptyList()
+        return a.syncPush(restored, consent, codes)
     }
 
     fun sync(a: Account, chatRoute: Routes) {
         val events = a.pushQueue()
         val gateway = a.data.optJSONObject("push")?.o("gateway")
-        if (events.isEmpty() || (gateway != null && !registration.matches(gateway.s("vapid")))) {
+        if (events.isNotEmpty()) used = now()
+        // Requests go out one by one. Do not restart Tor for each of them.
+        if (
+            now() - used !in 0..60000 ||
+                (gateway != null && !registration.matches(gateway.s("vapid")))
+        ) {
             stop()
             return
         }

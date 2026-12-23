@@ -1,12 +1,22 @@
 """Observe Nostr #h tags without joining a chat or receiving any MLS keys."""
 
 import asyncio
+import base64
+import contextlib
+import hashlib
+import heapq
+import hmac
+import itertools
 import json
 import os
 import random
+import re
+import secrets
 import sqlite3
+import sys
 import time
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 
 import aiohttp
 import tink
@@ -25,15 +35,37 @@ from common import (
     decode,
     decryptor,
     digest,
+    encode,
     open_box,
     require,
     seconds,
 )
+from limits import Bucket, Busy, Rate, retry_after
 
-PREFIX = "echo-push:1:"
+PREFIX = "echo-push:2:"
+MARK = b"echo/wake/v1|"
+MARK_BITS = 12
+HASH = "[a-f0-9]{64}"
 CONTROL_PAGE = 256
 MAX_CONTROL_PAGES = 64
+PROBE_TTL = 600
+CONNECT = 20
+# Events without a mark come from other clients or from strangers. The text of
+# a notification never changes, so late or combined signals lose nothing.
+SLOW = Rate(5, 900)
+SLOW_GAP = 12
+QUICK_GAP = 60
+CHANGES = Rate(10, 600)
+RENEWALS = Rate(3, 3600)
 BAD = (ValueError, KeyError, TypeError, OverflowError, IndexError, RecursionError, tink.TinkError)
+NETWORK = (
+    OSError,
+    aiohttp.ClientError,
+    TimeoutError,
+    ProxyConnectionError,
+    ProxyError,
+    ProxyTimeoutError,
+)
 
 
 def auth_event(url, challenge):
@@ -81,6 +113,99 @@ def verify(event):
     return label
 
 
+def lease_id(label, gateway, expiry, box):
+    return digest(f"{label}|{gateway}|{expiry}|{box}".encode())
+
+
+def marked(wake, pubkey):
+    """Members choose the one-time key of an event so that this hash starts with 12 zero bits.
+
+    Anyone without the secret of the chat sees an ordinary random key. A
+    stranger hits the mark once in 4096 events and does not learn when.
+    """
+    mac = hmac.digest(wake, MARK + pubkey, "sha256")
+    return int.from_bytes(mac[:4]) >> (32 - MARK_BITS) == 0
+
+
+def message(content):
+    """Whether an event may hold a message, judged by the public header of MLS.
+
+    Handshakes change the keys of a chat, about once a day for each member. They
+    need no notification, and anything else is not readable by any client.
+    """
+    if content.startswith("~blob "):
+        return True
+    try:
+        head = base64.b64decode(content[:88], validate=True)
+        require(head[:4] == b"\0\1\0\2" and head[4] < 64)
+        return head[4 + 1 + head[4] + 8] == 1
+    except (ValueError, IndexError):
+        return False
+
+
+@dataclass(slots=True, eq=False)
+class Lease:
+    owner: str
+    revision: int
+    expiry: int
+    label: str
+    gateway: str
+    box: str
+    wake: bytes
+    # Only in memory. At most one signal waits for each lease.
+    slow: float = 0
+    free: float = 0
+    changes: float = 0
+    asked: float = 0
+    due: float | None = None
+    quick: bool = False
+    tries: int = 0
+
+
+@dataclass(slots=True, eq=False)
+class Probe:
+    """Ask the phone behind an envelope to confirm that it wants these signals."""
+
+    owner: str
+    gateway: str
+    box: str
+    code: str
+    added: float
+    tries: int = 0
+
+
+class Lottery:
+    """New requests wait here. Under a flood each has the same chance, old or new."""
+
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.items = []
+        self.index = {}
+
+    def __len__(self):
+        return len(self.items)
+
+    def add(self, probe):
+        at = self.index.get(probe.owner)
+        if at is None and len(self.items) >= self.capacity:
+            at = secrets.randbelow(len(self.items))
+            del self.index[self.items[at].owner]
+        if at is None:
+            at = len(self.items)
+            self.items.append(probe)
+        self.items[at] = probe
+        self.index[probe.owner] = at
+
+    def draw(self):
+        at = secrets.randbelow(len(self.items))
+        probe, last = self.items[at], self.items.pop()
+        del self.index[probe.owner]
+        if last is not probe:
+            self.items[at] = last
+            self.index[last.owner] = at
+        return probe
+
+
 class Watcher:
     def __init__(
         self,
@@ -88,208 +213,353 @@ class Watcher:
         path,
         gateways,
         capacity=50000,
-        new_owner_rate=300,
-        new_owner_window=3600,
         max_labels=5000,
-        max_per_label=64,
-        label_forward_rate=3,
-        label_forward_window=30,
+        max_groups=256,
+        max_group=256,
+        jitter=10,
+        probes=5,
     ):
-        require(keys["role"] == "watcher")
-        require(type(capacity) is int and capacity > 0)
-        require(new_owner_rate is None or (type(new_owner_rate) is int and new_owner_rate >= 0))
-        require(new_owner_window > 0)
-        require(type(max_labels) is int and max_labels > 0)
-        require(type(max_per_label) is int and max_per_label > 0)
-        require(
-            label_forward_rate is None
-            or (type(label_forward_rate) is int and label_forward_rate >= 0)
-        )
-        require(label_forward_window > 0)
+        require(keys["role"] == "watcher" and jitter >= 0 and probes > 0)
+        require(min(capacity, max_labels, max_groups, max_group) > 0)
         self.control = keys["public"]["id"]
         self.private = decryptor(keys)
+        self.secret = hashlib.sha256(b"echo/push/v2/code|" + keys["secret"].encode()).digest()
         self.gateways = gateways
         self.capacity = capacity
-        self.new_owner_rate = new_owner_rate
-        self.new_owner_window = new_owner_window
         self.max_labels = max_labels
-        self.max_per_label = max_per_label
-        self.label_forward_rate = label_forward_rate
-        self.label_forward_window = label_forward_window
-        self.new_owners = deque()
-        self.label_forwards = OrderedDict()
+        self.max_groups = max_groups
+        self.max_group = max_group
+        self.jitter = jitter
+        self.leases = {}
+        self.dropped = {}
+        self.chats = {}  # label -> secret of the chat -> owner -> lease
+        self.expires = 0  # no record expires earlier
+        self.seen = OrderedDict()
+        self.marks = OrderedDict()
+        self.heap = []
+        self.order = itertools.count()
+        self.ready = OrderedDict()
+        self.renewals = OrderedDict()
+        self.fresh = Lottery(2000)
+        self.renewal_rate = Bucket(30, 1 / probes)
+        self.fresh_rate = Bucket(30, 1 / probes)
+        self.paused = {}
+        self.synced = set()
+        self.wakeups = asyncio.Event()
+        self.probes = asyncio.Event()
+        self.version = 0
+        self.open(path)
+
+    def open(self, path):
         if path != ":memory:":
             fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            os.fchmod(fd, 0o600)
             os.close(fd)
         self.db = sqlite3.connect(path)
+        # Version 1 had no confirmed addresses, so nothing in it can be used.
         self.db.executescript("""
+          PRAGMA journal_mode = WAL;
+          PRAGMA synchronous = NORMAL;
           PRAGMA secure_delete = ON;
-          CREATE TABLE IF NOT EXISTS leases (
+          DROP TABLE IF EXISTS leases;
+          CREATE TABLE IF NOT EXISTS grants (
             owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, expiry INTEGER NOT NULL,
-            label TEXT, gateway TEXT, box TEXT
+            label TEXT, gateway TEXT, box TEXT, wake BLOB
           );
-          CREATE INDEX IF NOT EXISTS topic ON leases(label,expiry);
-          CREATE INDEX IF NOT EXISTS cleanup ON leases(expiry);
+          CREATE INDEX IF NOT EXISTS cleanup ON grants(expiry);
+          CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
         """)
-        self.seen = OrderedDict()
-        self.version = 0
+        row = self.db.execute("SELECT value FROM state WHERE name='alive'").fetchone()
+        self.alive = row[0] if row else 0
+        for row in self.db.execute("SELECT * FROM grants WHERE expiry>?", (seconds(),)):
+            if row[3] is None:
+                self.dropped[row[0]] = (*row[1:3], 0)
+            else:
+                self.link(Lease(*row))
+
+    def link(self, lease):
+        self.leases[lease.owner] = lease
+        groups = self.chats.setdefault(lease.label, {})
+        if not groups:
+            self.version += 1
+        groups.setdefault(lease.wake, {})[lease.owner] = lease
+
+    def unlink(self, owner):
+        lease = self.leases.pop(owner, None)
+        if lease is None:
+            return
+        lease.due = None
+        groups = self.chats[lease.label]
+        del groups[lease.wake][owner]
+        if not groups[lease.wake]:
+            del groups[lease.wake]
+        if not groups:
+            del self.chats[lease.label]
+            self.ready.pop(lease.label, None)
+            self.version += 1
 
     def labels(self):
-        return [
-            r[0]
-            for r in self.db.execute(
-                "SELECT DISTINCT label FROM leases WHERE label IS NOT NULL AND expiry>?",
-                (seconds(),),
-            )
-        ]
+        self.expire()
+        return list(self.chats)
+
+    def expire(self):
+        now = seconds()
+        if self.expires > now:
+            return
+        for owner in [k for k, lease in self.leases.items() if lease.expiry <= now]:
+            self.unlink(owner)
+        self.dropped = {k: v for k, v in self.dropped.items() if v[1] > now}
+        with self.db:
+            self.db.execute("DELETE FROM grants WHERE expiry<=?", (now,))
+        dates = [lease.expiry for lease in self.leases.values()]
+        self.expires = min([now + 3600, *dates, *(v[1] for v in self.dropped.values())])
 
     def cleanup(self):
-        with self.db:
-            if self.db.execute("DELETE FROM leases WHERE expiry<=?", (seconds(),)).rowcount:
-                self.version += 1
-        if self.label_forwards:
-            cutoff = time.monotonic() - self.label_forward_window
-            for label in list(self.label_forwards):
-                dq = self.label_forwards[label]
-                while dq and dq[0] <= cutoff:
-                    dq.popleft()
-                if not dq:
-                    del self.label_forwards[label]
+        self.expire()
+        if self.synced:
+            self.alive = seconds()
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO state VALUES ('alive',?)", (self.alive,))
+        # Labels of removed leases must not stay in the write-ahead log.
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
-    def command(self, body):
+    def save(self, owner, revision, expiry, label=None, gateway=None, box=None, wake=None):
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO grants VALUES (?,?,?,?,?,?,?)",
+                (owner, revision, expiry, label, gateway, box, wake),
+            )
+        self.expires = min(self.expires, expiry)
+
+    def proof(self, owner, lease):
+        return hmac.new(self.secret, f"{owner}|{lease}".encode(), hashlib.sha256).digest()[:16]
+
+    def code(self, owner, label, gateway, expiry, box):
+        """Sent through Gateway and Google, so only this phone can return it.
+
+        Nothing has to be stored for a request that is never confirmed. The
+        first part lets the phone find its request. It depends on the envelope
+        alone, because Gateway could test a guess about the label.
+        """
+        return encode(
+            hashlib.sha256(box.encode()).digest()[:6]
+            + self.proof(owner, lease_id(label, gateway, expiry, box))
+        )
+
+    def command(self, body, live=True):
         require(body.startswith(PREFIX) and len(body) <= 8192)
         cmd = open_box(self.private, body[len(PREFIX) :], WATCH)
         require(len(decode(cmd["owner"])) == 32)
         owner = digest(decode(cmd["owner"]))
-        now_sec = seconds()
+        now = seconds()
         rev = cmd["revision"]
-        require(type(rev) is int and 0 < rev <= (now_sec + 300) * 1000)
+        require(type(rev) is int and 0 < rev < 2**62)
         expiry = cmd["expires"]
-        require(type(expiry) is int and now_sec < expiry <= now_sec + LEASE + 600)
-        label = gateway = box = None
-        if cmd["op"] == "set":
-            require(set(cmd) == {"owner", "revision", "expires", "op", "tag", "gateway", "box"})
-            label, gateway, box = cmd["tag"], cmd["gateway"], cmd["box"]
-            require(TAG.fullmatch(label) and label != self.control and gateway in self.gateways)
-            require(64 <= len(decode(box)) <= 4096)
-        else:
-            require(cmd["op"] == "drop" and set(cmd) == {"owner", "revision", "expires", "op"})
+        require(type(expiry) is int and now < expiry <= now + LEASE + 600)
+        names = {"op", "owner", "revision", "expires"}
+        self.expire()
+        clock = time.monotonic()
+        old = self.leases.get(owner)
+        last, _, changes = (
+            (old.revision, 0, old.changes) if old else self.dropped.get(owner, (0, 0, 0))
+        )
+        if rev <= last:
+            return False
+        if cmd["op"] == "drop":
+            require(set(cmd) == names | {"lease", "code"} and re.fullmatch(HASH, cmd["lease"]))
+            require(hmac.compare_digest(decode(cmd["code"])[6:], self.proof(owner, cmd["lease"])))
+            # An active subscription can always be removed.
+            require(old or CHANGES.ready(changes, clock) <= clock)
             # A drop may be seen first when replaying the control stream.
             # Keep only a hash and revision until all older commands expire.
-            expiry = now_sec + LEASE + 600
-        deleted = False
-        now = None
-        with self.db:
-            old = self.db.execute(
-                "SELECT revision,label,expiry FROM leases WHERE owner=?", (owner,)
-            ).fetchone()
-            if old and rev <= old[0]:
-                return False
-            if not old:
-                now = time.monotonic()
-                if self.new_owner_rate is not None:
-                    while self.new_owners and now - self.new_owners[0] >= self.new_owner_window:
-                        self.new_owners.popleft()
-                    require(len(self.new_owners) < self.new_owner_rate)
-                deleted = bool(
-                    self.db.execute("DELETE FROM leases WHERE expiry<=?", (now_sec,)).rowcount
-                )
-                require(
-                    self.db.execute("SELECT count(*) FROM leases").fetchone()[0] < self.capacity
-                )
-            if label is not None:
-                same_active_label = old is not None and old[1] == label and old[2] > now_sec
-                if not same_active_label:
-                    if not deleted:
-                        deleted = bool(
-                            self.db.execute(
-                                "DELETE FROM leases WHERE expiry<=?", (now_sec,)
-                            ).rowcount
-                        )
-                    label_count = self.db.execute(
-                        "SELECT count(*) FROM leases WHERE label=? AND expiry>?",
-                        (label, now_sec),
-                    ).fetchone()[0]
-                    require(label_count < self.max_per_label)
-                    if label_count == 0:
-                        distinct_labels = self.db.execute(
-                            "SELECT count(DISTINCT label) FROM leases WHERE label IS NOT NULL AND expiry>?",
-                            (now_sec,),
-                        ).fetchone()[0]
-                        if old is not None and old[1] is not None and old[2] > now_sec:
-                            old_label_count = self.db.execute(
-                                "SELECT count(*) FROM leases WHERE label=? AND expiry>?",
-                                (old[1], now_sec),
-                            ).fetchone()[0]
-                            if old_label_count == 1:
-                                distinct_labels -= 1
-                        require(distinct_labels < self.max_labels)
-            self.db.execute(
-                "INSERT OR REPLACE INTO leases VALUES (?,?,?,?,?,?)",
-                (owner, rev, expiry, label, gateway, box),
-            )
-        if not old and self.new_owner_rate is not None:
-            self.new_owners.append(now)
-        if deleted or not old or old[1] != label:
-            self.version += 1
+            expiry = now + LEASE + 600
+            self.unlink(owner)
+            self.dropped[owner] = (rev, expiry, CHANGES.spend(changes, clock))
+            self.save(owner, rev, expiry)
+            return True
+        require(cmd["op"] == "set")
+        names |= {"tag", "gateway", "box", "wake"}
+        require(set(cmd) in (names, names | {"code"}))
+        label, gateway, box, wake = cmd["tag"], cmd["gateway"], cmd["box"], decode(cmd["wake"])
+        require(TAG.fullmatch(label) and label != self.control and gateway in self.gateways)
+        require(64 <= len(decode(box)) <= 4096 and len(wake) == 32)
+        code = self.code(owner, label, gateway, expiry, box)
+        if "code" not in cmd:
+            # An old request from the history of a relay was answered long ago.
+            require(live and self.room(old, label, wake))
+            if old:
+                require(RENEWALS.ready(old.asked, clock) <= clock)
+                old.asked = RENEWALS.spend(old.asked, clock)
+            self.ask(Probe(owner, gateway, box, code, clock))
+            return False
+        require(isinstance(cmd["code"], str) and hmac.compare_digest(cmd["code"], code))
+        require(self.room(old, label, wake))
+        require(CHANGES.ready(changes, clock) <= clock)
+        lease = Lease(owner, rev, expiry, label, gateway, box, wake)
+        lease.changes = CHANGES.spend(changes, clock)
+        waiting = False
+        if old:
+            lease.slow, lease.free, lease.asked = old.slow, old.free, old.asked
+            waiting = old.due is not None
+            self.unlink(owner)
+        self.dropped.pop(owner, None)
+        self.link(lease)
+        if waiting:
+            self.schedule(lease, old.quick, clock)
+        self.save(owner, rev, expiry, label, gateway, box, wake)
         return True
 
+    def room(self, old, label, wake):
+        """An existing subscription always keeps its place in its chat.
+
+        The limit of a chat counts each secret separately. A stranger who only
+        knows the label cannot take the places of members.
+        """
+        if old and old.label == label:
+            return True
+        if old is None and len(self.leases) + len(self.dropped) >= self.capacity:
+            return False
+        groups = self.chats.get(label)
+        if groups is None:
+            return len(self.chats) < self.max_labels
+        if wake not in groups:
+            return len(groups) < self.max_groups
+        return len(groups[wake]) < self.max_group
+
+    def ask(self, probe):
+        if probe.owner in self.leases:
+            self.renewals[probe.owner] = probe  # a repeated request keeps its turn
+        else:
+            self.fresh.add(probe)
+        self.probes.set()
+
+    def ask_again(self, probe):
+        if probe.owner not in self.fresh.index and probe.owner not in self.renewals:
+            self.ask(probe)
+
+    def next_probe(self, now):
+        """A confirmation to send, or the time to wait for one."""
+        wait = 3600
+        for waiting, rate in ((self.renewals, self.renewal_rate), (self.fresh, self.fresh_rate)):
+            while len(waiting):
+                if (at := rate.ready(now)) > now:
+                    wait = min(wait, at - now)
+                    break
+                probe = (
+                    waiting.draw() if waiting is self.fresh else waiting.popitem(last=False)[1]
+                )
+                if now - probe.added < PROBE_TTL:
+                    rate.take(now)
+                    return probe, 0
+        return None, wait
+
     def event(self, event, live, allowed=None):
+        # Relays repeat each other. Only checked events are remembered, so a
+        # copy with a known ID needs no second look at its signature.
+        if isinstance(event, dict) and event.get("id") in self.seen:
+            return
         label = verify(event)
         require(allowed is None or label in allowed)
-        eid = event["id"]
         if label == self.control:
-            if eid in self.seen:
-                self.seen.move_to_end(eid)
-                return []
-            self._remember(eid)
-            self.command(event["content"])
-            return []
+            self._remember(self.seen, event["id"])
+            self.command(event["content"], live or event["created_at"] > seconds() - PROBE_TTL)
+            return
         # Ignore replayed history and old signed events. Deduplicate across
         # relays only after EOSE, so a slow relay can't mask a live event.
         if not live or event["created_at"] < seconds() - 120:
-            return []
-        if eid in self.seen:
-            self.seen.move_to_end(eid)
-            return []
-        self._remember(eid)
-        now = time.monotonic()
-        if self.label_forward_rate is not None:
-            if self.label_forward_rate == 0:
-                return []
-            dq = self.label_forwards.get(label)
-            if dq is not None:
-                cutoff = now - self.label_forward_window
-                while dq and dq[0] <= cutoff:
-                    dq.popleft()
-                if not dq:
-                    del self.label_forwards[label]
-                elif len(dq) >= self.label_forward_rate:
-                    self.label_forwards.move_to_end(label)
-                    return []
-        jobs = list(
-            self.db.execute(
-                "SELECT gateway, box FROM leases WHERE label=? AND expiry>? LIMIT ?",
-                (label, seconds(), self.max_per_label),
-            )
-        )
-        if jobs and self.label_forward_rate is not None:
-            dq = self.label_forwards.get(label)
-            if dq is None:
-                dq = deque()
-                self.label_forwards[label] = dq
-                if len(self.label_forwards) > self.max_labels:
-                    self.label_forwards.popitem(last=False)
-            else:
-                self.label_forwards.move_to_end(label)
-            dq.append(now)
-        return jobs
+            return
+        self._remember(self.seen, event["id"])
+        if message(event["content"]):
+            self.signal(label, bytes.fromhex(event["pubkey"]))
 
-    def _remember(self, eid):
-        self.seen[eid] = None
-        self.seen.move_to_end(eid)
-        if len(self.seen) > 50000:
-            self.seen.popitem(last=False)
+    def _remember(self, items, key):
+        items[key] = None
+        if len(items) > 50000:
+            items.popitem(last=False)
+
+    def signal(self, label, pubkey):
+        now = time.monotonic()
+        # Honest clients never use a key twice.
+        new = pubkey not in self.marks
+        for wake, group in self.chats.get(label, {}).items():
+            quick = new and marked(wake, pubkey)
+            if quick:
+                self._remember(self.marks, pubkey)
+            for lease in group.values():
+                self.schedule(lease, quick, now)
+
+    def schedule(self, lease, quick, now):
+        if lease.due is not None and (lease.quick or not quick):
+            return
+        at = lease.free if quick else max(lease.free, SLOW.ready(lease.slow, now))
+        # Each phone gets its own delay, so that Gateway and Google do not see
+        # the phones of one chat at the same moment.
+        self.plan(lease, max(now, at) + random.uniform(0, self.jitter), quick)
+
+    def plan(self, lease, at, quick):
+        lease.quick = quick
+        if lease.due is not None and lease.due <= at:
+            return
+        lease.due = at
+        heapq.heappush(self.heap, (at, next(self.order), lease))
+        self.wakeups.set()
+
+    def next_signal(self, now):
+        """A lease to signal, or the time to wait for one. Chats take turns."""
+        while self.heap and (self.heap[0][0] <= now or self.heap[0][2].due != self.heap[0][0]):
+            at, _, lease = heapq.heappop(self.heap)
+            if lease.due == at:
+                self.ready.setdefault(lease.label, deque()).append(lease)
+        while self.ready:
+            label, queue = self.ready.popitem(last=False)
+            lease = queue.popleft()
+            if queue:
+                self.ready[label] = queue
+            if lease.due is None or lease.expiry <= seconds():
+                continue
+            if not lease.quick:
+                lease.slow = SLOW.spend(lease.slow, now)
+            lease.free = now + (QUICK_GAP if lease.quick else SLOW_GAP)
+            lease.due = None
+            return lease, 0
+        return None, self.heap[0][0] - now if self.heap else 3600
+
+    async def next(self, find, changed):
+        while True:
+            changed.clear()
+            item, wait = find(time.monotonic())
+            if item:
+                changed.set()  # let another worker look for more
+                return item
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(changed.wait(), wait)
+
+    async def deliver(self, item, forward):
+        """Send one signal or confirmation. A failed one is repeated a few times."""
+        if item.gateway not in self.gateways:
+            return
+        code = item.code if isinstance(item, Probe) else None
+        wait = self.paused.get(item.gateway, 0) - time.monotonic()
+        if wait <= 0:
+            try:
+                await forward(item.gateway, item.box, code)
+                item.tries = 0
+                return
+            except Busy as busy:
+                wait = busy.after
+                self.paused[item.gateway] = time.monotonic() + wait
+            except NETWORK:
+                # Fail closed if Tor is unavailable. There is no other route.
+                wait = 10
+                item.tries += 1
+        if item.tries >= 3:
+            item.tries = 0
+        elif code is None:
+            if self.leases.get(item.owner) is item:
+                at = time.monotonic() + wait + random.uniform(0, self.jitter)
+                self.plan(item, at, True)
+        elif wait <= 60:
+            asyncio.get_running_loop().call_later(wait, self.ask_again, item)
 
 
 def batches(previous, labels, size=1000):
@@ -308,8 +578,15 @@ def batches(previous, labels, size=1000):
     return result
 
 
-async def follow_once(watcher, session, url, queue):
-    async with session.ws_connect(url, heartbeat=45, max_msg_size=160000) as ws:
+async def follow_once(watcher, session, url):
+    async with (
+        asyncio.timeout(CONNECT) as limit,
+        session.ws_connect(url, heartbeat=45, max_msg_size=160000) as ws,
+    ):
+        limit.reschedule(None)
+        # A busy relay may only slow down itself.
+        budget = Bucket(20000, 1 / 2000)
+        control_live = False
         control_since = seconds() - LEASE - 600
         control_page = ""
         control_pages = 0
@@ -400,6 +677,7 @@ async def follow_once(watcher, session, url, queue):
                         await ws.send_json(["CLOSE", control_page])
                     control_since = seconds() - LEASE - 600
                     control_pages = 0
+                    control_live = False
                     await request_control("control", None, CONTROL_PAGE)
                     for sid in [*topics, *retired]:
                         await ws.send_json(["CLOSE", sid])
@@ -433,13 +711,18 @@ async def follow_once(watcher, session, url, queue):
                         return
                     auth_deadline = time.monotonic() + 15
                 elif kind == "EOSE" and control_page and sub == control_page:
-                    if sub != "control":
+                    if sub == "control":
+                        control_live = True
+                    else:
                         await ws.send_json(["CLOSE", sub])
                     control_page = ""
+                    # Commands from before the last shutdown are already in the
+                    # database. A flood then cannot hide the new ones for long.
                     if (
                         control_count >= control_limit
                         and control_oldest is not None
                         and control_pages < MAX_CONTROL_PAGES
+                        and control_oldest > watcher.alive - 86400
                     ):
                         if control_until is None or control_oldest < control_until:
                             control_seq += 1
@@ -456,6 +739,8 @@ async def follow_once(watcher, session, url, queue):
                             await request_control(
                                 f"control-older-{control_seq}", control_oldest - 1, CONTROL_PAGE
                             )
+                    if not control_page:
+                        watcher.synced.add(url)
                 elif kind == "EOSE" and sub in topics:
                     live.add(sub)
                 elif kind == "EVENT":
@@ -490,46 +775,42 @@ async def follow_once(watcher, session, url, queue):
                             control_oldest = (
                                 created if control_oldest is None else min(control_oldest, created)
                             )
-                    jobs = watcher.event(event, sub in live, allowed)
-                    for job in jobs:
-                        if not queue.full():
-                            queue.put_nowait(job)
+                    is_live = sub == "control" and control_live if is_control else sub in live
+                    watcher.event(event, is_live, allowed)
             except BAD:
-                continue
+                pass
+            # Buffered frames never wait, so let the other tasks run in between.
+            await asyncio.sleep(0 if budget.take() else 0.05)
 
 
 async def observe(watcher, relays, forward):
     """Share relay handling between real operators and the disposable lab."""
-    q = asyncio.Queue(maxsize=10000)
-    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as nostr:
+    async with aiohttp.ClientSession(
+        cookie_jar=aiohttp.DummyCookieJar(),
+        timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT, sock_connect=CONNECT),
+    ) as nostr:
 
         async def follow(url):
             while True:
                 try:
-                    await follow_once(watcher, nostr, url, q)
+                    await follow_once(watcher, nostr, url)
                 except (OSError, aiohttp.ClientError, TimeoutError):
                     pass
+                watcher.synced.discard(url)
                 await asyncio.sleep(random.uniform(4, 15))
 
+        # Registrations have their own workers and never delay a message.
         async def send():
             while True:
-                gateway, box = await q.get()
-                try:
-                    if gateway in watcher.gateways:
-                        await forward(gateway, box)
-                except (
-                    OSError,
-                    aiohttp.ClientError,
-                    TimeoutError,
-                    ProxyConnectionError,
-                    ProxyError,
-                    ProxyTimeoutError,
-                ):
-                    # Fail closed if Tor is unavailable. The next message can
-                    # wake the phone without retaining a durable activity log.
-                    pass
-                finally:
-                    q.task_done()
+                await watcher.deliver(
+                    await watcher.next(watcher.next_signal, watcher.wakeups), forward
+                )
+
+        async def confirm():
+            while True:
+                await watcher.deliver(
+                    await watcher.next(watcher.next_probe, watcher.probes), forward
+                )
 
         async def cleanup():
             while True:
@@ -539,13 +820,37 @@ async def observe(watcher, relays, forward):
         async with asyncio.TaskGroup() as group:
             for url in relays:
                 group.create_task(follow(url))
-            for _ in range(8):
+            for _ in range(16):
                 group.create_task(send())
+            for _ in range(4):
+                group.create_task(confirm())
             group.create_task(cleanup())
 
 
 async def serve(keys, db, relays, gateways, socks):
+    """`gateways` maps an identifier to a URL and the token for it."""
     watcher = Watcher(keys, db, gateways)
+    warned = {}
+
+    async def forward(gateway, box, code=None):
+        url, token = gateways[gateway]
+        body = {"box": box} if code is None else {"box": box, "code": code}
+        async with outgoing.post(
+            url,
+            json=body,
+            headers={"Authorization": "Bearer " + token},
+            allow_redirects=False,
+        ) as response:
+            response.release()
+            if response.status in (429, 503):
+                raise Busy(retry_after(response.headers))
+            if response.status >= 500:
+                raise aiohttp.ClientError
+            # Tell the operator about a broken setup, without any subscription data.
+            if response.status != 202 and time.monotonic() - warned.get(gateway, -3600) >= 3600:
+                warned[gateway] = time.monotonic()
+                print(f"Gateway {gateway} answered HTTP {response.status}", file=sys.stderr)
+
     try:
         # Only the operator maps a gateway ID to a URL. DNS and HTTPS both go
         # through the configured Tor proxy. There is no fallback.
@@ -554,13 +859,6 @@ async def serve(keys, db, relays, gateways, socks):
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=45),
         ) as outgoing:
-
-            async def forward(gateway, box):
-                async with outgoing.post(
-                    gateways[gateway], json={"box": box}, allow_redirects=False
-                ) as response:
-                    response.release()
-
             await observe(watcher, relays, forward)
     finally:
         watcher.db.close()

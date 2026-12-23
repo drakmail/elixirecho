@@ -219,6 +219,8 @@
     <string name="push_privacy_note">Доставка через Google Play работает вне Tor. Google может видеть IP телефона и время доставки. При выключенных уведомлениях Echo проверяет чаты при открытии.</string>
     <string name="push_operators_summary">Watcher · %1$s\nGateway · %2$s</string>
     <string name="push_status_syncing">Передаём подписки через Tor</string>
+    <string name="push_status_confirming">Подтверждаем подписки. Не закрывайте Echo одну-две минуты</string>
+    <string name="push_status_silent">Серверы не подтвердили часть чатов. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>
     <string name="push_status_connected">Подключено к Google</string>
     <string name="push_status_pending">Ожидаем регистрацию в Google</string>
     <string name="push_status_error">Не удалось зарегистрироваться. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>

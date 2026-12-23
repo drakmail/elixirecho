@@ -62,8 +62,12 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
                 stringResource(
                     when (push.status) {
                         "ready" ->
-                            if (push.pending > 0) R.string.push_status_syncing
-                            else R.string.push_status_connected
+                            when {
+                                push.silent > 0 -> R.string.push_status_silent
+                                push.pending > 0 -> R.string.push_status_syncing
+                                push.waiting > 0 -> R.string.push_status_confirming
+                                else -> R.string.push_status_connected
+                            }
                         "pending" -> R.string.push_status_pending
                         "error" -> R.string.push_status_error
                         else -> R.string.push_status_manual

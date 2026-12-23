@@ -2,11 +2,12 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
-from common import DELIVERY, canonical, decryptor, new_keys, open_box, require
+from common import DELIVERY, canonical, decryptor, new_access, new_keys, open_box, require
 from gateway import make_server
 from watcher import Watcher, follow_once
 
@@ -15,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 async def relay_roundtrip(watcher, commands, event):
     """Nostr test double. The Watcher uses its real websocket path."""
-    jobs = asyncio.Queue()
     sent = asyncio.Event()
 
     async def relay(request):
@@ -42,16 +42,16 @@ async def relay_roundtrip(watcher, commands, event):
     app = web.Application()
     app.router.add_get("/", relay)
     async with TestServer(app) as server, ClientSession() as session:
-        await asyncio.wait_for(follow_once(watcher, session, str(server.make_url("/")), jobs), 12)
-    require(sent.is_set() and jobs.qsize() == 1)
-    return jobs.get_nowait()
+        await asyncio.wait_for(follow_once(watcher, session, str(server.make_url("/"))), 12)
+    require(sent.is_set())
 
 
 async def one_phone(reader, writer, sleeping=None, awake_first=False):
     w = new_keys("watcher", "test-watcher")
     g = new_keys("gateway", "test-gateway")
     catalog = {"watchers": [w["public"]], "gateways": [g["public"]]}
-    watcher = Watcher(w, ":memory:", {g["public"]["id"]: True})
+    watcher = Watcher(w, ":memory:", {g["public"]["id"]: True}, jitter=0)
+    access, known = new_access()
     proc = await asyncio.create_subprocess_exec(
         str(ROOT / "build/android-host/peer"),
         stdin=asyncio.subprocess.PIPE,
@@ -83,43 +83,74 @@ async def one_phone(reader, writer, sleeping=None, awake_first=False):
         joined = await pc("receive", event=(await read("join"))["event"])
         await reply(code=joined["number"], event=joined["events"][0])
         print("EchoLinux and Android exchanged signed invitations", flush=True)
-        commands = (await read("watch"))["events"]
-        event = (await pc("send", text="С компьютера"))["events"][0]
-        gateway, box = await relay_roundtrip(watcher, commands, event)
-        require(gateway == g["public"]["id"])
-        boxes = [r[0] for r in watcher.db.execute("SELECT box FROM leases")]
-        require(len(set(boxes)) == 2)
-        subs = [open_box(decryptor(g), x, DELIVERY) for x in boxes]
-        require(subs[0]["endpoint"] == subs[1]["endpoint"])
-        require(all(set(s) == {"endpoint", "auth", "p256dh", "gateway", "expires"} for s in subs))
-        print(
-            "Two distinct grants, one endpoint. One event delivered after deduplication", flush=True
-        )
         status = asyncio.Queue()
-        app = make_server(g, "mailto:echo-test@example.com", 2, report_status=status.put_nowait)
+        app = make_server(
+            g,
+            "mailto:echo-test@example.com",
+            2,
+            {known["token"]: "test-watcher"},
+            report_status=status.put_nowait,
+        )
         async with (
             TestServer(app) as server,
-            ClientSession() as client,
+            ClientSession(headers={"Authorization": "Bearer " + access["token"]}) as client,
         ):
 
-            async def submit(payload=box):
-                async with client.post(
-                    server.make_url("/v1/push"), json={"box": payload}
-                ) as response:
+            async def submit(payload):
+                async with client.post(server.make_url("/v2/push"), json=payload) as response:
                     require(response.status == 202)
                 # HTTP 202 only covers local queuing. Confirm the external response
                 # independently without printing any subscription data.
-                try:
-                    code = await asyncio.wait_for(status.get(), 26)
-                except TimeoutError:
-                    raise RuntimeError("No HTTP status from FCM") from None
-                print(f"FCM HTTP {code}", flush=True)
+                attempts = 2 if "code" in payload else 1
+                for _ in range(attempts):
+                    try:
+                        code = await asyncio.wait_for(status.get(), 26)
+                    except TimeoutError:
+                        raise RuntimeError("No HTTP status from FCM") from None
+                    print(f"FCM HTTP {code}", flush=True)
+                    # Gateway repeats a confirmation for an address that is too new.
+                    if code not in (404, 410):
+                        break
                 if code not in (200, 201, 202):
                     raise RuntimeError(f"FCM refused Web Push (HTTP {code})")
 
+            def signal():
+                # The wait between two signals for one chat is not under test here.
+                lease = watcher.next_signal(time.monotonic() + 30)[0]
+                require(lease and lease.gateway == g["public"]["id"])
+                return {"box": lease.box}
+
+            # Two chats. Each one asks for a code and returns it.
+            confirmed = 0
+            while confirmed < 2:
+                request = (await read("register"))["event"]
+                before = len(watcher.leases)
+                watcher.event(request, True)
+                probe = watcher.next_probe(time.monotonic())[0]
+                if probe:
+                    await submit({"box": probe.box, "code": probe.code})
+                confirmed = len(watcher.leases)
+                require(confirmed == before + (probe is None))
+                await reply(asked=probe is not None, confirmed=confirmed)
+            print("Google delivered both confirmation codes", flush=True)
+            boxes = [lease.box for lease in watcher.leases.values()]
+            require(len(set(boxes)) == 2)
+            subs = [open_box(decryptor(g), x, DELIVERY) for x in boxes]
+            require(subs[0]["endpoint"] == subs[1]["endpoint"])
+            fields = {"endpoint", "auth", "p256dh", "gateway", "expires"}
+            require(all(set(s) == fields for s in subs))
+            await read("watch")
+            event = (await pc("send", text="С компьютера"))["events"][0]
+            await relay_roundtrip(watcher, [], event)
+            box = signal()
+            require(watcher.next_signal(time.monotonic() + 3600)[0] is None)
+            print(
+                "Two distinct grants, one endpoint. One event delivered after deduplication",
+                flush=True,
+            )
             if sleeping:
                 if awake_first:
-                    await submit()
+                    await submit(box)
                     await reply(queued=True, event=event)
                     await read("standby")
                     print("First signal displayed with Echo open", flush=True)
@@ -131,16 +162,17 @@ async def one_phone(reader, writer, sleeping=None, awake_first=False):
                 async def send_asleep():
                     if awake_first:
                         next_event = (await pc("send", text="Второе сообщение"))["events"][0]
-                        dest, next_box = await relay_roundtrip(watcher, [], next_event)
-                        require(dest == gateway and next_box == box)
+                        await relay_roundtrip(watcher, [], next_event)
+                        next_box = signal()
+                        require(next_box == box)
                         print("Same subscription, fresh event from EchoLinux", flush=True)
                         await submit(next_box)
                     else:
-                        await submit()
+                        await submit(box)
 
                 await sleeping(send_asleep)
                 return
-            await submit()
+            await submit(box)
             await reply(queued=True, event=event)
             revoked = await read("revoke")
             for command in revoked["events"]:

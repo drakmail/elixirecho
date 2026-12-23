@@ -26,6 +26,8 @@ import org.unifiedpush.android.connector.data.PushMessage
 
 internal const val CHANNEL = "updates"
 internal const val NOTICE_ID = 210
+internal const val SIGNAL = "echo:v2"
+private const val MAX_CODES = 64
 
 internal class PushRegistrationGate(private val clock: () -> Long = { System.currentTimeMillis() }) {
     var unregistering: String? = null
@@ -88,6 +90,7 @@ internal class Registration(private val ctx: Context) {
     private companion object {
         val lock = Any()
         val gate = PushRegistrationGate { now() }
+        val codeFormat = Regex("[A-Za-z0-9_-]{30}")
     }
 
     private val prefs = ctx.getSharedPreferences("webpush", Context.MODE_PRIVATE)
@@ -219,6 +222,26 @@ internal class Registration(private val ctx: Context) {
         }
     }
 
+    // Confirmations can arrive while the vault is locked. Echo returns them to
+    // the Watcher when it is open.
+    val hasCodes: Boolean
+        get() = synchronized(lock) { prefs.contains("codes") }
+
+    fun addCode(token: String, code: String) = synchronized(lock) {
+        if (token != prefs.getString("instance", null) || !code.matches(codeFormat))
+            return@synchronized
+        val codes = prefs.getString("codes", "").orEmpty().split(' ').filter { it.isNotEmpty() }
+        prefs.edit(commit = true) {
+            putString("codes", (codes - code + code).takeLast(MAX_CODES).joinToString(" "))
+        }
+    }
+
+    fun takeCodes(): List<String> = synchronized(lock) {
+        val codes = prefs.getString("codes", null) ?: return@synchronized emptyList()
+        prefs.edit(commit = true) { remove("codes") }
+        codes.split(' ')
+    }
+
     fun unregister() = synchronized(lock) {
         val old = prefs.getString("instance", null)
         gate.beginUnregister(old)
@@ -277,13 +300,14 @@ class Notifications : PushService() {
 
     override fun onMessage(message: PushMessage, instance: String) {
         val reg = Registration(this)
-        if (
-            instance != reg.instance ||
-                !reg.allowed ||
-                !message.decrypted ||
-                !message.content.contentEquals("echo:v1".toByteArray())
-        )
+        if (instance != reg.instance || !message.decrypted) return
+        // The Gateway pads every message to the same size.
+        val text = message.content.decodeToString().trimEnd(' ')
+        if (text.startsWith("$SIGNAL:")) {
+            reg.addCode(instance, text.substringAfterLast(':'))
             return
+        }
+        if (!reg.allowed || text != SIGNAL) return
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=

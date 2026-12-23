@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
@@ -138,6 +139,75 @@ class CallsTest {
     @Test fun directAndConsent() = connect(false)
 
     @Test fun groupAndRevocation() = connect(true)
+
+    @Test
+    fun audioControlsWorkWhileTurnLoads() =
+        whileTurnLoads(false) { calls, load ->
+            onMain {
+                calls.mute()
+                calls.speaker()
+            }
+            load()
+            assertFalse("Muted mic is live", calls.engine!!.micOn)
+            assertTrue(calls.state.value!!.muted && calls.state.value!!.speaker)
+            onMain { calls.mute() }
+            assertTrue(calls.engine!!.micOn)
+            assertFalse(calls.state.value!!.muted)
+        }
+
+    @Test
+    fun videoControlsWorkWhileTurnLoads() =
+        whileTurnLoads(true) { calls, load ->
+            assertTrue(calls.state.value!!.camera && calls.state.value!!.speaker)
+            onMain {
+                calls.mute()
+                calls.camera()
+                calls.speaker()
+            }
+            load()
+            assertFalse("Muted mic is live", calls.engine!!.micOn)
+            assertFalse("Disabled camera is live", calls.engine!!.cameraOn)
+            val view = calls.state.value!!
+            assertTrue(view.muted && !view.camera && !view.speaker)
+        }
+
+    /** Confirms a call and holds the TURN request until the test calls load. */
+    private fun whileTurnLoads(video: Boolean, check: (CallController, () -> Unit) -> Unit) {
+        grantCapturePermission(Manifest.permission.RECORD_AUDIO)
+        if (video) grantCapturePermission(Manifest.permission.CAMERA)
+        val room = prepare(false).first.room
+        val gate = CountDownLatch(1)
+        val turn =
+            TurnClient(
+                "",
+                clock = {
+                    gate.await()
+                    now()
+                },
+            )
+        val calls =
+            CallController(ctx, { _, _ -> }, { issues.add(it.format(ctx)) }, turn = turn) {
+                emptyList()
+            }
+        try {
+            onMain {
+                calls.dial(room, video)
+                calls.accept(calls.state.value!!.cid)
+            }
+            assertFalse(calls.state.value!!.waiting)
+            assertNull(calls.engine)
+            check(calls) {
+                gate.countDown()
+                waitFor("media did not start") { calls.engine != null }
+                // The engine is assigned before it starts. Let that main thread task finish.
+                onMain {}
+            }
+            assertTrue(issues.toString(), issues.isEmpty())
+        } finally {
+            gate.countDown()
+            onMain { calls.foreground(false) }
+        }
+    }
 
     private fun connect(group: Boolean) {
         grantCapturePermission(Manifest.permission.RECORD_AUDIO)

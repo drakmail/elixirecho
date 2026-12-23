@@ -74,7 +74,9 @@ internal class CallController(
 
     private val peers = mutableMapOf<String, Peer>()
     private val live = mutableMapOf<String, Group>()
-    private var engine: RtcEngine? = null
+    internal var engine: RtcEngine? = null
+        private set
+
     private var self = ""
     private var remote = ""
     private var offer = ""
@@ -127,16 +129,20 @@ internal class CallController(
         if (!visible || !c.waiting || c.cid != cid) return
         started = clock()
         lastHere = started
-        val client = turn
-        if (client == null) {
-            startEngine(c, ice())
-            return
-        }
-        current =
+        val ready =
             c.copy(
                 waiting = false,
                 status = UiText.Resource(R.string.call_status_connecting),
+                camera = c.video,
+                speaker = c.video,
             )
+        val client = turn
+        if (client == null) {
+            startEngine(ready, ice())
+            return
+        }
+        // The controls already work while the credentials load. startEngine applies them.
+        current = ready
         turnExec.execute {
             val fetched = runCatching { client.fetch() }.getOrDefault(emptyList())
             main.post {
@@ -151,15 +157,8 @@ internal class CallController(
         try {
             val media = RtcEngine(ctx, c.video, servers, this, captureAudio)
             engine = media
-            media.start()
-            current =
-                c.copy(
-                    waiting = false,
-                    status = UiText.Resource(R.string.call_status_connecting),
-                    camera = c.video,
-                    speaker = c.video,
-                    preview = media.preview,
-                )
+            media.start(micOn = !c.muted, cameraOn = c.camera, speakerOn = c.speaker)
+            current = c.copy(preview = media.preview)
             if (c.group) {
                 remote = ""
                 signal(if (joining) "join" else "ring")

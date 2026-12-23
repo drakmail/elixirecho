@@ -106,11 +106,18 @@ internal class RtcEngine(
     var preview: VideoFeed? = null
         private set
 
+    val micOn
+        get() = mic?.enabled() == true
+
+    val cameraOn
+        get() = cameraTrack?.enabled() == true
+
     private fun audioError() {
         main.post { if (!closed) listener.mediaError() }
     }
 
-    fun start() {
+    /** Takes the initial state so that a muted mic or a disabled camera is never live. */
+    fun start(micOn: Boolean = true, cameraOn: Boolean = video, speakerOn: Boolean = video) {
         check(!closed && factory == null)
         // Pre-Android 10 audio policy rejects a second recording client.
         // Avoid entering native WebRTC's start/retry cycle with a busy mic.
@@ -161,10 +168,11 @@ internal class RtcEngine(
         val f = builder.createPeerConnectionFactory()
         factory = f
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        speaker(video)
+        speaker(speakerOn)
         if (captureAudio) {
             input = f.createAudioSource(MediaConstraints())
             mic = f.createAudioTrack("echo-audio", input)
+            microphone(micOn)
         }
         if (!video) return
         val cameras: CameraEnumerator =
@@ -202,7 +210,7 @@ internal class RtcEngine(
         cam.initialize(texture, ctx, frames.capturerObserver)
         cameraTrack = f.createVideoTrack("echo-video", frames)
         preview = VideoFeed(egl.eglBaseContext, cameraTrack)
-        camera(true)
+        camera(cameraOn)
     }
 
     fun microphone(enabled: Boolean) {

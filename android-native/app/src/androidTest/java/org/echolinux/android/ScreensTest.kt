@@ -89,7 +89,8 @@ class ScreensTest {
         visible(R.string.welcome_name_title)
         shot("welcome")
         compose.onNode(hasSetTextAction()).performTextInput("Ника")
-        tap(R.string.mode_direct)
+        // The keyboard can cover this option.
+        compose.onNodeWithText(str(R.string.mode_direct)).performScrollTo().performClick()
         compose.onNodeWithText(str(R.string.connect_directly)).performScrollTo().performClick()
         visible(R.string.empty_chats_title)
         shot("first")

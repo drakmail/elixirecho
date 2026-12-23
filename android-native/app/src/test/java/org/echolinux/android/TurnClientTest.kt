@@ -85,6 +85,34 @@ class TurnClientTest {
     }
 
     @Test
+    fun keepsStunWithoutCredentialsNextToTurn() {
+        val (servers, ttl) =
+            TurnClient.parseIceServers(
+                """
+                {
+                  "ttl": 600,
+                  "iceServers": [
+                    {"urls": ["stun:turn.example:3478"]},
+                    {
+                      "urls": [
+                        "turn:turn.example:3478?transport=udp",
+                        "turn:turn.example:3478?transport=tcp"
+                      ],
+                      "username": "1798005270:d25bd74e948ec653",
+                      "credential": "secret"
+                    }
+                  ]
+                }
+                """
+                    .trimIndent()
+            )
+        assertEquals(600L, ttl)
+        assertEquals(IceServerSpec("stun:turn.example:3478"), servers[0])
+        assertEquals(2, servers[1].urls.size)
+        assertEquals("secret", servers[1].credential)
+    }
+
+    @Test
     fun fallsBackToEmptyListOnServerError() {
         MockWebServer().use { server ->
             server.start()

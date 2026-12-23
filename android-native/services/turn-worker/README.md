@@ -1,5 +1,7 @@
 # Cloudflare Realtime TURN Worker для Echo
 
+> **Не используется.** По умолчанию Echo работает через [свой TURN-сервер](../turn/README.md). Не разворачивайте Worker как есть: он выдаёт креды на срок до 24 часов без ограничений.
+
 Небольшой Cloudflare Worker выдаёт Android-клиенту короткоживущие креды Cloudflare Realtime TURN (`1 ТБ/мес` бесплатно), не зашивая API-токен в APK.
 
 ## Деплой за 4 шага

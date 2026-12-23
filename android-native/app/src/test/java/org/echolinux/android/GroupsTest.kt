@@ -260,6 +260,77 @@ class GroupsTest {
         assertEquals(2, Mls.members(d.o("state")).size)
     }
 
+    private fun linkPhone(owner: Account, admin: Account): Account {
+        val phone = mobile("Телефон")
+        val newPhone = phone.linkDevice()
+        val link = owner.linkDevice(newPhone.s("offer"))
+        phone.incoming(owner.takeEvents().single())
+        owner.confirmDevice(link, false)
+        phone.confirmDevice(newPhone, false)
+        if (owner !== admin) admin.incoming(owner.takeEvents().single())
+        val (change, welcome) = admin.takeEvents()
+        if (owner !== admin) owner.incoming(change)
+        val put = owner.deviceJobs().single()
+        val (meta, ct) = Blobs.pack(put.o("put").bytes(), obj())
+        owner.finishJob(put.s("id"), meta)
+        phone.incoming(owner.takeEvents().single())
+        val get = phone.deviceJobs().single()
+        phone.finishJob(get.s("id"), Obj(Blobs.unpack(get.o("meta"), ct).decodeToString()))
+        phone.incoming(welcome)
+        return phone
+    }
+
+    @Test
+    fun linkedDeviceTakesThePersonOutOfTheGroup() {
+        val a = mobile("Аня")
+        val b = mobile("Борис")
+        val room = a.newGroup("Дом")
+        val main = b.accept(a.createInvite(room))
+        a.takeEvents()
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().first())
+        val phone = linkPhone(b, a)
+        val linked = phone.chats.single()
+        val me = Mls.self(linked.o("state"))
+        assertNotEquals(me.s("id"), me.s("person"))
+        assertEquals(3, Mls.members(room.o("state")).size)
+        assertFalse(phone.project().chats.single().people.single { it.mine }.admin)
+
+        // Only the main device may choose which device to remove.
+        val target = Mls.self(main.o("state")).bin("key").hex()
+        phone.requestChange(linked, obj("type" to "device-remove", "target" to target))
+        val rejected = phone.takeEvents().single()
+        assertThrows(IllegalArgumentException::class.java) { a.incoming(rejected) }
+        assertTrue(a.takeEvents().isEmpty())
+        assertEquals(3, Mls.members(room.o("state")).size)
+        linked.remove("requests")
+
+        phone.leaveGroup(linked)
+        assertFalse(phone.writable(linked))
+        a.incoming(phone.takeEvents().single())
+        val removal = a.takeEvents().single()
+        b.incoming(removal)
+        phone.incoming(removal)
+        assertFalse(main.has("state"))
+        assertFalse(linked.has("state"))
+        assertEquals(1, Mls.members(room.o("state")).size)
+    }
+
+    @Test
+    fun linkedDeviceOfTheAdministratorCannotLeave() {
+        val a = mobile("Аня")
+        a.newGroup("Дом")
+        a.takeEvents()
+        val phone = linkPhone(a, a)
+        val linked = phone.chats.single()
+        assertFalse(linked.isAdmin())
+        // The screen then asks to transfer administration first.
+        assertTrue(phone.project().chats.single().people.single { it.mine }.admin)
+        assertThrows(IllegalArgumentException::class.java) { phone.leaveGroup(linked) }
+        assertTrue(phone.writable(linked))
+        assertTrue(phone.takeEvents().isEmpty())
+    }
+
     @Test
     fun invalidDeviceCredentialSignatureIsTreatedAsStandalonePerson() {
         val a = mobile("Аня")

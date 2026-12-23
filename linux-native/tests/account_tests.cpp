@@ -895,6 +895,52 @@ private slots:
         QCOMPARE(b.chat(bid).roster.leaves.size(), 2);
     }
 
+    void leaveFromLinkedDevice() {
+        auto a = user("Ada"), b = user("Bob");
+        Account other;
+        const auto room = join(a, b, "Readers");
+        const auto laptop = other.linkDevice("Laptop");
+        const auto source = b.linkDevice("Primary", other.devices[laptop].channel.offer);
+        deliver(take(b), other);
+        other.confirmDevice(laptop, true);
+        b.confirmDevice(source, true);
+        deliver(take(b), a);
+        const auto added = take(a);
+        deliver(added, b);
+        const auto key = b.devices[source].jobs.keys().first();
+        const auto archive = b.devices[source].jobs.value(key)["put"].toObject();
+        b.completeJob(source, key, attachment::pack(json(archive), {{"name", "archive"}}).info);
+        deliver(take(b), other);
+        other.completeJob(laptop, other.devices[laptop].jobs.keys().first(), archive);
+        deliver(added, other);
+        QCOMPARE(other.chats.size(), 1);
+        const auto id = other.chats.firstKey();
+        const auto self = other.chat(id).roster.self().author;
+        QVERIFY(self.key != self.person);
+        const auto &roster = a.chat(room.admin).roster;
+        QCOMPARE(roster.leaves.size(), 3);
+        QCOMPARE(roster.people().size(), 2);
+
+        // Only the main device may choose which device to remove.
+        const auto target = QString::fromLatin1(b.chat(room.member).mls->signingKey().toHex());
+        const auto request =
+            control::sign(*other.chat(id).mls, {{"type", "device-remove"}, {"target", target}});
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 control::validate(*a.chat(room.admin).mls, roster, request, false));
+
+        // Any device may leave, and takes the whole person with it. This is
+        // how somebody who lost the main device removes it from a group.
+        other.leaveGroup(id);
+        QVERIFY(!other.chat(id).canSend());
+        deliver(take(other), a);
+        const auto removal = take(a);
+        deliver(removal, b);
+        deliver(removal, other);
+        QCOMPARE(roster.leaves.size(), 1);
+        QVERIFY(!b.chat(room.member).mls);
+        QVERIFY(!other.chat(id).mls);
+    }
+
     void linkedChatNetworks() {
         auto a = user("Ada");
         Account other;

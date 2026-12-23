@@ -46,9 +46,12 @@ internal fun Account.renameGroup(c: Obj, title: String) {
 }
 
 internal fun Account.leaveGroup(c: Obj) {
-    require(writable(c) && c.optBoolean("group") && !c.isAdmin())
-    val me = Mls.self(c.o("state"))
-    require(me.s("id") == me.s("person"))
+    require(writable(c) && c.optBoolean("group"))
+    val state = c.o("state")
+    val me = Mls.self(state)
+    // Any device may ask: this is how a person removes a lost main device
+    // without help. The administrator's own device can't be removed this way.
+    require(Mls.member(state, c.getInt("admin")).s("person") != me.s("person"))
     requestChange(c, obj("type" to "leave", "target" to me.bin("key").hex()))
     c.put("left", true).put("past", obj())
     c.remove("notify")

@@ -183,16 +183,12 @@ internal fun Info(
                 }
             }
         }
-        if (
-            c.group &&
-                c.active &&
-                c.ready &&
-                (!c.blocked || c.verifyAgain) &&
-                c.people.any { it.mine && it.id == c.leaf }
-        ) {
-            if (c.admin && c.people.size > 1)
+        if (c.group && c.active && c.ready && (!c.blocked || c.verifyAgain)) {
+            // Another device of this person may be the administrator.
+            val admin = c.people.any { it.mine && it.admin }
+            if (admin && c.people.size > 1)
                 Note(stringResource(R.string.leave_group_admin_note))
-            else if (!c.admin)
+            else if (!admin)
                 Option(
                     Icons.AutoMirrored.Filled.ExitToApp,
                     stringResource(R.string.leave_group),

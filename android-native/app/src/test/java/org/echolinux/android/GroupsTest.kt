@@ -103,6 +103,128 @@ class GroupsTest {
     }
 
     @Test
+    fun deviceUnlinkedBeforeTheAdditionReadsNothing() {
+        val a = mobile("Аня")
+        val b = mobile("Борис")
+        val room = a.newGroup("Дом")
+        val main = b.accept(a.createInvite(room))
+        a.takeEvents()
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().first())
+        val phone = mobile("Телефон")
+        val newPhone = phone.linkDevice()
+        val link = b.linkDevice(newPhone.s("offer"))
+        phone.incoming(b.takeEvents().single())
+        b.confirmDevice(link, false)
+        phone.confirmDevice(newPhone, false)
+        val request = b.takeEvents().single()
+        val put = b.deviceJobs().single()
+        val (meta, ct) = Blobs.pack(put.o("put").bytes(), obj())
+        b.finishJob(put.s("id"), meta)
+        phone.incoming(b.takeEvents().single())
+        val get = phone.deviceJobs().single()
+        phone.finishJob(get.s("id"), Obj(Blobs.unpack(get.o("meta"), ct).decodeToString()))
+
+        b.unlink(link)
+        b.takeEvents() // The phone never learns that it was unlinked.
+        // The administrator may never answer, so the chat must stay usable.
+        assertTrue(b.writable(main))
+        b.send(main, "Секрет")
+        val secret = b.takeEvents().single()
+
+        a.incoming(request)
+        val (addition, welcome) = a.takeEvents()
+        phone.incoming(welcome)
+        val linked = phone.chats.single()
+        a.send(room, "После добавления")
+        assertTrue(phone.incoming(a.takeEvents().single()))
+        assertThrows(IllegalArgumentException::class.java) { phone.incoming(secret) }
+        assertEquals(listOf("После добавления"), linked.history().map { it.s("text") })
+        a.incoming(secret)
+        assertTrue(room.history().any { it.s("text") == "Секрет" })
+
+        // The addition won the race: nothing is sent until the removal.
+        b.incoming(addition)
+        assertFalse(b.writable(main))
+        a.incoming(b.takeEvents().single())
+        val removal = a.takeEvents().single()
+        b.incoming(removal)
+        phone.incoming(removal)
+        assertTrue(b.writable(main))
+        assertFalse(linked.has("state"))
+    }
+
+    @Test
+    fun fullOutboxDoesNotPreventUnlinking() {
+        val a = mobile("Аня")
+        val b = mobile("Борис")
+        val room = a.newGroup("Дом")
+        val guest = b.accept(a.createInvite(room))
+        a.takeEvents()
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().first())
+        val own = b.newGroup("Работа")
+        val link = b.linkDevice(mobile("Планшет").linkDevice().s("offer"))
+        b.takeEvents()
+        b.confirmDevice(link, false)
+        a.incoming(b.takeEvents().single { Wire.destination(it) == guest.controlTag() })
+        b.incoming(a.takeEvents().first())
+        assertEquals(3, Mls.members(guest.o("state")).size)
+        assertEquals(2, Mls.members(own.o("state")).size)
+        while (b.outbox().size < OUTBOX_LIMIT) b.queue(own, randomBytes(16).hex(), "x")
+
+        b.unlink(link)
+        assertTrue(b.devicesForNetwork().isEmpty())
+        assertEquals(1, Mls.members(own.o("state")).size)
+        assertFalse(b.writable(guest))
+        // The removal in both chats and the notice to the device itself.
+        assertEquals(OUTBOX_LIMIT + 3, b.outbox().size)
+        assertThrows(OutboxFull::class.java) { b.send(own, "Обычное сообщение") }
+
+        // A request for the new epoch replaces the outdated one.
+        a.renew(room)
+        b.incoming(a.takeEvents().single())
+        assertFalse(b.writable(guest))
+        assertEquals(OUTBOX_LIMIT + 3, b.outbox().size)
+        a.incoming(b.outbox().single { Wire.destination(it) == guest.controlTag() })
+        b.incoming(a.takeEvents().single())
+        assertTrue(b.writable(guest))
+        assertEquals(2, Mls.members(guest.o("state")).size)
+    }
+
+    @Test
+    fun unansweredRequestsDoNotPreventUnlinking() {
+        val a = mobile("Аня")
+        val b = mobile("Борис")
+        val room = a.newGroup("Дом")
+        val guest = b.accept(a.createInvite(room))
+        a.takeEvents()
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().first())
+        val link = b.linkDevice(mobile("Планшет").linkDevice().s("offer"))
+        b.takeEvents()
+        b.confirmDevice(link, false)
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().first())
+        repeat(12) {
+            val lost = b.linkDevice(mobile("Телефон").linkDevice().s("offer"))
+            b.confirmDevice(lost, false)
+            b.unlink(lost)
+        }
+        assertEquals(12, guest.a("requests").length())
+        b.takeEvents()
+        val leaving = b.candidate()
+        leaving.leaveGroup(leaving.chats.single())
+
+        b.unlink(link)
+        a.incoming(b.outbox().single { Wire.destination(it) == guest.controlTag() })
+        b.incoming(a.takeEvents().single())
+        assertTrue(b.writable(guest))
+        assertEquals(2, Mls.members(guest.o("state")).size)
+        assertEquals(0, guest.a("requests").length())
+    }
+
+    @Test
     fun expiringRecordsAndRollover() {
         val a = mobile("Аня")
         val b = mobile("Борис")

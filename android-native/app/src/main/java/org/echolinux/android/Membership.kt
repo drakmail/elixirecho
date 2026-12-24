@@ -103,11 +103,15 @@ private fun Account.publishChange(c: Obj, req: Obj) {
     body.put("sig", Mls.sign(s, signedRequest(s, body)))
     if (c.isAdmin()) applyRequest(c, body, true)
     else {
-        queue(c, c.controlTag(), Wire.seal(Mls.export(s, "ctl"), "rekey", body))
-        if (req.s("type") == "device-add") {
-            val q = data.a("queue")
-            q.getJSONObject(q.length() - 1).put("adding", req.s("key"))
-        }
+        // A full outbox must not keep a revoked device in the chat. Requests
+        // for past epochs are useless, so at most one per device is queued.
+        val removal = req.s("type") == "device-remove"
+        if (removal) unqueue(c, "removing", req.s("target"))
+        val content = Wire.seal(Mls.export(s, "ctl"), "rekey", body)
+        queue(c, c.controlTag(), content, urgent = removal)
+        val item = data.a("queue").objects().last()
+        if (removal) item.put("removing", req.s("target"))
+        if (req.s("type") == "device-add") item.put("adding", req.s("key"))
     }
 }
 
@@ -115,7 +119,12 @@ internal fun Account.requestChange(c: Obj, req: Obj) {
     require(active(c) && c.has("state"))
     if (!c.isAdmin() && req.s("type") in listOf("device-remove", "device-add", "leave")) {
         val pending = c.optJSONArray("requests") ?: arr().also { c.put("requests", it) }
-        require(pending.length() < 12)
+        // Removals of devices that were never added wait for the next epoch.
+        // They must not prevent other removals or leaving the group.
+        require(
+            req.s("type") == "device-remove" ||
+                pending.objects().count { it.s("type") != "device-remove" } < 12
+        )
         pending.put(req.put("at", now()))
     }
     publishChange(c, req)
@@ -346,11 +355,12 @@ private fun Account.applyRequest(c: Obj, r: Obj, local: Boolean, rejoinSender: I
         }
         else -> error("Invalid membership request")
     }
-    if (data.a("queue").length() + (if (added.isNotEmpty()) 2 else 1) > OUTBOX_LIMIT)
+    val urgent = local && r.s("type") == "device-remove"
+    if (!urgent && data.a("queue").length() + (if (added.isNotEmpty()) 2 else 1) > OUTBOX_LIMIT)
         throw OutboxFull()
     val change = Mls.commit(s, added, remove)
     Mls.install(c, change)
-    queue(c, c.s("tag"), change.s("body"))
+    queue(c, c.s("tag"), change.s("body"), urgent = urgent)
     if (added.isNotEmpty()) {
         val w = change.s("welcome")
         val reply =

@@ -53,9 +53,14 @@ private fun Obj.welcomeKey(incoming: Boolean) =
 
 internal fun Obj.linkCode() = Wire.number(Wire.derive(bin("key"), "link/code", 4), 2)
 
-private fun Account.sendDevice(d: Obj, body: Obj, pub: ByteArray? = null) {
+private fun Account.sendDevice(
+    d: Obj,
+    body: Obj,
+    pub: ByteArray? = null,
+    urgent: Boolean = false,
+) {
     val envelope = obj("b" to Wire.seal(d.bin("key"), "link", body), "e" to pub?.url64())
-    queue(d, d.linkTag(false), envelope.toString())
+    queue(d, d.linkTag(false), envelope.toString(), urgent = urgent)
 }
 
 internal fun isDeviceLink(link: String): Boolean =
@@ -386,20 +391,17 @@ internal fun Account.unlink(d: Obj, inform: Boolean = true) {
                 requests.remove(i)
                 pending = true
             }
-        val queue = data.a("queue")
-        for (i in queue.length() - 1 downTo 0) {
-            val item = queue.getJSONObject(i)
-            if (item.s("chat") == c.s("id") && item.s("adding") == key) queue.remove(i)
-        }
+        unqueue(c, "adding", key)
         if (Mls.members(c.o("state")).any { it.bin("key").hex() == key }) {
             if (!c.isAdmin()) c.put("revoking", true)
             requestChange(c, obj("type" to "device-remove", "target" to key))
         } else if (pending) {
             // An administrator may already have seen the request. On the
             // next epoch revoke the device if the addition won the race.
+            // Until then it can't read this chat, so sending stays allowed.
             requests!!.put(obj("type" to "device-remove", "target" to key, "at" to now()))
         }
     }
-    if (inform && d.has("key")) sendDevice(d, obj("t" to "unlinked"))
+    if (inform && d.has("key")) sendDevice(d, obj("t" to "unlinked"), urgent = true)
     data.a("devices").remove(data.a("devices").objects().indexOf(d))
 }

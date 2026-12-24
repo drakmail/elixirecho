@@ -114,9 +114,10 @@ internal class Account(
         content: String,
         ttl: Int = Wire.MONTH,
         mark: String = "",
+        urgent: Boolean = false,
     ): String {
         require(active(c))
-        if (data.a("queue").length() >= OUTBOX_LIMIT) throw OutboxFull()
+        if (!urgent && data.a("queue").length() >= OUTBOX_LIMIT) throw OutboxFull()
         val e = Wire.packet(tag, content, ttl, c.mark(mark))
         if (mark == LOUD) spokeAt = now()
         data
@@ -132,6 +133,15 @@ internal class Account(
             )
         data.a("seen").bounded(e.s("id"), 3000)
         return e.s("id")
+    }
+
+    // Local request metadata lets us withdraw a packet before it is published.
+    fun unqueue(c: Obj, field: String, key: String) {
+        val q = data.a("queue")
+        for (i in q.length() - 1 downTo 0) {
+            val item = q.getJSONObject(i)
+            if (item.s("chat") == c.s("id") && item.s(field) == key) q.remove(i)
+        }
     }
 
     fun outbox() =

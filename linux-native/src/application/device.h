@@ -14,6 +14,7 @@ struct Device {
     QJsonArray buffered;
     QJsonArray welcomes;
     QJsonArray contacts;
+    QJsonArray received; // hashes of archives and contact lists, against replays
 
     QJsonObject view(const QString &id) const;
     QJsonObject serialize() const;

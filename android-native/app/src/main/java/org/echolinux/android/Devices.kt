@@ -10,6 +10,12 @@ import java.security.spec.ECPublicKeySpec
 import java.security.spec.PKCS8EncodedKeySpec
 import javax.crypto.KeyAgreement
 
+// Welcomes that wait for the archive with their keys, for each linked device.
+internal const val WELCOME_LIMIT = 100
+internal const val WELCOME_BYTES = 6 * 1024 * 1024
+
+private const val ARCHIVE_LIMIT = 1000
+
 internal object P256 {
     fun generate() =
         KeyPairGenerator.getInstance("EC")
@@ -112,7 +118,6 @@ internal fun Account.confirmDevice(d: Obj, history: Boolean) {
     d.put("confirmed", true).put("history", history)
     if (d.optBoolean("new") && chats.isEmpty()) profile(d.s("name"), net)
     shareChats(d)
-    matchWelcomes(d)
 }
 
 private fun Account.archive(c: Obj, kp: Obj, history: Boolean): Obj {
@@ -228,6 +233,11 @@ private fun Account.deviceMessage(d: Obj, content: String) {
         "share" -> {
             require(Blobs.valid(body.o("a")) && data.a("jobs").length() < 60)
             require(!body.has("net") || body.s("net") == net)
+            // Anyone can publish the same envelope again under a new event ID.
+            val received = d.optJSONArray("received") ?: arr().also { d.put("received", it) }
+            val hash = body.o("a").s("x")
+            require(hash !in received.strings())
+            received.bounded(hash, ARCHIVE_LIMIT)
             data
                 .a("jobs")
                 .put(obj("id" to id(), "device" to d.s("id"), "net" to net, "meta" to body.o("a")))
@@ -238,10 +248,7 @@ private fun Account.deviceMessage(d: Obj, content: String) {
 internal fun Account.devicePacket(tag: String, content: String): Boolean {
     for (d in devicesForNetwork()) {
         when (tag) {
-            d.linkTag(true, true) -> {
-                d.a("welcomes").bounded(content, 100)
-                matchWelcomes(d)
-            }
+            d.linkTag(true, true) -> return receiveWelcome(d, content)
             d.linkTag(true) -> deviceMessage(d, content)
             else -> continue
         }
@@ -288,85 +295,111 @@ internal fun Account.finishJob(jobId: String, result: Obj) {
     data.a("jobs").remove(data.a("jobs").objects().indexOf(job))
 }
 
+private fun Obj.openWelcome(content: String) =
+    Wire.open(welcomeKey(true), "device-welcome", content)
+
+// All members of the chats shared with this device can read the key of its
+// Welcomes. Never let a new packet replace an older one. The caller does not
+// mark a refused event as seen, so relays deliver it again after the next
+// subscription. By then its archive is usually here and it needs no space.
+private fun Account.receiveWelcome(d: Obj, content: String): Boolean {
+    if (!d.optBoolean("confirmed")) return false
+    if (joinWelcome(d, d.openWelcome(content))) return true
+    val waiting = d.a("welcomes").strings()
+    if (
+        content in waiting ||
+            waiting.size >= WELCOME_LIMIT ||
+            waiting.sumOf { it.length } + content.length > WELCOME_BYTES
+    )
+        return false
+    d.a("welcomes").put(content)
+    return true
+}
+
 private fun Account.matchWelcomes(d: Obj) {
-    if (!d.optBoolean("confirmed")) return
     val waiting = d.a("welcomes")
-    val pending = d.a("pending")
     for (i in waiting.length() - 1 downTo 0) {
-        val b = runCatching {
-            Wire.open(d.welcomeKey(true), "device-welcome", waiting.getString(i))
-        }
-            .getOrElse { null }
-        if (b == null) {
-            waiting.remove(i)
-            continue
-        }
-        for (j in pending.length() - 1 downTo 0) {
-            val entry = pending.getJSONObject(j)
-            val joined =
-                runCatching {
-                    val kp = entry.bin("kp")
-                    val keys =
-                        obj(
-                            "kp" to (byteArrayOf(0, 1, 0, 5) + kp).b64(),
-                            "secret" to entry.s("priv"),
-                            "suite" to ((kp[2].toInt() and 255) * 256 + (kp[3].toInt() and 255)),
-                        )
-                    val result =
-                        controlJoin(keys, entry.s("groupId"), entry.s("creator").fromHex().b64(), b)
-                    Mls.roster(result.state, result.admin)
-                    require(Mls.self(result.state).let { it.s("id") != it.s("person") })
-                    result
-                }
-                    .getOrNull() ?: continue
-            val (next, admin, followed) = joined
-            waiting.remove(i)
-            pending.remove(j)
-            if (chats.any { it.s("tag") == entry.s("tag") }) break
-            val c = newChat(entry.s("name").clean(60), entry.s("kind") == "group")
-            c.put("tag", entry.s("tag")).put("via", d.s("id"))
-            Mls.install(c, next, admin)
-            val keyHexLen = 2 * Mls.self(c.o("state")).bin("key").size
-            for (cert in entry.optJSONArray("certs")?.objects().orEmpty()) {
-                if (cert.s("k").isHex(keyHexLen) && cert.s("s").length < 8000) {
-                    c.a("certs").appendCert(cert)
-                }
-            }
-            for (cert in followed) c.a("certs").appendCert(cert)
-            if (entry.optBoolean("verified") && entry.s("code") == next.s("number"))
-                c.put("verified", true)
-            val byId = Mls.members(c.o("state")).associateBy { it.s("id") }
-            val myPerson = Mls.self(c.o("state")).s("person")
-            val imported = mutableSetOf<String>()
-            for (m in entry.optJSONArray("messages")?.objects().orEmpty().takeLast(10000)) {
-                if (m.has("eph") || m.has("kind") || m.optBoolean("deleted") || m.has("inv"))
-                    continue
-                val uid = m.s("uid")
-                if (runCatching { ref(uid) }.isFailure || !imported.add(uid)) continue
-                val key = uid.substringBefore(':')
-                val mine = m.s("from") == "me"
-                val person = byId[key]?.s("person") ?: if (mine) myPerson else key
-                val item =
+        val body = runCatching { d.openWelcome(waiting.getString(i)) }.getOrNull()
+        if (body == null || joinWelcome(d, body)) waiting.remove(i)
+    }
+}
+
+/** Opens the chat of this Welcome. Returns false if its archive has not arrived yet. */
+private fun Account.joinWelcome(d: Obj, welcome: Obj): Boolean {
+    val pending = d.a("pending")
+    for (j in pending.length() - 1 downTo 0) {
+        val entry = pending.getJSONObject(j)
+        val joined =
+            runCatching {
+                val kp = entry.bin("kp")
+                val keys =
                     obj(
-                        "id" to uid.substringAfter(':'),
-                        "uid" to uid,
-                        "mine" to mine,
-                        "person" to person,
-                        "sender" to m.s("sender").clean(),
-                        "text" to m.s("text").take(10000),
-                        "ts" to m.optLong("ts"),
-                        "reply" to
-                            m.optJSONObject("re")?.asUid()?.takeIf {
-                                runCatching { ref(it) }.isSuccess
-                            },
+                        "kp" to (byteArrayOf(0, 1, 0, 5) + kp).b64(),
+                        "secret" to entry.s("priv"),
+                        "suite" to ((kp[2].toInt() and 255) * 256 + (kp[3].toInt() and 255)),
                     )
-                m.optJSONObject("file")?.takeIf(Blobs::valid)?.let {
-                    item.put("file", Blobs.attachment(it))
-                }
-                appendLine(c, item)
+                val result =
+                    controlJoin(
+                        keys,
+                        entry.s("groupId"),
+                        entry.s("creator").fromHex().b64(),
+                        welcome,
+                    )
+                Mls.roster(result.state, result.admin)
+                require(Mls.self(result.state).let { it.s("id") != it.s("person") })
+                result
             }
-            break
+                .getOrNull() ?: continue
+        pending.remove(j)
+        if (chats.none { it.s("tag") == entry.s("tag") }) restoreChat(d, entry, joined)
+        return true
+    }
+    return false
+}
+
+private fun Account.restoreChat(d: Obj, entry: Obj, joined: ControlJoin) {
+    val (next, admin, followed) = joined
+    val c = newChat(entry.s("name").clean(60), entry.s("kind") == "group")
+    c.put("tag", entry.s("tag")).put("via", d.s("id"))
+    Mls.install(c, next, admin)
+    val keyHexLen = 2 * Mls.self(c.o("state")).bin("key").size
+    for (cert in entry.optJSONArray("certs")?.objects().orEmpty()) {
+        if (cert.s("k").isHex(keyHexLen) && cert.s("s").length < 8000) {
+            c.a("certs").appendCert(cert)
         }
+    }
+    for (cert in followed) c.a("certs").appendCert(cert)
+    if (entry.optBoolean("verified") && entry.s("code") == next.s("number"))
+        c.put("verified", true)
+    val byId = Mls.members(c.o("state")).associateBy { it.s("id") }
+    val myPerson = Mls.self(c.o("state")).s("person")
+    val imported = mutableSetOf<String>()
+    for (m in entry.optJSONArray("messages")?.objects().orEmpty().takeLast(10000)) {
+        if (m.has("eph") || m.has("kind") || m.optBoolean("deleted") || m.has("inv"))
+            continue
+        val uid = m.s("uid")
+        if (runCatching { ref(uid) }.isFailure || !imported.add(uid)) continue
+        val key = uid.substringBefore(':')
+        val mine = m.s("from") == "me"
+        val person = byId[key]?.s("person") ?: if (mine) myPerson else key
+        val item =
+            obj(
+                "id" to uid.substringAfter(':'),
+                "uid" to uid,
+                "mine" to mine,
+                "person" to person,
+                "sender" to m.s("sender").clean(),
+                "text" to m.s("text").take(10000),
+                "ts" to m.optLong("ts"),
+                "reply" to
+                    m.optJSONObject("re")?.asUid()?.takeIf {
+                        runCatching { ref(it) }.isSuccess
+                    },
+            )
+        m.optJSONObject("file")?.takeIf(Blobs::valid)?.let {
+            item.put("file", Blobs.attachment(it))
+        }
+        appendLine(c, item)
     }
 }
 

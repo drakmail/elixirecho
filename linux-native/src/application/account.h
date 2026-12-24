@@ -160,6 +160,8 @@ private:
     Device &device(const QString &id);
     bool shareConversations(Device &device);
     bool devicePacket(const QString &tag, const QByteArray &content);
+    bool receiveWelcome(const QString &id, const QByteArray &content);
+    bool joinWelcome(const QString &id, const QJsonObject &body);
     void tryWelcomes(const QString &id);
     Conversation &newChat(const QString &title, bool group);
     void activate(Conversation &chat, MlsGroup group, const QString &tag, quint32 admin = 0);

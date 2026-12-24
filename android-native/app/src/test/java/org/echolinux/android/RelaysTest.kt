@@ -11,6 +11,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RelaysTest {
+    // Linking a device depends on this: its Welcomes are requested only after confirmation.
+    @Test
+    fun aNewTagReturnsEventsStoredEarlier() {
+        val todo = LinkedBlockingQueue<() -> Unit>()
+        val (old, new) = List(2) { id() + id() }
+        val time = now() / 1000 - 3 * 86400
+        val stored =
+            listOf(old, new).map {
+                obj("tags" to arr(arr("h", it)), "content" to it, "created_at" to time)
+            }
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val msg = Arr(text)
+                            if (msg.optString(0) != "REQ") return
+                            val filter = msg.getJSONObject(2)
+                            for (e in stored) {
+                                if (e.s("content") !in filter.a("#h").strings()) continue
+                                if (e.getLong("created_at") < filter.getLong("since")) continue
+                                webSocket.send(arr("EVENT", msg.getString(1), e).toString())
+                            }
+                            webSocket.send(arr("EOSE", msg.getString(1)).toString())
+                        }
+                    }
+                )
+                .build()
+        )
+        server.start()
+        val received = mutableListOf<String>()
+        val client = httpClient()
+        val relays =
+            Relays(
+                { todo.add(it) },
+                { received.add(it.s("content")) },
+                {},
+                listOf(server.url("/").toString().replace("http:", "ws:")),
+            )
+        try {
+            for (tags in listOf(setOf(old), setOf(old, new))) {
+                relays.sync(client, tags, emptyList())
+                val start = now()
+                while (!relays.caughtUpOnce && now() - start < 8000) todo
+                    .poll(100, TimeUnit.MILLISECONDS)
+                    ?.invoke()
+            }
+            assertEquals(listOf(old, old, new), received)
+        } finally {
+            relays.stop()
+            server.close()
+        }
+    }
+
     @Test
     fun backfillOverlapsBusySecondWithoutClosingLiveSubscription() {
         val todo = LinkedBlockingQueue<() -> Unit>()

@@ -7,31 +7,34 @@
 
 namespace echo {
 namespace {
-void appendBounded(QJsonArray &list, const QByteArray &content, int count) {
-    if (content.size() > attachment::MaxEventBytes)
-        return;
-    list.append(QString::fromLatin1(content));
-    qsizetype bytes = 0;
-    for (qsizetype i = list.size() - 1; i >= 0; --i) {
-        bytes += list.at(i).toString().size();
-        if (bytes > 2 * attachment::MaxBytes || list.size() - i > count) {
-            for (; i >= 0; --i)
-                list.removeFirst();
-            break;
-        }
-    }
-}
+// Welcomes that wait for the archive with their keys, for each linked device.
+// Same limits as on Android.
+constexpr int WelcomeLimit = 100;
+constexpr qsizetype WelcomeBytes = 6 * 1024 * 1024;
+constexpr int ArchiveLimit = 1000;
 
-void holdDownload(Device &d, const QJsonObject &body, bool viaTor) {
+// Anyone who sees the relay traffic can send packets before the hello. Archives
+// themselves are uploaded separately, so an honest packet here is short.
+constexpr int EarlyLimit = 50;
+constexpr qsizetype EarlyBytes = 16 * 1024;
+
+bool holdDownload(Device &d, const QJsonObject &body, bool viaTor) {
     const auto type = body["t"].toString();
     if ((type != "share" && type != "book") || d.jobs.size() >= 100)
-        return;
+        return false;
     const auto meta = body["a"].toObject();
     if (!attachment::valid(meta) || !validOptionalNetwork(body["net"]))
-        return;
+        return false;
+    // Anyone can publish the same envelope again under a new event ID.
+    if (d.received.contains(meta["x"]))
+        return false;
+    d.received.append(meta["x"]);
+    if (d.received.size() > ArchiveLimit)
+        d.received.removeFirst();
     // Older peers only supply the network inside the encrypted archive.
     const auto net = body.value("net").toString(networkName(viaTor));
     d.jobs.insert(Account::randomId(), QJsonObject{{"type", type}, {"meta", meta}, {"net", net}});
+    return true;
 }
 
 QString first(const QJsonValue &v, int limit) {
@@ -65,7 +68,8 @@ QJsonObject Device::serialize() const {
             {"pending", pending},
             {"buffered", buffered},
             {"welcomes", welcomes},
-            {"contacts", contacts}};
+            {"contacts", contacts},
+            {"received", received}};
 }
 
 Device Device::load(const QJsonObject &o) {
@@ -78,7 +82,8 @@ Device Device::load(const QJsonObject &o) {
             o["pending"].toObject(),
             o["buffered"].toArray(),
             o["welcomes"].toArray(),
-            o["contacts"].toArray()};
+            o["contacts"].toArray(),
+            o["received"].toArray()};
 }
 
 Device &Account::device(const QString &id) {
@@ -205,16 +210,17 @@ void Account::shareContacts(const QString &id) {
 bool Account::devicePacket(const QString &tag, const QByteArray &content) {
     for (const auto &id : devices.keys()) {
         auto &d = device(id);
-        if (d.channel.tag(true, true) == tag) {
-            appendBounded(d.welcomes, content, 100);
-            tryWelcomes(id);
-            return true;
-        }
+        if (d.channel.tag(true, true) == tag)
+            return receiveWelcome(id, content);
         if (d.channel.tag(true) != tag)
             continue;
         const auto body = d.channel.open(content);
         if (body.isEmpty()) {
-            appendBounded(d.buffered, content, 50);
+            if (content.size() > EarlyBytes)
+                return false;
+            d.buffered.append(QString::fromLatin1(content));
+            if (d.buffered.size() > EarlyLimit)
+                d.buffered.removeFirst();
         } else if (body["t"] == "hello") {
             const auto held = std::exchange(d.buffered, {});
             for (const auto envelope : held) {
@@ -226,11 +232,31 @@ bool Account::devicePacket(const QString &tag, const QByteArray &content) {
         } else if (body["t"] == "unlinked") {
             unlinkDevice(id, false);
         } else {
-            holdDownload(d, body, usesTor());
+            return holdDownload(d, body, usesTor());
         }
         return true;
     }
     return false;
+}
+
+// All members of the chats shared with this device can read the key of its
+// Welcomes. Never let a new packet replace an older one. The caller does not
+// remember a refused event, so relays deliver it again after the next
+// subscription. By then its archive is usually here and it needs no space.
+bool Account::receiveWelcome(const QString &id, const QByteArray &content) {
+    auto &d = device(id);
+    if (!d.confirmed)
+        return false;
+    if (joinWelcome(id, crypto::unseal(d.channel.welcomeKey(true), "device-welcome", content)))
+        return true;
+    const auto packet = QString::fromLatin1(content);
+    auto bytes = packet.size();
+    for (const auto item : std::as_const(d.welcomes))
+        bytes += item.toString().size();
+    if (d.welcomes.contains(packet) || d.welcomes.size() >= WelcomeLimit || bytes > WelcomeBytes)
+        return false;
+    d.welcomes.append(packet);
+    return true;
 }
 
 void Account::completeJob(const QString &id, const QString &jobId, const QJsonObject &result) {
@@ -280,8 +306,6 @@ void Account::completeJob(const QString &id, const QString &jobId, const QJsonOb
 
 void Account::tryWelcomes(const QString &id) {
     auto &d = device(id);
-    if (!d.confirmed || d.pending.isEmpty())
-        return;
     QJsonArray waiting;
     for (const auto item : std::as_const(d.welcomes)) {
         QJsonObject body;
@@ -290,45 +314,48 @@ void Account::tryWelcomes(const QString &id) {
         } catch (const std::exception &) {
             continue;
         }
-        bool matched = false;
-        for (const auto &gid : d.pending.keys()) {
-            const auto e = d.pending.value(gid).toObject();
-            std::optional<control::Joined> next;
-            try {
-                const auto kp = Identity::fromDevice(from64(e["kp"]), from64(e["priv"]));
-                const auto creator = QByteArray::fromHex(e["creator"].toString().toLatin1());
-                next = control::join(kp, QByteArray::fromHex(gid.toLatin1()), creator, body);
-                const auto list = Roster::read(next->state, next->admin);
-                if (list.self().author.key == list.self().author.person)
-                    continue;
-            } catch (const std::exception &) {
-                continue;
-            }
-            matched = true;
-            d.pending.remove(gid);
-            const auto tag = e["tag"].toString();
-            if (std::any_of(chats.cbegin(), chats.cend(),
-                            [&](const Conversation &c) { return c.tag == tag; }))
-                break;
-            auto &c = newChat(e["name"].toString(), e["kind"] == "group");
-            c.viaTor = e["net"] == "tor";
-            c.prefs["viaLink"] = id;
-            activate(c, std::move(next->state), tag, next->admin);
-            for (const auto cert : e["certs"].toArray()) {
-                const auto obj = cert.toObject();
-                if (isHex(obj["k"].toString(), 2 * c.mls->signingKey().size()) &&
-                    obj["s"].toString().size() < 8000)
-                    control::appendCertificate(c.adminCerts, obj);
-            }
-            for (const auto cert : std::as_const(next->followed))
-                control::appendCertificate(c.adminCerts, cert.toObject());
-            restoreArchive(c, e, now());
-            break;
-        }
-        if (!matched)
+        if (!joinWelcome(id, body))
             waiting.append(item);
     }
     d.welcomes = waiting;
+}
+
+// Opens the chat of this Welcome. Returns false if its archive has not arrived yet.
+bool Account::joinWelcome(const QString &id, const QJsonObject &body) {
+    auto &d = device(id);
+    for (const auto &gid : d.pending.keys()) {
+        const auto e = d.pending.value(gid).toObject();
+        std::optional<control::Joined> next;
+        try {
+            const auto kp = Identity::fromDevice(from64(e["kp"]), from64(e["priv"]));
+            const auto creator = QByteArray::fromHex(e["creator"].toString().toLatin1());
+            next = control::join(kp, QByteArray::fromHex(gid.toLatin1()), creator, body);
+            const auto list = Roster::read(next->state, next->admin);
+            if (list.self().author.key == list.self().author.person)
+                continue;
+        } catch (const std::exception &) {
+            continue;
+        }
+        d.pending.remove(gid);
+        const auto tag = e["tag"].toString();
+        if (std::any_of(chats.cbegin(), chats.cend(), [&](const Conversation &c) { return c.tag == tag; }))
+            return true;
+        auto &c = newChat(e["name"].toString(), e["kind"] == "group");
+        c.viaTor = e["net"] == "tor";
+        c.prefs["viaLink"] = id;
+        activate(c, std::move(next->state), tag, next->admin);
+        for (const auto cert : e["certs"].toArray()) {
+            const auto obj = cert.toObject();
+            if (isHex(obj["k"].toString(), 2 * c.mls->signingKey().size()) &&
+                obj["s"].toString().size() < 8000)
+                control::appendCertificate(c.adminCerts, obj);
+        }
+        for (const auto cert : std::as_const(next->followed))
+            control::appendCertificate(c.adminCerts, cert.toObject());
+        restoreArchive(c, e, now());
+        return true;
+    }
+    return false;
 }
 
 void Account::unlinkDevice(const QString &id, bool inform) {

@@ -849,7 +849,10 @@ private slots:
             deliver(packets, a);
         } else
             deliver(packets, b);
-        deliver(packets, other);
+        // Relays keep the Welcome until this device is confirmed.
+        const auto welcomes = packets;
+        deliver(welcomes, other);
+        QVERIFY(other.devices[oid].welcomes.isEmpty());
         QCOMPARE(a.chat(aid).roster.leaves.size(), 3);
         QCOMPARE(a.chat(aid).roster.people().size(), 2);
         QCOMPARE(a.chat(aid).roster.safetyNumber, code);
@@ -869,6 +872,8 @@ private slots:
         QVERIFY(other.name.isEmpty());
         other.confirmDevice(oid, true);
         QCOMPARE(other.name, a.name);
+        deliver(welcomes, other);
+        QCOMPARE(other.devices[oid].welcomes.size(), 1);
         const auto clear = attachment::unpack(encrypted.info, encrypted.data);
         other.completeJob(oid, job, QJsonDocument::fromJson(clear).object());
         restart(other);
@@ -893,6 +898,147 @@ private slots:
         QVERIFY(!other.chat(id).canSend());
         QCOMPARE(a.chat(aid).roster.leaves.size(), 2);
         QCOMPARE(b.chat(bid).roster.leaves.size(), 2);
+    }
+
+    // Every member of a chat can read the key of the Welcomes for a new device.
+    void linkedDeviceFlood_data() {
+        QTest::addColumn<bool>("early");
+        QTest::newRow("before the Welcome") << true;
+        QTest::newRow("after the Welcome") << false;
+    }
+
+    void linkedDeviceFlood() {
+        QFETCH(bool, early);
+        auto a = user("Ada"), b = user("Bob");
+        Account other;
+        const auto room = join(a, b, "Readers");
+        const auto laptop = other.linkDevice("Laptop");
+        const auto source = b.linkDevice("Primary", other.devices[laptop].channel.offer);
+        deliver(take(b), other);
+        b.confirmDevice(source, true);
+        deliver(take(b), a);
+        const auto added = take(a);
+        const auto &waiting = other.devices[laptop].welcomes;
+        const auto tag = other.devices[laptop].channel.tag(true, true);
+        const auto key = b.devices[source].channel.welcomeKey(false);
+        const auto send = [&](const QByteArray &body) {
+            if (body.size() > attachment::InlineLimit)
+                return other.incoming(nostr::packet(tag, "~blob {}"), body);
+            return other.incoming(nostr::packet(tag, body));
+        };
+        const auto junk = [&](int size) {
+            return crypto::seal(key, "device-welcome", {{"x", QString(size, 'x')}});
+        };
+        const auto bytes = [&] {
+            qsizetype total = 0;
+            for (const auto item : waiting)
+                total += item.toString().size();
+            return total;
+        };
+        QVERIFY(!other.subscriptions().contains(tag));
+        QVERIFY(!send(junk(40)));
+        QVERIFY(waiting.isEmpty());
+
+        other.confirmDevice(laptop, true);
+        QVERIFY(other.subscriptions().contains(tag));
+        if (!early) {
+            deliver(added, other);
+            QCOMPARE(waiting.size(), 1);
+        }
+        const auto kept = waiting;
+        // Without the key nobody can take any space, even with a copy.
+        QVERIFY_THROWS_EXCEPTION(std::exception, send(crypto::random(500).toBase64()));
+        for (const auto item : kept)
+            QVERIFY(!send(item.toString().toLatin1()));
+        QCOMPARE(waiting, kept);
+        for (int size : {1500000, 70000, 40})
+            for (int i = 0; send(junk(size)); ++i)
+                QVERIFY(i < 100);
+        QCOMPARE(waiting.size(), 100);
+        QVERIFY(bytes() > 5 * 1024 * 1024 && bytes() <= 6 * 1024 * 1024);
+        if (early) {
+            deliver(added, other);
+            for (const auto event : added)
+                QVERIFY(!other.known(event.toObject()["id"].toString()));
+        } else {
+            QCOMPARE(waiting.first(), kept.first());
+        }
+
+        const auto job = b.devices[source].jobs.keys().first();
+        const auto archive = b.devices[source].jobs.value(job)["put"].toObject();
+        b.completeJob(source, job, attachment::pack(json(archive), {{"name", "archive"}}).info);
+        deliver(take(b), other);
+        other.completeJob(laptop, other.devices[laptop].jobs.keys().first(), archive);
+        QCOMPARE(other.chats.size(), early ? 0 : 1);
+        // The next subscription returns every packet that was refused.
+        deliver(added, other);
+        QCOMPARE(other.chats.size(), 1);
+        QCOMPARE(other.chats.first().roster.safetyNumber, a.chat(room.admin).roster.safetyNumber);
+    }
+
+    // Anyone can publish an old envelope again under a new event ID.
+    void linkedDeviceReplay() {
+        auto a = user("Ada");
+        Account other;
+        a.createGroup("Garden", {});
+        const auto laptop = other.linkDevice("Laptop");
+        const auto source = a.linkDevice("Primary", other.devices[laptop].channel.offer);
+        deliver(take(a), other);
+        other.confirmDevice(laptop, true);
+        a.confirmDevice(source, true);
+        QJsonArray sent;
+        const auto replay = [&] {
+            for (const auto event : std::as_const(sent)) {
+                const auto e = event.toObject();
+                QVERIFY(!other.incoming(
+                    nostr::packet(nostr::destination(e), e["content"].toString().toLatin1())));
+            }
+        };
+        const auto transfer = [&] {
+            const auto key = a.devices[source].jobs.keys().first();
+            const auto data = a.devices[source].jobs.value(key)["put"].toObject();
+            a.completeJob(source, key, attachment::pack(json(data), {{"name", "archive"}}).info);
+            const auto events = take(a);
+            deliver(events, other);
+            for (const auto event : events)
+                if (nostr::destination(event.toObject()) == other.devices[laptop].channel.tag(true))
+                    sent.append(event);
+            QCOMPARE(other.devices[laptop].jobs.size(), 1);
+            replay();
+            QCOMPARE(other.devices[laptop].jobs.size(), 1);
+            other.completeJob(laptop, other.devices[laptop].jobs.keys().first(), data);
+            restart(other);
+        };
+        transfer();
+        for (const auto &name : {"Eve", "Zoe"}) {
+            a.contacts = {QJsonObject{{"id", name}, {"name", name}, {"phone", "+1555"}, {"email", ""}}};
+            a.shareContacts(source);
+            transfer();
+            QCOMPARE(other.devices[laptop].contacts.size(), 1);
+        }
+        QCOMPARE(sent.size(), 3);
+        replay();
+        QVERIFY(other.devices[laptop].jobs.isEmpty());
+        QCOMPARE(other.devices[laptop].contacts.first()["name"].toString(), "Zoe");
+    }
+
+    void earlyLinkPackets() {
+        auto a = user("Ada");
+        Account other;
+        const auto laptop = other.linkDevice("Laptop");
+        const auto &channel = other.devices[laptop].channel;
+        const auto send = [&](int size) {
+            const QJsonObject body{{"b", QString(size, 'A')}};
+            return other.incoming(nostr::packet(channel.tag(true), json(body)));
+        };
+        QVERIFY(!send(20000));
+        for (int i = 0; i < 60; ++i)
+            QVERIFY(send(1000));
+        QCOMPARE(other.devices[laptop].buffered.size(), 50);
+        a.linkDevice("Primary", channel.offer);
+        deliver(take(a), other);
+        QVERIFY(other.devices[laptop].buffered.isEmpty());
+        QVERIFY(!channel.code().isEmpty());
     }
 
     void leaveFromLinkedDevice() {

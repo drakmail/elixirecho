@@ -233,6 +233,8 @@ class InteropTest {
             }
             assertTrue(phone.deviceJobs().isEmpty())
             phone.confirmDevice(device, true)
+            // The new subscription returns the Welcome sent before confirmation.
+            for (e in sync.events()) if (Wire.destination(e) in phone.subscriptions()) phone.incoming(e)
             val job = phone.deviceJobs().single()
             val archive = Obj(Blobs.unpack(job.o("meta"), sync.bin("cipher")).decodeToString())
             phone.finishJob(job.s("id"), archive)

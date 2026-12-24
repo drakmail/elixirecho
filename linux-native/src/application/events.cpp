@@ -96,8 +96,13 @@ void Account::acknowledge(const QString &eventId) {
 
 QStringList Account::subscriptions() const {
     QStringList tags;
-    for (const auto &d : devices)
-        tags << d.channel.tag(true) << d.channel.tag(true, true);
+    for (const auto &d : devices) {
+        tags.append(d.channel.tag(true));
+        // Relays store Welcomes. The subscription changes on confirmation, and
+        // that request also returns the ones sent before it.
+        if (d.confirmed)
+            tags.append(d.channel.tag(true, true));
+    }
     if (preview && preview->viaTor == usesTor())
         tags.append(crypto::tag(preview->invite.secret, "hello"));
     for (const auto &o : offers) {

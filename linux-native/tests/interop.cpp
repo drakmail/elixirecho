@@ -331,6 +331,7 @@ private slots:
         deliver(bundle, laptop);
         QCOMPARE(laptop.devices[id].channel.code(), bundle["linkCode"].toString());
         laptop.confirmDevice(id, false);
+        deliver(bundle, laptop); // the new subscription returns the Welcome
         const auto jobs = laptop.devices[id].jobs;
         QCOMPARE(jobs.size(), 1);
         const auto job = jobs.keys().first();
@@ -399,6 +400,7 @@ private slots:
             deliver(result, a);
             QCOMPARE(a.devices[id].channel.code(), result["linkCode"].toString());
             a.confirmDevice(id, false);
+            deliver(result, a); // the new subscription returns the Welcome
             const auto jobs = a.devices[id].jobs;
             QCOMPARE(jobs.size(), 1);
             const auto key = jobs.keys().first();

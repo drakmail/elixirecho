@@ -272,7 +272,9 @@ internal class Account(
         }
         for (device in devicesForNetwork()) {
             add(device.linkTag(true))
-            add(device.linkTag(true, true))
+            // Relays store Welcomes. The subscription changes on confirmation,
+            // and that request also returns the ones sent before it.
+            if (device.optBoolean("confirmed")) add(device.linkTag(true, true))
         }
     }
 

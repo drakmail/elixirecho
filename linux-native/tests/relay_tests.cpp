@@ -11,6 +11,39 @@ class RelayTest : public QObject {
     Q_OBJECT
 private slots:
 
+    // Linking a device depends on this: its Welcomes are requested only after
+    // confirmation.
+    void newTagReturnsEventsStoredEarlier() {
+        const QString old(32, 'a'), added(32, 'b');
+        const auto time = QDateTime::currentSecsSinceEpoch() - 3 * 86400;
+        QWebSocketServer server("relay", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QWebSocketServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            socket->setParent(&server);
+            connect(socket, &QWebSocket::textMessageReceived, socket, [&, socket](const QString &text) {
+                const auto message = QJsonDocument::fromJson(text.toUtf8()).array();
+                const auto filter = message.at(2);
+                if (message.at(0) != "REQ" || filter["since"].toInteger() > time)
+                    return;
+                for (const auto tag : filter["#h"].toArray()) {
+                    const QJsonObject event{{"tags", QJsonArray{QJsonArray{"h", tag}}}, {"created_at", time}};
+                    const QJsonArray reply{"EVENT", message.at(1), event};
+                    socket->sendTextMessage(QString::fromUtf8(QJsonDocument(reply).toJson()));
+                }
+            });
+        });
+        RelayPool pool({QStringLiteral("ws://127.0.0.1:%1").arg(server.serverPort())});
+        QStringList received;
+        connect(&pool, &Transport::received, this,
+                [&](const QJsonObject &event) { received.append(nostr::destination(event)); });
+        pool.sync({old}, {});
+        QTRY_COMPARE(received, QStringList{old});
+        pool.sync({old, added}, {});
+        QTRY_COMPARE(received, (QStringList{old, old, added}));
+        pool.stop();
+    }
+
     void missingEventsAreRequestedOnceInSmallOrderedBatches() {
         const auto tag = QString(32, 'a');
         QStringList ids;

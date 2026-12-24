@@ -132,6 +132,7 @@
     <string name="administrator">Administrator</string>
     <string name="manage_member">Mitglied verwalten</string>
     <string name="leave_group_admin_note">Übertrage die Verwaltung vor dem Verlassen an ein anderes Mitglied.</string>
+    <string name="leave_group_other_device_note">Diese Gruppe wird von einem anderen deiner Geräte verwaltet. Übertrage dort die Verwaltung an ein anderes Mitglied, um die Gruppe zu verlassen. Wenn du das Gerät nicht mehr hast, erstelle eine neue Gruppe.</string>
     <string name="leave_group">Gruppe verlassen</string>
     <string name="delete_chat_local">Chat vom Telefon löschen</string>
     <string name="transfer_admin">Verwaltung übertragen</string>

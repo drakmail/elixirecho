@@ -132,6 +132,7 @@
     <string name="administrator">管理员</string>
     <string name="manage_member">管理成员</string>
     <string name="leave_group_admin_note">退出前请先将管理权限移交给其他成员。</string>
+    <string name="leave_group_other_device_note">此群组由你的另一台设备管理。如需退出，请先在该设备上将管理权限移交给其他成员。如果该设备已不在你手中，请新建群组。</string>
     <string name="leave_group">退出群组</string>
     <string name="delete_chat_local">从此手机删除聊天</string>
     <string name="transfer_admin">移交管理权限</string>

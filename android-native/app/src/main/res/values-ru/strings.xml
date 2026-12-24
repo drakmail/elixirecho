@@ -132,6 +132,7 @@
     <string name="administrator">Администратор</string>
     <string name="manage_member">Управление участником</string>
     <string name="leave_group_admin_note">Перед выходом передайте управление другому участнику.</string>
+    <string name="leave_group_other_device_note">Этой группой управляет другое ваше устройство. Чтобы выйти, передайте на нём управление другому участнику. Если устройства у вас больше нет, создайте новую группу.</string>
     <string name="leave_group">Выйти из группы</string>
     <string name="delete_chat_local">Удалить чат с телефона</string>
     <string name="transfer_admin">Передать управление</string>

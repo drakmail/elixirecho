@@ -134,6 +134,7 @@
     <string name="administrator">Administrator</string>
     <string name="manage_member">Manage member</string>
     <string name="leave_group_admin_note">Transfer administration to another member before leaving.</string>
+    <string name="leave_group_other_device_note">This group is managed by another of your devices. To leave, transfer administration to another member on that device. If you no longer have it, create a new group.</string>
     <string name="leave_group">Leave group</string>
     <string name="delete_chat_local">Delete chat from phone</string>
     <string name="transfer_admin">Transfer administration</string>

@@ -324,8 +324,10 @@ class GroupsTest {
         val phone = linkPhone(a, a)
         val linked = phone.chats.single()
         assertFalse(linked.isAdmin())
-        // The screen then asks to transfer administration first.
-        assertTrue(phone.project().chats.single().people.single { it.mine }.admin)
+        // The screen then says that another device manages the group.
+        val view = phone.project().chats.single()
+        assertFalse(view.admin)
+        assertTrue(view.people.single { it.mine }.admin)
         assertThrows(IllegalArgumentException::class.java) { phone.leaveGroup(linked) }
         assertTrue(phone.writable(linked))
         assertTrue(phone.takeEvents().isEmpty())

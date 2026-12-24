@@ -132,6 +132,7 @@
     <string name="administrator">Administrateur</string>
     <string name="manage_member">Gérer le membre</string>
     <string name="leave_group_admin_note">Transférez l\'administration à un autre membre avant de quitter.</string>
+    <string name="leave_group_other_device_note">Ce groupe est administré par un autre de vos appareils. Pour quitter, transférez-y l\'administration à un autre membre. Si vous n\'avez plus cet appareil, créez un nouveau groupe.</string>
     <string name="leave_group">Quitter le groupe</string>
     <string name="delete_chat_local">Supprimer la discussion du téléphone</string>
     <string name="transfer_admin">Transférer l\'administration</string>

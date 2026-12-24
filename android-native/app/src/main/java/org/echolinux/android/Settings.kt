@@ -187,7 +187,12 @@ internal fun Info(
             // Another device of this person may be the administrator.
             val admin = c.people.any { it.mine && it.admin }
             if (admin && c.people.size > 1)
-                Note(stringResource(R.string.leave_group_admin_note))
+                Note(
+                    stringResource(
+                        if (c.admin) R.string.leave_group_admin_note
+                        else R.string.leave_group_other_device_note
+                    )
+                )
             else if (!admin)
                 Option(
                     Icons.AutoMirrored.Filled.ExitToApp,

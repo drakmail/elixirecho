@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <openssl/crypto.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace echo {
@@ -49,6 +50,20 @@ void atomicWrite(const QString &path, const QByteArray &contents) {
     ensure(f.open(QIODevice::WriteOnly) && f.setPermissions(privateFile) &&
                f.write(contents) == contents.size() && f.commit(),
            "storage");
+}
+
+// QSaveFile doesn't flush the directory, so a new name can be lost with the
+// power even though the file itself was written.
+bool durable(const QString &path) {
+    for (const auto &entry : {path, QFileInfo(path).absolutePath()}) {
+        const int fd = ::open(QFile::encodeName(entry).constData(), O_RDONLY | O_CLOEXEC);
+        const bool flushed = fd >= 0 && fsync(fd) == 0;
+        if (fd >= 0)
+            ::close(fd);
+        if (!flushed)
+            return false;
+    }
+    return true;
 }
 
 bool protectedMode(const QByteArray &header) {
@@ -126,6 +141,12 @@ QJsonObject Vault::open(const QByteArray &passphrase) {
     ensure(result.isObject() && !result.object().isEmpty(), "corrupt");
     header = h;
     key = std::move(secret);
+    // The password has just opened the profile on the disk, so nothing needs
+    // the device key any more. It could still open copies made before the
+    // password was set. Flush the profile first: if the power fails, its
+    // version without a password must not come back after the key is gone.
+    if (pass && QFileInfo::exists(keyFile) && durable(file))
+        QFile::remove(keyFile);
     return result.object();
 }
 
@@ -167,6 +188,8 @@ void Vault::changePassphrase(const QJsonObject &profile, const QByteArray &oldPa
     const auto h = makeHeader(!newPass.isEmpty());
     auto k = newPass.isEmpty() ? deviceKey(true, h) : crypto::passKey(newPass, h.right(SaltSize));
     const Wipe wipe(k);
+    // The key may be new. It must not be lost after the profile depends on it.
+    ensure(!newPass.isEmpty() || durable(keyFile), "storage");
     write(profile, k, h);
     close();
     key = std::move(k);

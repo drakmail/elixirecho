@@ -594,7 +594,8 @@ private slots:
         QCOMPARE(store.open({}), data);
         const auto privateFile = QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther;
         QVERIFY(!(QFile::permissions(store.path()) & privateFile));
-        QVERIFY(!(QFile::permissions(dir.filePath("config/local.key")) & privateFile));
+        const auto localKey = dir.filePath("config/local.key");
+        QVERIFY(!(QFile::permissions(localKey) & privateFile));
         QFile file(store.path());
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto bytes = file.readAll();
@@ -611,16 +612,45 @@ private slots:
         QVERIFY(!rewritten.contains(name));
         store.close();
         QCOMPARE(store.open({}), data);
+        QVERIFY(QFile::exists(localKey));
+        QVERIFY(QFile::copy(localKey, dir.filePath("key")));
         store.changePassphrase(data, {}, "test only");
+        // The key goes only after the password has opened the profile.
+        QVERIFY(QFile::exists(localKey));
         store.close();
         QVERIFY(store.passphraseRequired());
         QVERIFY_THROWS_EXCEPTION(ActionError, store.save({}));
         QVERIFY_THROWS_EXCEPTION(ActionError, store.open("incorrect"));
+        QVERIFY(QFile::exists(localKey));
         QCOMPARE(store.open("test only"), data);
+        QVERIFY(!QFile::exists(localKey));
         QVERIFY_THROWS_EXCEPTION(ActionError, store.changePassphrase(data, "wrong", "reset"));
         store.changePassphrase(data, "test only", {});
         QVERIFY(!store.passphraseRequired());
         store.close();
+        QCOMPARE(store.open({}), data);
+        QVERIFY(QFile::exists(localKey));
+        store.changePassphrase(data, {}, "test only");
+        store.close();
+        QCOMPARE(store.open("test only"), data);
+        store.close();
+        // Older versions left the key next to a profile with a password.
+        QVERIFY(QFile::copy(dir.filePath("key"), localKey));
+        {
+            Vault updated(dir.filePath("data"), dir.filePath("config"));
+            // A key that can't be deleted doesn't lock the user out.
+            const auto config = dir.filePath("config");
+            const auto permissions = QFile::permissions(config);
+            QVERIFY(QFile::setPermissions(config, QFile::ReadOwner | QFile::ExeOwner));
+            const auto opened = updated.open("test only");
+            QVERIFY(QFile::setPermissions(config, permissions));
+            QCOMPARE(opened, data);
+            updated.close();
+            QCOMPARE(updated.open("test only"), data);
+            QVERIFY(!QFile::exists(localKey));
+            updated.save(data);
+            updated.changePassphrase(data, "test only", {});
+        }
         QCOMPARE(store.open({}), data);
         store.close();
         QVERIFY(file.open(QIODevice::ReadWrite));

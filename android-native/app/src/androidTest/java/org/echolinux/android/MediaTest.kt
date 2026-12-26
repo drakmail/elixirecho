@@ -13,6 +13,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -41,6 +42,29 @@ class MediaTest {
         assertTrue(decoded.width <= 2048)
         assertEquals(Color.GREEN, decoded.getPixel(8, 8))
         assertTrue(runCatching { decodePhoto(byteArrayOf(1)) }.isFailure)
+    }
+
+    @Test
+    fun grainyPhotoGetsPreviewOfLowestQuality() {
+        val side = 420 // not scaled for the preview
+        fun Bitmap.encoded(format: Bitmap.CompressFormat, quality: Int) =
+            ByteArrayOutputStream().also { compress(format, quality, it) }.toByteArray()
+        fun Bitmap.preview(quality: Int) =
+            "data:image/jpeg;base64," + encoded(Bitmap.CompressFormat.JPEG, quality).b64()
+        // Find a grain that is too strong for quality 42, but not for 30.
+        val photo =
+            (8..128 step 4).firstNotNullOf { grain ->
+                val random = Random(1)
+                val pixels = IntArray(side * side) {
+                    val light = 128 + random.nextInt(-grain, grain)
+                    Color.rgb(light, light, light)
+                }
+                Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888).takeIf {
+                    !Posts.validThumb(it.preview(42)) && Posts.validThumb(it.preview(30))
+                }
+            }
+        val (_, thumb) = encodePostPhoto(photo.encoded(Bitmap.CompressFormat.PNG, 100))
+        assertEquals(photo.preview(30), thumb)
     }
 
     @Test

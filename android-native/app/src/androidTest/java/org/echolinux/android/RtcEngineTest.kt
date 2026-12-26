@@ -70,6 +70,8 @@ class RtcEngineTest {
         grantCapturePermission(Manifest.permission.CAMERA)
         activity = ActivityScenario.launch(ComponentActivity::class.java)
         cameras.registerAvailabilityCallback(availability, Handler(Looper.getMainLooper()))
+        // The system applies the mode late, so a call of another test may still hold it.
+        waitFor("Another call is on") { audio.mode == AudioManager.MODE_NORMAL }
     }
 
     @After

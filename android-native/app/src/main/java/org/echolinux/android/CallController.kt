@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -96,6 +97,22 @@ internal class CallController(
         }
     }
 
+    private fun onTurn(task: () -> Unit) {
+        try {
+            turnExec.execute(task)
+        } catch (_: RejectedExecutionException) {
+            /* closed */
+        }
+    }
+
+    /** Does not wait: the credentials go after any request in progress. */
+    fun forgetTurn() = onTurn { turn?.clear() }
+
+    fun close() {
+        forgetTurn()
+        turnExec.shutdown() // still runs what is queued
+    }
+
     private fun prepare(
         c: ChatView,
         cid: String,
@@ -143,7 +160,7 @@ internal class CallController(
         }
         // The controls already work while the credentials load. startEngine applies them.
         current = ready
-        turnExec.execute {
+        onTurn {
             val fetched = runCatching { client.fetch() }.getOrDefault(emptyList())
             main.post {
                 val active = current ?: return@post

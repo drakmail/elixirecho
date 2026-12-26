@@ -8,9 +8,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -430,10 +432,7 @@ internal fun PaymentDetailDialog(
                     )
                 }
                 OutlinedButton(
-                    onClick = {
-                        copyText(ctx, "IBAN", pay.iban)
-                        Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { copyText(ctx, "IBAN", pay.iban) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
@@ -727,10 +726,7 @@ internal fun LocationDetailDialog(
                     }
                 }
                 OutlinedButton(
-                    onClick = {
-                        copyText(ctx, "Coordinates", coords)
-                        Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { copyText(ctx, "Coordinates", coords) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
@@ -834,10 +830,16 @@ internal fun BotInfoSection(
     }
 }
 
-internal fun copyText(ctx: Context, label: String, text: String) {
+/** Android 13 and newer show their own confirmation, and hide sensitive text in it. */
+internal fun copyText(
+    ctx: Context,
+    label: String,
+    text: String,
+    @StringRes done: Int = R.string.copied,
+) {
     val clip = ClipData.newPlainText(label, text)
+    clip.description.extras =
+        PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-    if (Build.VERSION.SDK_INT < 33) {
-        Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show()
-    }
+    if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, done, Toast.LENGTH_SHORT).show()
 }

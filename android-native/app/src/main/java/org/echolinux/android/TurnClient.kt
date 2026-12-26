@@ -1,5 +1,6 @@
 package org.echolinux.android
 
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -26,6 +27,7 @@ internal class TurnClient(
 ) {
     private val client =
         OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
             .connectTimeout(2500, TimeUnit.MILLISECONDS)
             .readTimeout(2500, TimeUnit.MILLISECONDS)
             .writeTimeout(2500, TimeUnit.MILLISECONDS)
@@ -75,6 +77,14 @@ internal class TurnClient(
                 }
             }
             .getOrDefault(emptyList())
+    }
+
+    /** Waits for a request in progress, so it must not run on the main thread. */
+    @Synchronized
+    fun clear() {
+        cached = emptyList()
+        expiresAt = 0L
+        client.connectionPool.evictAll()
     }
 
     companion object {

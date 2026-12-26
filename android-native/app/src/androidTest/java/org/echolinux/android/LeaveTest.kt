@@ -21,6 +21,14 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
+internal fun pushNode(operator: String) =
+    TinkProtoKeysetFormat.serializeKeysetWithoutSecret(
+            KeysetHandle.generateNew(PushPlan.parameters, HybridConfig2026.get())
+                .publicKeysetHandle,
+            HybridConfig2026.get(),
+        )
+        .let { obj("operator" to operator, "key" to it.url64(), "id" to it.sha().hex().take(32)) }
+
 /** What Echo does after the user leaves. There are no relays and no registration with Google. */
 class LeaveTest {
     private val app =
@@ -31,14 +39,6 @@ class LeaveTest {
     private lateinit var vm: EchoModel
     private val peer = Account().apply { profile("Борис", "clear") }
     private lateinit var room: Obj
-
-    private fun node(operator: String) =
-        TinkProtoKeysetFormat.serializeKeysetWithoutSecret(
-                KeysetHandle.generateNew(PushPlan.parameters, HybridConfig2026.get())
-                    .publicKeysetHandle,
-                HybridConfig2026.get(),
-            )
-            .let { obj("operator" to operator, "key" to it.url64(), "id" to it.sha().hex().take(32)) }
 
     @Before
     fun prepare() {
@@ -81,7 +81,10 @@ class LeaveTest {
             val vapid = P256.raw(P256.generate().public as ECPublicKey).url64()
             a.data.put(
                 "push",
-                obj("watcher" to node("Alpha"), "gateway" to node("Beta").put("vapid", vapid)),
+                obj(
+                    "watcher" to pushNode("Alpha"),
+                    "gateway" to pushNode("Beta").put("vapid", vapid),
+                ),
             )
             prefs.edit().putString("instance", "test").putString("key", vapid.shaHex()).commit()
             if (asked != null)

@@ -94,9 +94,8 @@ internal fun encodePostPhoto(bytes: ByteArray): Pair<ByteArray, String> {
             )
         } else mainBitmap
     val thumbOut = java.io.ByteArrayOutputStream()
-    var quality = 72
     var thumbUri = ""
-    while (quality >= 30) {
+    for (quality in listOf(72, 57, 42, 30)) {
         thumbOut.reset()
         thumbBitmap.compress(Bitmap.CompressFormat.JPEG, quality, thumbOut)
         val candidate = "data:image/jpeg;base64," + thumbOut.toByteArray().b64()
@@ -104,7 +103,6 @@ internal fun encodePostPhoto(bytes: ByteArray): Pair<ByteArray, String> {
             thumbUri = candidate
             break
         }
-        quality -= 15
     }
     if (thumbBitmap !== mainBitmap) thumbBitmap.recycle()
     if (mainBitmap !== decoded) mainBitmap.recycle()

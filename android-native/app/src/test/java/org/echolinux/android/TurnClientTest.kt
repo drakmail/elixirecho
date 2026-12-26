@@ -1,5 +1,11 @@
 package org.echolinux.android
 
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.Assert.*
@@ -56,6 +62,59 @@ class TurnClientTest {
             val refreshed = client.fetch()
             assertEquals("cf-user-2", refreshed.single().username)
             assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun clearForgetsCredentials() {
+        MockWebServer().use { server ->
+            server.start()
+            for (user in listOf("first", "second"))
+                server.enqueue(
+                    MockResponse(
+                        body =
+                            """{"iceServers": {"urls": "turn:turn.example", "username": "$user"}}"""
+                    )
+                )
+            val client = TurnClient(server.url("/v1/turn").toString(), allowLocalHttp = true)
+            assertEquals("first", client.fetch().single().username)
+            assertEquals("first", client.fetch().single().username)
+            client.clear()
+            assertEquals("second", client.fetch().single().username)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun ignoresSystemProxy() {
+        val system = ProxySelector.getDefault()
+        MockWebServer().use { server ->
+            MockWebServer().use { proxy ->
+                server.start()
+                proxy.start()
+                val body = """{"iceServers": {"urls": "turn:turn.example"}}"""
+                server.enqueue(MockResponse(body = body))
+                proxy.enqueue(MockResponse(body = body))
+                ProxySelector.setDefault(
+                    object : ProxySelector() {
+                        override fun select(uri: URI) =
+                            listOf(
+                                Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxy.port))
+                            )
+
+                        override fun connectFailed(uri: URI, at: SocketAddress, e: IOException) {}
+                    }
+                )
+                try {
+                    val client =
+                        TurnClient(server.url("/v1/turn").toString(), allowLocalHttp = true)
+                    assertEquals(1, client.fetch().size)
+                } finally {
+                    ProxySelector.setDefault(system)
+                }
+                assertEquals(0, proxy.requestCount)
+                assertEquals(1, server.requestCount)
+            }
         }
     }
 

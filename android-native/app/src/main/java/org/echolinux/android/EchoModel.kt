@@ -176,6 +176,7 @@ internal class EchoModel(
         if (!_screen.value.protection || _screen.value.needsUnlock) return
         _covered.value = true
         calls.foreground(false)
+        calls.forgetTurn()
         ui.post { location.stop() }
         dispatch {
             if (_screen.value.needsUnlock) {
@@ -566,6 +567,8 @@ internal class EchoModel(
             push.registration.register(pair.o("gateway").s("vapid"))
             push.registration.allow(a.chats.any { it.notifies() })
             status()
+        } catch (_: ProfileWriteFailure) {
+            // commit already reported the storage error.
         } catch (_: Exception) {
             error(R.string.error_push_catalog)
         }
@@ -1152,6 +1155,7 @@ internal class EchoModel(
     override fun onCleared() {
         ui.removeCallbacksAndMessages(null)
         calls.foreground(false)
+        calls.close()
         location.clear()
         main.execute {
             foreground = false

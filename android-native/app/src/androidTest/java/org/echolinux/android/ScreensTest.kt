@@ -1,5 +1,6 @@
 package org.echolinux.android
 
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
@@ -14,6 +15,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import java.io.File
+import java.security.interfaces.ECPublicKey
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -65,6 +72,23 @@ class ScreensTest {
     }
 
     private fun tap(@StringRes id: Int) = tap(str(id))
+
+    /** Opens the same profile next to the model. */
+    private fun database(check: (EchoDb) -> Unit) {
+        val ctx = compose.activity.application
+        val password = ProfileKeys(ctx, "screens.db").read(false)
+        val db =
+            androidx.room.Room.databaseBuilder(ctx, EchoDb::class.java, "screens.db")
+                .openHelperFactory(EncryptedHelper(password))
+                .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
+                .build()
+        try {
+            check(db)
+        } finally {
+            db.close()
+            password.fill(0)
+        }
+    }
 
     @Test
     fun smallScreenShowsConnectionWithoutScrolling() {
@@ -166,14 +190,7 @@ class ScreensTest {
         val vm = open(seed)
         tap(R.string.connect_directly)
         tap("Сохранение")
-        val ctx = compose.activity.application
-        val password = ProfileKeys(ctx, "screens.db").read(false)
-        val db =
-            androidx.room.Room.databaseBuilder(ctx, EchoDb::class.java, "screens.db")
-                .openHelperFactory(EncryptedHelper(password))
-                .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
-                .build()
-        try {
+        database { db ->
             val sql = db.openHelper.writableDatabase
             sql.execSQL(
                 "CREATE TRIGGER fail_composer BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'test'); END"
@@ -192,10 +209,52 @@ class ScreensTest {
                 "Оставить текст",
                 ProfileStore(db).read().chats.single().history().single().s("text"),
             )
-        } finally {
-            db.close()
-            password.fill(0)
         }
+    }
+
+    @Test
+    fun failedPushWriteReportsOnlyStorage() {
+        val vm = open(Account().apply { profile("Анна", "clear") })
+        val vapid = P256.raw(P256.generate().public as ECPublicKey).url64()
+        val catalog =
+            obj(
+                "watchers" to arr(pushNode("Alpha")),
+                "gateways" to arr(pushNode("Beta").put("vapid", vapid)),
+            )
+        val notices = CopyOnWriteArrayList<Int>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        scope.launch {
+            vm.events.collect { notices.add(((it as UiEvent.Error).notice as UiText.Resource).id) }
+        }
+        try {
+            database { db ->
+                db.openHelper.writableDatabase.execSQL(
+                    "CREATE TRIGGER fail_push BEFORE INSERT ON parts BEGIN SELECT RAISE(ABORT,'test'); END"
+                )
+                vm.enablePush("{}")
+                vm.enablePush(catalog.toString())
+                vm.notifyChat("", true) // fails as well, and shows that the calls above are over
+                compose.waitUntil(8000) { R.string.error_action_failed in notices }
+            }
+            assertEquals(
+                listOf(
+                    R.string.error_push_catalog,
+                    R.string.error_storage_write,
+                    R.string.error_action_failed,
+                ),
+                notices.toList(),
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun copiedTextIsMarkedAsSensitive() {
+        val ctx = compose.activity
+        compose.runOnUiThread { copyText(ctx, "IBAN", "DE00") }
+        val clip = ctx.getSystemService(ClipboardManager::class.java).primaryClipDescription!!
+        assertTrue(clip.extras.getBoolean("android.content.extra.IS_SENSITIVE"))
     }
 
     @Test

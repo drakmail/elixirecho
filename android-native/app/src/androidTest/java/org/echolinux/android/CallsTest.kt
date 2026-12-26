@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
@@ -169,6 +170,21 @@ class CallsTest {
             assertFalse("Disabled camera is live", calls.engine!!.cameraOn)
             val view = calls.state.value!!
             assertTrue(view.muted && !view.camera && !view.speaker)
+        }
+
+    @Test
+    fun lockAndCloseDoNotWaitForTurn() =
+        whileTurnLoads(false) { calls, _ ->
+            val done = CountDownLatch(1)
+            main.post {
+                calls.foreground(false)
+                calls.forgetTurn()
+                calls.close()
+                calls.forgetTurn() // too late, but harmless
+                done.countDown()
+            }
+            assertTrue("The main thread waits for TURN", done.await(2, TimeUnit.SECONDS))
+            assertNull(calls.state.value)
         }
 
     /** Confirms a call and holds the TURN request until the test calls load. */

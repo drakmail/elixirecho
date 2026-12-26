@@ -1,13 +1,9 @@
 package org.echolinux.android
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.os.Build
-import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -133,14 +129,7 @@ internal fun LinkCode(link: String) {
         }
         TextButton(
             onClick = {
-                val clip = ClipData.newPlainText(resources.getString(R.string.app_brand), link)
-                clip.description.extras =
-                    PersistableBundle().apply {
-                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                    }
-                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                if (Build.VERSION.SDK_INT < 33)
-                    Toast.makeText(ctx, R.string.link_copied, Toast.LENGTH_SHORT).show()
+                copyText(ctx, resources.getString(R.string.app_brand), link, R.string.link_copied)
             }
         ) {
             Text(stringResource(R.string.copy_link))

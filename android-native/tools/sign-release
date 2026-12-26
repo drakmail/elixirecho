@@ -9,13 +9,7 @@ if [[ $# -ne 3 ]]; then
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 input="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-if [[ -z ${ANDROID_HOME:-} && -f "$root/android/local.properties" ]]; then
-    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties" | head -n 1)"
-fi
-if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
-    ANDROID_HOME="$HOME/Library/Android/sdk"
-fi
-tools="${ANDROID_BUILD_TOOLS:-${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/35.0.0}"
+tools=$("$root/android/tools/build-tools")
 keystore="$1"
 alias_name="$2"
 out="$3"
@@ -32,9 +26,10 @@ trap cleanup EXIT
 passwords=()
 if [[ -n ${ECHO_STORE_PASS:-} ]]; then passwords+=(--ks-pass env:ECHO_STORE_PASS); fi
 if [[ -n ${ECHO_KEY_PASS:-} ]]; then passwords+=(--key-pass env:ECHO_KEY_PASS); fi
+# Bash 3.2 on macOS treats an empty array as unset.
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias_name" \
-    "${passwords[@]}" --v4-signing-enabled false --out "$temp/app.apk" "$input"
+    ${passwords[@]+"${passwords[@]}"} --v4-signing-enabled false --out "$temp/app.apk" "$input"
 unset ECHO_STORE_PASS ECHO_KEY_PASS
-"$root/android/tools/check-apk" --release "$temp/app.apk"
+ANDROID_BUILD_TOOLS="$tools" "$root/android/tools/check-apk" --release "$temp/app.apk"
 ln "$temp/app.apk" "$out"
 echo "Verified release APK written to $out"

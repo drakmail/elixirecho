@@ -54,6 +54,8 @@ rustup target add aarch64-linux-android x86_64-linux-android
 android/tools/check-apk
 ```
 
+Сценарии проверки и подписи APK берут Build Tools 35.0.0. Если их нет, используется самая новая стабильная версия не ниже 35, и сценарий её называет. Другой каталог задаёт `ANDROID_BUILD_TOOLS`.
+
 Сборка по умолчанию использует TURN-сервер `https://turn.aiomi.cloud/v1/turn`. Другой адрес задаёт `-PechoTurnEndpoint=https://…` или переменная `ECHO_TURN_ENDPOINT`, пустое значение отключает TURN.
 
 [Сценарий нативной сборки](tools/native) запускается из Gradle. Он проверяет SHA-256 загруженного OpenSSL 3.5.10, собирает Arti с `Cargo.lock` из [src/tor](../src/tor), MLS++, libsecp256k1 и JNI для обеих архитектур. Для зависимостей Gradle включена [проверка SHA-256](gradle/verification-metadata.xml). Требуется исходное дерево проекта с `third_party`. Если NDK установлен отдельно, задайте `ANDROID_NDK_ROOT`. Число параллельных заданий компилятора регулирует `CMAKE_BUILD_PARALLEL_LEVEL`. При первой сборке нужны сеть и место для двух комплектов нативных библиотек.

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Print the build-tools directory for check-apk and sign-release. The documented
+# version comes first, so the tools don't vary by machine. ANDROID_BUILD_TOOLS
+# overrides the choice.
+set -euo pipefail
+preferred=35.0.0
+if [[ -n ${ANDROID_BUILD_TOOLS:-} ]]; then
+    echo "$ANDROID_BUILD_TOOLS"
+    exit
+fi
+properties="$(dirname "$0")/../local.properties"
+if [[ -z ${ANDROID_HOME:-} && -f $properties ]]; then
+    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$properties" | head -n 1)"
+fi
+if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+all="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools"
+version=$preferred
+if [[ ! -x "$all/$version/apksigner" ]]; then
+    # Only stable versions. Before 35, zipalign can't check 16 KiB pages.
+    version=$(
+        for tool in "$all"/*/apksigner; do
+            name=$(basename "$(dirname "$tool")")
+            if [[ -x $tool && $name =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ${name%%.*} -ge 35 ]]; then
+                echo "$name"
+            fi
+        done | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1
+    )
+    if [[ -z $version ]]; then
+        echo "No stable build-tools 35 or newer in $all. Install \"build-tools;$preferred\" with sdkmanager" >&2
+        exit 1
+    fi
+    echo "build-tools $preferred not found, using $version" >&2
+fi
+echo "$all/$version"

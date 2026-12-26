@@ -50,6 +50,7 @@
     <string name="error_profile_open">Verschlüsseltes Profil konnte nicht geöffnet werden. Daten wurden nicht verändert.</string>
     <string name="notifications_via_google_play">Über Google Play</string>
     <string name="notifications_off">Aus</string>
+    <string name="notifications_waiting">Warten auf Server</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">Gespräch beginnen</string>
@@ -240,6 +241,9 @@
     <string name="push_chat_silent">Server antwortet nicht</string>
     <string name="push_disable">Benachrichtigungen deaktivieren</string>
     <string name="push_no_bundled_note">Diese Version enthält keine öffentlichen Server. Du benötigst einen Katalog mit Watcher- und Gateway-Schlüsseln vertrauenswürdiger Betreiber.</string>
+    <string name="push_list_loading">Serverliste wird über Tor geladen</string>
+    <string name="push_list_failed">Die Serverliste konnte nicht geladen werden. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>
+    <string name="push_list_empty">Es gibt noch keine Server für Benachrichtigungen. Echo prüft die Liste, solange die App geöffnet ist, und aktiviert Benachrichtigungen, sobald es Server gibt.</string>
     <string name="push_scan_catalog">Katalog scannen</string>
     <string name="push_catalog_label">Serverkatalog</string>
     <string name="push_operators_note">Prüfe, ob die Server verschiedenen Personen oder Unternehmen gehören. Die App wählt ein Paar anhand der Betreibernamen im Katalog.</string>

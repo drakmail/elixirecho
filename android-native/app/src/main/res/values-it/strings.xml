@@ -50,6 +50,7 @@
     <string name="error_profile_open">Impossibile aprire il profilo crittografato. I dati non sono stati modificati.</string>
     <string name="notifications_via_google_play">Via Google Play</string>
     <string name="notifications_off">Disattivate</string>
+    <string name="notifications_waiting">In attesa dei server</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">Inizia una conversazione</string>
@@ -240,6 +241,9 @@
     <string name="push_chat_silent">Il server non risponde</string>
     <string name="push_disable">Disattiva notifiche</string>
     <string name="push_no_bundled_note">Questa versione non include server pubblici. Serve un catalogo con chiavi Watcher e Gateway di operatori fidati.</string>
+    <string name="push_list_loading">Scaricamento dell\'elenco dei server via Tor</string>
+    <string name="push_list_failed">Impossibile scaricare l\'elenco dei server. Echo riproverà mentre è aperto. Puoi anche aggiornare la connessione manualmente.</string>
+    <string name="push_list_empty">Non ci sono ancora server per le notifiche. Echo controlla l\'elenco mentre è aperto e attiverà le notifiche quando ci saranno.</string>
     <string name="push_scan_catalog">Scansiona catalogo</string>
     <string name="push_catalog_label">Catalogo server</string>
     <string name="push_operators_note">Verifica che i server appartengano a persone o aziende diverse. L\'app seleziona una coppia usando i nomi degli operatori nel catalogo.</string>

@@ -143,7 +143,7 @@ internal class PushRegistrationGate(private val clock: () -> Long = { System.cur
     }
 }
 
-internal class Registration(private val ctx: Context) {
+internal class Registration(private val ctx: Context) : PushConsent {
     private companion object {
         val lock = Any()
         val gate = PushRegistrationGate { now() }
@@ -162,7 +162,7 @@ internal class Registration(private val ctx: Context) {
             else status
         }
 
-    fun matches(vapid: String): Boolean = synchronized(lock) {
+    override fun matches(vapid: String): Boolean = synchronized(lock) {
         prefs.getString("instance", null) != null &&
             prefs.getString("key", null) == vapid.shaHex()
     }
@@ -173,8 +173,7 @@ internal class Registration(private val ctx: Context) {
         val attempts = prefs.getInt("retries", 0)
         val elapsed = now() - prefs.getLong("attempt", 0L)
         if (!shouldRefreshPush(state, attempts, elapsed, matches(vapid))) return@synchronized
-        if (!ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
-            return@synchronized
+        if (!permitted) return@synchronized
         request(vapid, if (state == "error") (attempts + 1).coerceAtMost(3) else 0)
     }
 
@@ -189,6 +188,17 @@ internal class Registration(private val ctx: Context) {
         prefs.edit(commit = true) { putBoolean("allowed", enabled) }
         if (!enabled) ctx.getSystemService(NotificationManager::class.java).cancel(NOTICE_ID)
     }
+
+    // Like the registration this is not in the profile, so an old copy can't turn them on again.
+    override val expected: Boolean
+        get() = synchronized(lock) { prefs.getBoolean("expected", false) }
+
+    fun expect(on: Boolean) = synchronized(lock) {
+        if (on != expected) prefs.edit(commit = true) { putBoolean("expected", on) }
+    }
+
+    override val permitted: Boolean
+        get() = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
     private fun cipher(iv: ByteArray? = null): Cipher {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -234,7 +244,7 @@ internal class Registration(private val ctx: Context) {
         val oldInstance = prefs.getString("instance", null)
         val wasAllowed = prefs.getBoolean("allowed", false)
         val switching = oldInstance != null && prefs.getString("key", null) != fingerprint
-        if (switching) unregister()
+        if (switching) unregister(expected)
         val token = prefs.getString("instance", null) ?: id()
         prefs.edit(commit = true) {
             putString("instance", token)
@@ -243,6 +253,7 @@ internal class Registration(private val ctx: Context) {
             putLong("attempt", now())
             putInt("retries", retries)
             if (switching && wasAllowed) putBoolean("allowed", true)
+            remove("expected")
         }
         val gen = gate.deferIfUnregistering(vapid, retries)
         if (gen != null) {
@@ -299,10 +310,14 @@ internal class Registration(private val ctx: Context) {
         codes.split(' ')
     }
 
-    fun unregister() = synchronized(lock) {
+    /** Forgets everything. If Echo is only going to wait for other servers, it remembers that. */
+    fun unregister(expect: Boolean = false) = synchronized(lock) {
         val old = prefs.getString("instance", null)
         gate.beginUnregister(old)
-        prefs.edit(commit = true) { clear() }
+        prefs.edit(commit = true) {
+            clear()
+            if (expect) putBoolean("expected", true)
+        }
         if (old != null) runCatching { UnifiedPush.unregister(ctx, old) }
         ctx.getSystemService(NotificationManager::class.java).cancel(NOTICE_ID)
     }

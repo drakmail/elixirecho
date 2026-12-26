@@ -52,6 +52,7 @@
     <string name="error_profile_open">Could not open the encrypted profile. Data was not modified.</string>
     <string name="notifications_via_google_play">Via Google Play</string>
     <string name="notifications_off">Off</string>
+    <string name="notifications_waiting">Waiting for servers</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">Start a conversation</string>
@@ -242,6 +243,9 @@
     <string name="push_chat_silent">No answer from the server</string>
     <string name="push_disable">Disable notifications</string>
     <string name="push_no_bundled_note">No public servers are included in this build. You need a catalog with Watcher and Gateway keys from trusted operators.</string>
+    <string name="push_list_loading">Downloading the server list via Tor</string>
+    <string name="push_list_failed">Could not download the server list. Echo will retry while open. You can also refresh the connection manually.</string>
+    <string name="push_list_empty">There are no notification servers yet. Echo checks the list while it is open and turns notifications on when servers appear.</string>
     <string name="push_scan_catalog">Scan catalog</string>
     <string name="push_catalog_label">Server catalog</string>
     <string name="push_operators_note">Verify that the servers belong to different people or companies. The app selects a pair using the operator names in the catalog.</string>

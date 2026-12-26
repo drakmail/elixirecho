@@ -29,7 +29,12 @@ import org.junit.Test
 class ScreensTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(seed: Account, incoming: String = ""): EchoModel {
+    private fun open(
+        seed: Account,
+        incoming: String = "",
+        source: CatalogSource? = null,
+        tor: TorClient = NativeTor,
+    ): EchoModel {
         val app = compose.activity.application
         app.deleteDatabase("screens.db")
         Vault(app, "screens.db").use { it.commit(seed) }
@@ -39,7 +44,14 @@ class ScreensTest {
                 object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        EchoModel(app, "screens.db", emptyList()) as T
+                        EchoModel(
+                            app,
+                            "screens.db",
+                            emptyList(),
+                            source = source,
+                            tor = tor,
+                        )
+                            as T
                 },
             )[EchoModel::class.java]
         vm.foreground(true)
@@ -308,6 +320,116 @@ class ScreensTest {
             )
         } finally {
             scope.cancel()
+        }
+    }
+
+    /** Tor starts, but every connection fails. */
+    private class DeadTor : TorClient {
+        @Volatile var progress = 40
+        @Volatile var session = 0L
+        val opened = CopyOnWriteArrayList<Pair<String, Int>>()
+
+        override fun start(root: String): TorClient.Status = status(++session)
+
+        override fun status(session: Long) = TorClient.Status(session, progress, 0)
+
+        override fun stop(session: Long) {}
+
+        override fun open(session: Long, host: String, port: Int): Long {
+            opened += host to port
+            return 0
+        }
+
+        override fun connect(stream: Long, timeout: Int) = TorClient.FAILED
+
+        override fun read(stream: Long, bytes: ByteArray, offset: Int, length: Int, timeout: Int) =
+            TorClient.FAILED
+
+        override fun write(stream: Long, bytes: ByteArray, offset: Int, length: Int) =
+            TorClient.FAILED
+
+        override fun shutdown(stream: Long, output: Boolean) {}
+
+        override fun close(stream: Long) {}
+    }
+
+    // The keys are for tests only, see PushCatalogTest.kt. Nothing opens these addresses.
+    private val source =
+        CatalogSource(
+            listOf("https://one.invalid/list", "https://two.invalid/list"),
+            listOf(
+                "gbFQ11tQeYHAdgVOimYGMcjBAV6bcmMT6gc2i3M9VRc",
+                "STxMpbO3cpuVfGpviz6i34a75OyQEyKxM-VCtrhs5kY",
+            ),
+        )
+
+    private fun forgetCatalog() {
+        val ctx = compose.activity.application
+        File(ctx.noBackupFilesDir, "push-catalog").delete()
+        ctx.deleteSharedPreferences("push-catalog")
+        Registration(ctx).unregister()
+    }
+
+    private fun openNotifications() {
+        tap(R.string.connect_directly)
+        compose.onNodeWithContentDescription(str(R.string.settings)).performClick()
+        compose.onNodeWithText(str(R.string.notifications)).performScrollTo().performClick()
+    }
+
+    @Test
+    fun notificationsWaitForTheSignedList() {
+        forgetCatalog()
+        grantTestPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        val tor = DeadTor()
+        try {
+            val vm = open(Account().apply { profile("Анна", "clear") }, source = source, tor = tor)
+            openNotifications()
+            val enable = compose.onNodeWithText(str(R.string.push_enable_google))
+            enable.performScrollTo().performClick()
+            visible(R.string.push_list_loading)
+            shot("push-loading")
+            assertTrue(tor.session > 0) // in direct mode
+            assertTrue(tor.opened.isEmpty())
+            tor.progress = 100
+            visible(R.string.push_list_failed)
+            shot("push-failed")
+            assertEquals(source.addresses.size, tor.opened.size)
+            assertTrue(tor.opened.all { it.first.endsWith(".invalid") && it.second == 443 })
+            assertTrue(Registration(compose.activity).expected)
+            tap(R.string.push_disable)
+            compose.waitUntil(5000) { !vm.screen.value.push.expecting }
+            assertFalse(Registration(compose.activity).expected)
+        } finally {
+            forgetCatalog()
+        }
+    }
+
+    @Test
+    fun emptySignedListIsNotAnError() {
+        forgetCatalog()
+        val ctx = compose.activity.application
+        try {
+            // Made by services/catalog.py, see backup-2-empty.signed.
+            val file =
+                "echo-push-catalog 1\nversion 2\nkey ${source.keys[1]}\nsignature " +
+                    "x5aZ4OdcA0FoDGCVI9cI5nghFwn9ejNkW91AIcOwpgzxOKVemTyDXm9BzlQJgtMx" +
+                    "-cbGZmXKZO18oHlRmO-7Cw\n\n{\"watchers\":[],\"gateways\":[]}"
+            CatalogFile(ctx).apply {
+                write(file.toByteArray())
+                plan = now() + 3600000 to 0
+            }
+            Registration(ctx).expect(true)
+            val tor = DeadTor()
+            val vm = open(Account().apply { profile("Анна", "clear") }, source = source, tor = tor)
+            openNotifications()
+            visible(R.string.push_list_empty)
+            shot("push-empty")
+            compose.onNodeWithText(str(R.string.push_refresh_connection)).assertExists()
+            assertFalse(vm.screen.value.push.enabled)
+            Thread.sleep(4000)
+            assertEquals(0L, tor.session) // the next check is not due yet
+        } finally {
+            forgetCatalog()
         }
     }
 

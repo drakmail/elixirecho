@@ -97,6 +97,25 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
             }
             HorizontalDivider()
         }
+        if (push.expecting) {
+            HorizontalDivider()
+            Text(
+                stringResource(
+                    when (push.list) {
+                        ListState.FAILED -> R.string.push_list_failed
+                        ListState.EMPTY -> R.string.push_list_empty
+                        ListState.READY -> R.string.push_allow_in_android_settings
+                        else -> R.string.push_list_loading
+                    }
+                ),
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (push.list == ListState.LOADING) LinearProgressIndicator(Modifier.fillMaxWidth())
+            TextButton(onClick = vm::disablePush) {
+                Text(stringResource(R.string.push_disable), color = colors.error)
+            }
+            HorizontalDivider()
+        }
         if (!push.available) Note(stringResource(R.string.push_no_bundled_note))
         if (scan) {
             QrScanner(
@@ -115,7 +134,8 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
         Note(stringResource(R.string.push_operators_note))
         Primary(
             stringResource(
-                if (push.enabled) R.string.push_refresh_connection else R.string.push_enable_google
+                if (push.enabled || push.expecting) R.string.push_refresh_connection
+                else R.string.push_enable_google
             ),
             push.available || catalog.isNotBlank() || push.enabled,
         ) {

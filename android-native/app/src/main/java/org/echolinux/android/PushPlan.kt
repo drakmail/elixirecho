@@ -10,6 +10,7 @@ internal const val LEASE_SECONDS = 14L * 86400
 internal const val WATCH_CONTEXT = "echo/push/v2/lease"
 internal const val DELIVERY_CONTEXT = "echo/push/v2/delivery"
 internal const val CONTROL_PREFIX = "echo-push:2:"
+internal const val CATALOG_LIMIT = 65536
 
 // The Watcher must not see that several requests come from one phone. They go
 // out one at a time, with a random pause after each.
@@ -18,6 +19,7 @@ private const val PAUSE_MAX = 12000L
 private const val MINUTE = 60000L
 private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
+private const val MOVE = 6 * HOUR
 private const val CHANGE = 2 * MINUTE // the Watcher accepts ten in ten minutes
 private const val ANSWER = 90000L // a code usually comes in seconds
 internal const val PUSH_SILENT = 3 // requests without an answer
@@ -62,27 +64,23 @@ internal object PushPlan {
         encryptor(node)
     }
 
-    fun select(catalog: String): Obj {
-        val list = parseObj(catalog, 65536)
+    /** A catalog with a single mistake is rejected as a whole. Only the signed list may be [empty]. */
+    fun parse(catalog: String, empty: Boolean = false): Servers {
+        val list = parseObj(catalog, CATALOG_LIMIT)
         val watchers = list.a("watchers").objects()
         val gateways = list.a("gateways").objects()
+        val servers = Servers(watchers, gateways)
+        if (empty && watchers.isEmpty() && gateways.isEmpty()) return servers
         require(watchers.size in 1..64 && gateways.size in 1..64)
         val all = watchers + gateways
         require(all.map { it.s("id") }.distinct().size == all.size)
         watchers.forEach { validate(it, false) }
         gateways.forEach { validate(it, true) }
-        val pairs = watchers.flatMap { w ->
-            gateways
-                .filter {
-                    it.s("id") != w.s("id") &&
-                        !w.s("operator").clean(64).equals(it.s("operator").clean(64), true)
-                }
-                .map { w to it }
-        }
-        require(pairs.isNotEmpty())
-        val chosen = pairs[SecureRandom().nextInt(pairs.size)]
-        return obj("watcher" to chosen.first, "gateway" to chosen.second)
+        require(!servers.isEmpty)
+        return servers
     }
+
+    fun select(catalog: String): Obj = parse(catalog).select()
 
     private fun seal(node: Obj, data: Obj, context: String, size: Int): String {
         val plain = data.bytes()
@@ -116,6 +114,84 @@ internal object PushPlan {
     fun envelope(watcher: Obj, command: Obj): Obj {
         val sealed = seal(watcher, command, WATCH_CONTEXT, 3072)
         return Wire.packet(watcher.s("id"), CONTROL_PREFIX + sealed, LEASE_SECONDS.toInt())
+    }
+}
+
+/** The servers of a catalog. Those of one pair belong to different operators. */
+internal class Servers(private val watchers: List<Obj>, private val gateways: List<Obj>) {
+    private val pairs = watchers.flatMap { w ->
+        gateways
+            .filter {
+                it.s("id") != w.s("id") &&
+                    !w.s("operator").clean(64).equals(it.s("operator").clean(64), true)
+            }
+            .map { w to it }
+    }
+
+    val isEmpty
+        get() = pairs.isEmpty()
+
+    private fun List<Pair<Obj, Obj>>.any(): Obj {
+        val chosen = this[SecureRandom().nextInt(size)]
+        return obj("watcher" to chosen.first, "gateway" to chosen.second)
+    }
+
+    fun select(): Obj {
+        require(pairs.isNotEmpty())
+        return pairs.any()
+    }
+
+    private fun same(a: Obj, b: Obj) = listOf("id", "key", "vapid").all { a.s(it) == b.s(it) }
+
+    /** The same two servers as they are listed here. Only the names can differ. */
+    fun find(pair: Obj): Obj? =
+        pairs
+            .firstOrNull { same(it.first, pair.o("watcher")) && same(it.second, pair.o("gateway")) }
+            ?.let { listOf(it).any() }
+
+    /** Another pair. A server that is still listed stays, first of all the Gateway. */
+    fun replace(pair: Obj): Obj? {
+        val gateway = pairs.filter { same(it.second, pair.o("gateway")) }
+        val watcher = pairs.filter { same(it.first, pair.o("watcher")) }
+        return listOf(gateway, watcher, pairs).firstOrNull { it.isNotEmpty() }?.any()
+    }
+
+    /** Whether both servers are here, by their numbers alone. */
+    fun knows(pair: Obj) =
+        watchers.any { it.s("id") == pair.o("watcher").s("id") } &&
+            gateways.any { it.s("id") == pair.o("gateway").s("id") }
+
+    /**
+     * What becomes of a pair from an earlier list. It stays while both servers are listed. If not, it
+     * gets a random time to leave, so that the phones do not move all at once. Then comes another
+     * pair, or null if there is none.
+     */
+    fun review(pair: Obj, time: Long): Obj? {
+        val listed = find(pair)
+        if (listed != null) {
+            val named = listOf("watcher", "gateway").all {
+                listed.o(it).s("operator") == pair.o(it).s("operator")
+            }
+            return if (named && !pair.has("leave")) pair else listed.put("ours", true)
+        }
+        // A clock that was moved back must not put this off for long.
+        if (!pair.has("leave") || pair.getLong("leave") - time > MOVE)
+            return pair.without().put("leave", spread(time, time + MOVE))
+        return if (time < pair.getLong("leave")) pair else replace(pair)?.put("ours", true)
+    }
+
+    /** The only spelling that a signed list may have, the same as in services/catalog.py. */
+    fun canonical(): String {
+        fun quoted(text: String) = '"' + text.replace("\\", "\\\\").replace("\"", "\\\"") + '"'
+        fun list(nodes: List<Obj>, vararg fields: String) =
+            nodes.joinToString(",", "[", "]") { node ->
+                fields.joinToString(",", "{", "}") { quoted(it) + ":" + quoted(node.s(it)) }
+            }
+        return "{\"watchers\":" +
+            list(watchers, "operator", "id", "key") +
+            ",\"gateways\":" +
+            list(gateways, "operator", "id", "key", "vapid") +
+            "}"
     }
 }
 

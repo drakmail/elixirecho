@@ -50,6 +50,7 @@
     <string name="error_profile_open">No se pudo abrir el perfil cifrado. Los datos no se modificaron.</string>
     <string name="notifications_via_google_play">Por Google Play</string>
     <string name="notifications_off">Desactivadas</string>
+    <string name="notifications_waiting">Esperando servidores</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">Inicia una conversación</string>
@@ -240,6 +241,9 @@
     <string name="push_chat_silent">El servidor no responde</string>
     <string name="push_disable">Desactivar notificaciones</string>
     <string name="push_no_bundled_note">Esta versión no incluye servidores públicos. Necesitas un catálogo con claves de Watcher y Gateway de operadores de confianza.</string>
+    <string name="push_list_loading">Descargando la lista de servidores por Tor</string>
+    <string name="push_list_failed">No se pudo descargar la lista de servidores. Echo lo reintentará mientras esté abierto. También puedes actualizar la conexión manualmente.</string>
+    <string name="push_list_empty">Todavía no hay servidores para las notificaciones. Echo comprueba la lista mientras está abierto y activará las notificaciones cuando los haya.</string>
     <string name="push_scan_catalog">Escanear catálogo</string>
     <string name="push_catalog_label">Catálogo de servidores</string>
     <string name="push_operators_note">Comprueba que los servidores pertenezcan a distintas personas o empresas. La app elige un par usando los nombres de operadores del catálogo.</string>

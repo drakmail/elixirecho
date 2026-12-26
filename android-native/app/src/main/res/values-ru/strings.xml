@@ -50,6 +50,7 @@
     <string name="error_profile_open">Не удалось открыть зашифрованный профиль. Данные не изменены.</string>
     <string name="notifications_via_google_play">Через Google Play</string>
     <string name="notifications_off">Выключены</string>
+    <string name="notifications_waiting">Ждём серверы</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">Начните разговор</string>
@@ -240,6 +241,9 @@
     <string name="push_chat_silent">Сервер не отвечает</string>
     <string name="push_disable">Отключить уведомления</string>
     <string name="push_no_bundled_note">В эту сборку не включены публичные серверы. Нужен каталог с ключами Watcher и Gateway от проверенных операторов.</string>
+    <string name="push_list_loading">Загружаем список серверов через Tor</string>
+    <string name="push_list_failed">Не удалось загрузить список серверов. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>
+    <string name="push_list_empty">Серверов для уведомлений пока нет. Echo проверяет список, пока открыт, и сам включит уведомления, когда серверы появятся.</string>
     <string name="push_scan_catalog">Сканировать каталог</string>
     <string name="push_catalog_label">Каталог серверов</string>
     <string name="push_operators_note">Проверьте, что серверы принадлежат разным людям или компаниям. Приложение выбирает пару по указанным в каталоге именам операторов.</string>

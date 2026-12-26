@@ -214,8 +214,11 @@ private fun Session(vm: EchoModel, s: Screen, incoming: String, consumed: () -> 
                                 Icons.Default.Notifications,
                                 stringResource(R.string.notifications),
                                 stringResource(
-                                    if (s.push.enabled) R.string.notifications_via_google_play
-                                    else R.string.notifications_off
+                                    when {
+                                        s.push.enabled -> R.string.notifications_via_google_play
+                                        s.push.expecting -> R.string.notifications_waiting
+                                        else -> R.string.notifications_off
+                                    }
                                 ),
                             ) {
                                 go("push")

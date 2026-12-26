@@ -50,6 +50,7 @@
     <string name="error_profile_open">无法打开加密资料。数据未被修改。</string>
     <string name="notifications_via_google_play">通过 Google Play</string>
     <string name="notifications_off">已关闭</string>
+    <string name="notifications_waiting">正在等待服务器</string>
 
     <!-- Chat list -->
     <string name="empty_chats_title">开始对话</string>
@@ -240,6 +241,9 @@
     <string name="push_chat_silent">服务器没有响应</string>
     <string name="push_disable">关闭通知</string>
     <string name="push_no_bundled_note">此版本不包含公共服务器。你需要来自可信运营方的 Watcher 和 Gateway 密钥目录。</string>
+    <string name="push_list_loading">正在通过 Tor 下载服务器列表</string>
+    <string name="push_list_failed">无法下载服务器列表。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>
+    <string name="push_list_empty">目前还没有通知服务器。Echo 打开时会检查列表，有可用的服务器后会自动开启通知。</string>
     <string name="push_scan_catalog">扫描目录</string>
     <string name="push_catalog_label">服务器目录</string>
     <string name="push_operators_note">请确认两个服务器由不同个人或公司运营。应用会根据目录中的运营方名称配对选择。</string>

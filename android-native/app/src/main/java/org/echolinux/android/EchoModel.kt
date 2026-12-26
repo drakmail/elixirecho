@@ -31,6 +31,8 @@ internal class EchoModel(
     private val profile: String,
     urls: List<String>,
     onions: List<String> = emptyList(),
+    source: CatalogSource? = null,
+    tor: TorClient = NativeTor,
 ) : AndroidViewModel(app) {
     constructor(
         app: Application
@@ -60,9 +62,17 @@ internal class EchoModel(
     }
     private val main = Executors.newSingleThreadScheduledExecutor()
     private val io = Executors.newFixedThreadPool(3)
-    private val route = Routes(File(app.noBackupFilesDir, "arti").absolutePath)
+    private val route = Routes(File(app.noBackupFilesDir, "arti").absolutePath, tor)
     private val relays = Relays(::dispatch, ::receive, ::ack, urls, onions, { ack(it, false) })
-    private val push = PushControl(app, ::dispatch, ::ackPush, urls)
+    private val push =
+        PushControl(
+            app,
+            ::dispatch,
+            ::ackPush,
+            urls,
+            source ?: CatalogSource.load(app),
+            tor,
+        )
     private val _screen = MutableStateFlow(Screen())
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 24)
     val screen = _screen.asStateFlow()
@@ -502,7 +512,7 @@ internal class EchoModel(
             } + downloads.pending(labels, SystemClock.elapsedRealtime())
         )
         relays.refetch(a.chats.filter(a::active).flatMap { it.evictedEvents() })
-        push.sync(a, route)
+        push.sync(a, route, foreground || leaving)
         status()
     }
 
@@ -520,6 +530,8 @@ internal class EchoModel(
             pendingFile = null
             pending?.invoke()
         }
+        // This must not hold up messages. A failed commit has already been reported.
+        if (foreground) runCatching { followList() }
         if (push.refreshDue(a)) {
             val next = a.candidate()
             if (push.reconcile(next)) commit(next)
@@ -562,23 +574,42 @@ internal class EchoModel(
 
     fun enablePush(catalog: String) = dispatch {
         try {
-            val next = a.candidate()
             val pair =
-                if (catalog.isNotBlank()) PushPlan.select(catalog)
-                else
-                    push.replacement(next)
-                        ?: next.data.optJSONObject("push")
-                        ?: PushPlan.select(push.bundled)
-            next.data.put("push", pair)
-            commit(next, enrolling = true)
-            push.registration.register(pair.o("gateway").s("vapid"))
-            push.registration.allow(a.chats.any { it.notifies() })
-            status()
+                if (catalog.isNotBlank()) PushPlan.select(catalog).put("ours", false)
+                else push.choice.choose(a)
+            usePair(pair, refresh = true)
         } catch (_: ProfileWriteFailure) {
             // commit already reported the storage error.
         } catch (_: Exception) {
             error(R.string.error_push_catalog)
         }
+    }
+
+    /** The signed list can bring the first pair of servers, replace it or take it away. */
+    private fun followList() {
+        val pair = push.choice.review(a)
+        if (pair !== a.data.optJSONObject("push")) usePair(pair, refresh = false)
+    }
+
+    /** Null means that there are no servers now, and notifications start when they appear. */
+    private fun usePair(pair: Obj?, refresh: Boolean) {
+        val registration = push.registration
+        val next = a.candidate()
+        if (pair == null) {
+            registration.unregister(expect = true)
+            next.data.remove("push")
+            commit(next)
+            return
+        }
+        val vapid = pair.o("gateway").s("vapid")
+        val known = registration.matches(vapid)
+        // If Echo stops before it has registered again, it continues at the next start.
+        if (!known) push.expect(pair)
+        next.data.put("push", pair)
+        commit(next, enrolling = true)
+        if (refresh || !known) registration.register(vapid)
+        registration.allow(a.chats.any { it.notifies() })
+        status()
     }
 
     fun disablePush() = dispatch {

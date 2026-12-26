@@ -2,6 +2,7 @@ package org.echolinux.android
 
 import android.content.Context
 import java.io.File
+import okhttp3.OkHttpClient
 
 internal data class PushView(
     val enabled: Boolean = false,
@@ -13,25 +14,114 @@ internal data class PushView(
     val waiting: Int = 0,
     val silent: Int = 0,
     val chats: Map<String, PushState> = emptyMap(),
+    val expecting: Boolean = false, // allowed, but there is no pair of servers yet
+    val list: ListState = ListState.OFF,
 )
 
-/**
- * Publication of subscription changes always uses Arti, even for a direct conversation. When the
- * foreground chat mode is Tor we reuse its client.
- */
+/** Everything about notifications goes through Tor. In direct mode it needs a client of its own. */
+internal class PushRoute(private val own: Routes) {
+    fun client(net: String, chats: Routes): OkHttpClient? {
+        if (net == "tor") {
+            check(chats.mode == "tor")
+            return chats.client
+        }
+        if (own.mode.isEmpty()) own.start("tor") else own.tick()
+        return own.client
+    }
+
+    fun stop() {
+        if (own.mode.isNotEmpty()) own.stop()
+    }
+}
+
+/** What the user has allowed on this phone, apart from the profile. */
+internal interface PushConsent {
+    /** Notifications are on, but there are no servers yet. */
+    val expected: Boolean
+    /** Android may show notifications. */
+    val permitted: Boolean
+
+    /** There is a registration with Google for the Gateway with this key. */
+    fun matches(vapid: String): Boolean
+}
+
+/** Decides which pair of servers to use. It changes neither the profile nor the registration. */
+internal class PushChoice(
+    private val catalog: PushCatalog,
+    private val consent: PushConsent,
+    private val clock: () -> Long = ::now,
+) {
+    // Older profiles have no mark.
+    private fun ours(pair: Obj) =
+        if (pair.has("ours")) pair.getBoolean("ours") else catalog.bundled.knows(pair)
+
+    /**
+     * The user turns notifications on or refreshes them. Null means that Echo has to wait for the
+     * list. A pair from a catalog of the user stays as it is.
+     */
+    fun choose(a: Account): Obj? {
+        val pair = a.data.optJSONObject("push")
+        if (pair != null && !ours(pair)) return pair
+        catalog.refresh()
+        if (pair == null)
+            return if (catalog.remote) null else catalog.servers.select().put("ours", true)
+        val signed = catalog.signed
+        return when {
+            signed != null && signed.find(pair) == null -> signed.replace(pair)?.put("ours", true)
+            // The servers do not answer.
+            a.pushWaiting().second > 0 && !catalog.servers.isEmpty ->
+                catalog.servers.select().put("ours", true)
+            else -> pair
+        }
+    }
+
+    /**
+     * The pair that the signed list leads to: the same object if nothing changes, or null if there
+     * are no servers for us. The user has already agreed to notifications.
+     */
+    fun review(a: Account): Obj? {
+        val pair = a.data.optJSONObject("push")
+        if (!catalog.remote) return pair
+        if (pair == null) {
+            val ready = consent.expected && !catalog.due && !catalog.servers.isEmpty
+            return if (ready && consent.permitted) catalog.servers.select().put("ours", true)
+            else null
+        }
+        if (!consent.matches(pair.o("gateway").s("vapid"))) return pair
+        if (!pair.has("ours")) return pair.without().put("ours", ours(pair))
+        val signed = catalog.signed
+        if (!pair.getBoolean("ours") || signed == null) return pair
+        val next = signed.review(pair, clock())
+        if (next == null || next.has("leave") || signed.find(pair) != null) return next
+        // Another pair. Without the system permission do not register with Google again.
+        return next.takeIf { consent.permitted }
+    }
+
+    /**
+     * Whether to look for a new list now. [open] tells whether the user is in Echo. The list matters
+     * only to those who use our servers or wait for them.
+     */
+    fun checking(a: Account, open: Boolean): Boolean {
+        if (!open || !catalog.remote) return false
+        val pair = a.data.optJSONObject("push")
+        return (if (pair != null) ours(pair) else consent.expected) && catalog.due
+    }
+}
+
 internal class PushControl(
     ctx: Context,
     dispatch: (() -> Unit) -> Unit,
     ack: (String) -> Unit,
     urls: List<String>,
+    source: CatalogSource = CatalogSource.load(ctx),
+    tor: TorClient = NativeTor,
 ) {
     val registration = Registration(ctx)
-    val bundled =
-        ctx.resources.openRawResource(R.raw.push_catalog).bufferedReader().use { it.readText() }
-    private val available =
-        Obj(bundled).a("watchers").length() > 0 && Obj(bundled).a("gateways").length() > 0
+    private val catalog =
+        PushCatalog(source, ctx.rawText(R.raw.push_catalog), CatalogFile(ctx), dispatch)
+    val choice = PushChoice(catalog, registration)
     private val sender = Relays(dispatch, {}, ack, urls)
-    private val arti = Routes(File(ctx.noBackupFilesDir, "arti").absolutePath)
+    private val route = PushRoute(Routes(File(ctx.noBackupFilesDir, "arti").absolutePath, tor))
     private var revision = -1L
     private var checked = 0L
     private var used = 0L
@@ -41,9 +131,11 @@ internal class PushControl(
     fun view(a: Account): PushView {
         val pair = a.data.optJSONObject("push")
         val (waiting, silent) = a.pushWaiting()
+        val expecting = pair == null && catalog.remote && registration.expected
+        val list = if (expecting) catalog.state else ListState.OFF
         return PushView(
             pair != null,
-            available,
+            catalog.remote || !catalog.bundled.isEmpty,
             pair?.o("watcher")?.s("operator").orEmpty(),
             pair?.o("gateway")?.s("operator").orEmpty(),
             registration.state,
@@ -52,6 +144,8 @@ internal class PushControl(
             silent,
             if (pair == null) emptyMap()
             else a.chats.filter { it.notifies() }.associate { it.s("id") to a.pushState(it.s("id")) },
+            expecting,
+            if (list == ListState.READY && registration.permitted) ListState.LOADING else list,
         )
     }
 
@@ -65,16 +159,8 @@ internal class PushControl(
                 registration.hasCodes ||
                 now() - checked > 3600000)) || a.pushDue(restored)
 
-    /** Another pair from our own catalog, if the servers of this one do not answer. */
-    fun replacement(a: Account): Obj? {
-        val pair = a.data.optJSONObject("push") ?: return null
-        val known = Obj(bundled)
-        val ours =
-            listOf("watchers" to "watcher", "gateways" to "gateway").all { (list, role) ->
-                known.a(list).objects().any { it.s("id") == pair.o(role).s("id") }
-            }
-        return if (ours && a.pushWaiting().second > 0) PushPlan.select(bundled) else null
-    }
+    /** From now until the registration for [pair] Echo may choose servers itself. */
+    fun expect(pair: Obj) = registration.expect(catalog.remote && pair.optBoolean("ours"))
 
     fun reconcile(a: Account, enrolling: Boolean = false): Boolean {
         val key = a.data.optJSONObject("push")?.o("gateway")?.s("vapid").orEmpty()
@@ -91,10 +177,12 @@ internal class PushControl(
         return a.syncPush(restored, consent, codes)
     }
 
-    fun sync(a: Account, chatRoute: Routes) {
+    /** [open] tells whether the user is in Echo. The list never keeps it connected. */
+    fun sync(a: Account, chats: Routes, open: Boolean) {
         val events = a.pushQueue()
         val gateway = a.data.optJSONObject("push")?.o("gateway")
-        if (events.isNotEmpty()) used = now()
+        val checking = choice.checking(a, open)
+        if (events.isNotEmpty() || checking) used = now()
         // Requests go out one by one. Do not restart Tor for each of them.
         if (
             now() - used !in 0..60000 ||
@@ -103,20 +191,15 @@ internal class PushControl(
             stop()
             return
         }
-        val tor =
-            if (a.net == "tor") {
-                check(chatRoute.mode == "tor")
-                chatRoute.client
-            } else {
-                if (arti.mode.isEmpty()) arti.start("tor") else arti.tick()
-                arti.client
-            }
+        val tor = route.client(a.net, chats)
         sender.sync(tor, emptySet(), events)
+        if (checking) catalog.sync(tor) else catalog.stop()
     }
 
     fun stop() {
         sender.stop()
-        if (arti.mode.isNotEmpty()) arti.stop()
+        catalog.stop()
+        route.stop()
     }
 
     fun clearSession() {

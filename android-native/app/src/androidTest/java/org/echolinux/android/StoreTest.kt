@@ -52,6 +52,38 @@ class StoreTest {
         }
     }
 
+    @Test
+    fun interruptedWriteKeepsTheLastCatalog() {
+        val file = java.io.File(ctx.noBackupFilesDir, "push-catalog")
+        val unfinished = java.io.File("$file.new")
+        fun clean() {
+            file.deleteRecursively()
+            unfinished.delete()
+            ctx.deleteSharedPreferences("push-catalog")
+        }
+        clean()
+        try {
+            assertNull(CatalogFile(ctx).read())
+            assertEquals(0L to 0, CatalogFile(ctx).plan)
+            CatalogFile(ctx).write(byteArrayOf(1, 2, 3))
+            CatalogFile(ctx).plan = 5L to 2
+            // Echo has been killed in the middle of the next write.
+            unfinished.writeBytes(byteArrayOf(9))
+            assertArrayEquals(byteArrayOf(1, 2, 3), CatalogFile(ctx).read())
+            CatalogFile(ctx).write(byteArrayOf(4))
+            assertArrayEquals(byteArrayOf(4), CatalogFile(ctx).read())
+            assertEquals(5L to 2, CatalogFile(ctx).plan)
+            // A file that Echo cannot read is not the same as no file.
+            file.delete()
+            file.mkdir()
+            java.io.File(file, "x").writeBytes(byteArrayOf(1))
+            assertTrue(runCatching { CatalogFile(ctx).read() }.isFailure)
+            assertTrue(runCatching { CatalogFile(ctx).write(byteArrayOf(5)) }.isFailure)
+        } finally {
+            clean()
+        }
+    }
+
     private inline fun EchoDb.use(block: (EchoDb) -> Unit) {
         try {
             block(this)

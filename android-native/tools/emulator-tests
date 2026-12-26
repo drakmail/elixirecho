@@ -62,6 +62,9 @@ case "${1:-local}" in
   tor)
     instrument "$namespace.LiveTorTest" -e liveTor 1
     ;;
+  onion)
+    instrument "$namespace.LiveOnionTest" -e liveOnion 1
+    ;;
   rtc)
     start_local 18127 build/android-host/rtc-test
     instrument "$namespace.DesktopCallsTest" -e desktopRtc 1
@@ -80,7 +83,7 @@ case "${1:-local}" in
     python3 android/services/doze_test.py --awake-first
     ;;
   *)
-    echo "Usage: $0 install|local|tor|rtc|push|doze|push-doze" >&2
+    echo "Usage: $0 install|local|tor|onion|rtc|push|doze|push-doze" >&2
     exit 2
     ;;
 esac

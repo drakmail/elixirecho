@@ -340,6 +340,7 @@
     <string name="error_payment_invalid">Vérifiez le montant, le bénéficiaire et l\'IBAN.</string>
     <string name="location">Position</string>
     <string name="location_compose_note">Saisissez des coordonnées ou utilisez la position actuelle de votre appareil.</string>
+    <string name="location_tor_note">Dans une discussion via Tor, Echo utilise uniquement le GPS, car la localisation par réseau passe hors de Tor. En intérieur, elle peut échouer.</string>
     <string name="location_use_mine">Utiliser ma position</string>
     <string name="location_finding">Recherche de votre position…</string>
     <string name="location_latitude">Latitude</string>

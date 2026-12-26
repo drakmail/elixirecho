@@ -38,6 +38,7 @@ internal class LocationTracker(
     val state = _state.asStateFlow()
 
     private var manager: LocationManager? = null
+    private var providers = emptyList<String>()
     private var lastSent = 0L
     private var lastPoint: Obj? = null
     private var pendingChat = ""
@@ -61,18 +62,30 @@ internal class LocationTracker(
 
             override fun onProviderDisabled(provider: String) {
                 val mgr = manager ?: return
-                val anyEnabled =
-                    runCatching {
-                            mgr.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                                mgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-                        }
-                        .getOrDefault(false)
+                val anyEnabled = providers.any { enabled(mgr, it) }
                 if (!anyEnabled && (_state.value.waiting || _state.value.sharing)) {
                     stop()
                     onUnavailable()
                 }
             }
         }
+
+    private fun enabled(mgr: LocationManager, provider: String) =
+        runCatching { mgr.isProviderEnabled(provider) }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
+    private fun startUpdates(): Boolean {
+        val mgr = manager ?: return false
+        var started = false
+        for (provider in providers) {
+            if (!enabled(mgr, provider)) continue
+            runCatching {
+                mgr.requestLocationUpdates(provider, 5_000L, 5f, listener, Looper.getMainLooper())
+                started = true
+            }
+        }
+        return started
+    }
 
     private fun stopUpdates() {
         main.removeCallbacks(timeout)
@@ -88,8 +101,12 @@ internal class LocationTracker(
         _state.value = LiveLocationState()
     }
 
+    /**
+     * The network provider sends nearby Wi-Fi and cell identifiers to the location service of the
+     * phone outside Tor, so a Tor chat uses GPS only.
+     */
     @SuppressLint("MissingPermission")
-    fun locate() {
+    fun locate(tor: Boolean) {
         val current = _state.value
         if (current.sharing || pendingChat.isNotEmpty() || current.waiting) return
         val mgr = context.getSystemService(LocationManager::class.java)
@@ -98,25 +115,13 @@ internal class LocationTracker(
             return
         }
         manager = mgr
-        val providers =
-            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
-                runCatching { mgr.isProviderEnabled(it) }.getOrDefault(false)
-            }
-        if (providers.isEmpty()) {
-            onUnavailable()
-            return
-        }
+        providers =
+            if (tor) listOf(LocationManager.GPS_PROVIDER)
+            else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         _state.value = LiveLocationState(waiting = true)
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, 30_000L)
-        var started = false
-        for (provider in providers) {
-            runCatching {
-                mgr.requestLocationUpdates(provider, 5_000L, 5f, listener, Looper.getMainLooper())
-                started = true
-            }
-        }
-        if (!started) {
+        if (!startUpdates()) {
             clear()
             onUnavailable()
             return
@@ -163,7 +168,8 @@ internal class LocationTracker(
                 if (point.has("acc")) point.getDouble("acc") else null,
             )
         } else if (current.waiting) {
-            main.removeCallbacks(timeout)
+            // The point waits for the user's decision. Live sharing starts the updates again.
+            stopUpdates()
             lastPoint = point
             _state.value =
                 LiveLocationState(
@@ -207,6 +213,10 @@ internal class LocationTracker(
         _state.value = current.copy(chatId = chatId, uid = uid, until = until)
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, remaining)
+        if (!startUpdates()) {
+            stop()
+            onUnavailable()
+        }
     }
 
     fun cancel() {

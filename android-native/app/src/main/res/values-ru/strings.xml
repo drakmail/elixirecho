@@ -340,6 +340,7 @@
     <string name="error_payment_invalid">Проверьте сумму, получателя и IBAN.</string>
     <string name="location">Геопозиция</string>
     <string name="location_compose_note">Введите координаты или используйте текущее местоположение устройства.</string>
+    <string name="location_tor_note">В чате через Tor Echo использует только GPS, потому что определение по сети работает в обход Tor. В помещении место может не определиться.</string>
     <string name="location_use_mine">Определить местоположение</string>
     <string name="location_finding">Определение местоположения…</string>
     <string name="location_latitude">Широта</string>

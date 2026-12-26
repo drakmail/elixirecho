@@ -780,6 +780,7 @@ internal fun Conversation(
     if (locationCreate) {
         LocationCreateDialog(
             chatId = c.id,
+            tor = c.net == "tor",
             vm = vm,
             onDismiss = { locationCreate = false },
         )

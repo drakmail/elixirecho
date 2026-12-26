@@ -1,11 +1,19 @@
 package org.echolinux.android
 
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+import kotlin.concurrent.thread
+import okhttp3.Dns
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
@@ -102,5 +110,81 @@ class RoutesTest {
         assertNull(routes.client)
         assertEquals("", routes.mode)
         assertTrue(old.dispatcher.executorService.isShutdown)
+    }
+
+    /** Records connection attempts and refuses them. The first one can hang until it is closed. */
+    private class Recorder(private val hang: Boolean = false) : SocketFactory(), Dns {
+        val hosts = CopyOnWriteArrayList<String>()
+        val connecting = CountDownLatch(1)
+
+        override fun lookup(hostname: String) =
+            listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
+
+        override fun createSocket() =
+            object : Socket() {
+                private val closed = CountDownLatch(1)
+
+                override fun connect(remote: SocketAddress, timeout: Int) {
+                    hosts += (remote as InetSocketAddress).hostString
+                    connecting.countDown()
+                    if (hang && hosts.size == 1) closed.await(10, TimeUnit.SECONDS)
+                    throw IOException("Recorded")
+                }
+
+                override fun close() {
+                    closed.countDown()
+                    super.close()
+                }
+            }
+
+        private fun unsupported(): Socket = throw IOException("Unexpected connect")
+
+        override fun createSocket(host: String, port: Int) = unsupported()
+
+        override fun createSocket(host: InetAddress, port: Int) = unsupported()
+
+        override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int) =
+            unsupported()
+
+        override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int) =
+            unsupported()
+    }
+
+    private val blob =
+        obj(
+            "x" to "a".repeat(64),
+            "size" to 10,
+            "iv" to ByteArray(12).b64(),
+            "k" to ByteArray(32).b64(),
+        )
+
+    private fun Routes.recorded(net: Recorder) =
+        checkNotNull(client).newBuilder().dns(net).socketFactory(net).build()
+
+    @Test
+    fun queuedJobCannotUseStoppedRoute() {
+        val routes = Routes("unused").apply { start("clear") }
+        val net = Recorder()
+        val client = routes.recorded(net)
+        assertTrue(runCatching { Blobs.download(client, blob) }.isFailure)
+        assertEquals(listOf("nostr.download", "blossom.yakihonne.com"), net.hosts.toList())
+        net.hosts.clear()
+        routes.stop()
+        assertTrue(runCatching { Blobs.download(client, blob) }.isFailure)
+        assertEquals("unavailable", Bot.fetchDirectory(client, "example.com", "a".repeat(22)))
+        assertEquals(emptyList<String>(), net.hosts.toList())
+    }
+
+    @Test
+    fun cancelledTransferDoesNotTryNextServer() {
+        val routes = Routes("unused").apply { start("clear") }
+        val net = Recorder(hang = true)
+        val client = routes.recorded(net)
+        val job = thread { runCatching { Blobs.download(client, blob) } }
+        assertTrue(net.connecting.await(5, TimeUnit.SECONDS))
+        routes.stop()
+        job.join(5000)
+        assertFalse(job.isAlive)
+        assertEquals(listOf("nostr.download"), net.hosts.toList())
     }
 }

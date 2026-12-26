@@ -342,6 +342,7 @@
     <string name="error_payment_invalid">Check the amount, recipient and IBAN.</string>
     <string name="location">Location</string>
     <string name="location_compose_note">Enter coordinates or use your device\'s current location.</string>
+    <string name="location_tor_note">In a Tor chat, Echo uses GPS only, because network location works outside Tor. Indoors it may not find you.</string>
     <string name="location_use_mine">Use my location</string>
     <string name="location_finding">Finding your location…</string>
     <string name="location_latitude">Latitude</string>

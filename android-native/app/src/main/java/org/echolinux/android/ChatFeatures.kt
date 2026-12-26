@@ -515,6 +515,7 @@ internal fun LocationBubble(loc: LocationView, ink: Color, onOpen: () -> Unit) {
 @Composable
 internal fun LocationCreateDialog(
     chatId: String,
+    tor: Boolean,
     vm: EchoModel,
     onDismiss: () -> Unit,
 ) {
@@ -538,7 +539,7 @@ internal fun LocationCreateDialog(
             val granted =
                 result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                     result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-            if (granted) vm.location.locate()
+            if (granted) vm.location.locate(tor)
             else Toast.makeText(ctx, R.string.error_location_unavailable, Toast.LENGTH_LONG).show()
         }
 
@@ -559,6 +560,7 @@ internal fun LocationCreateDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Note(stringResource(R.string.location_compose_note))
+                if (tor) Note(stringResource(R.string.location_tor_note))
                 if (!trackerState.sharing) {
                     OutlinedButton(
                         enabled = !trackerState.waiting,
@@ -573,7 +575,7 @@ internal fun LocationCreateDialog(
                                     ctx,
                                     Manifest.permission.ACCESS_COARSE_LOCATION,
                                 ) == PackageManager.PERMISSION_GRANTED
-                            if (fine || coarse) vm.location.locate()
+                            if (fine || coarse) vm.location.locate(tor)
                             else
                                 permLauncher.launch(
                                     arrayOf(

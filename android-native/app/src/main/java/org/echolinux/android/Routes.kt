@@ -11,6 +11,7 @@ import java.net.SocketException
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import okhttp3.Dns
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 
 /**
@@ -91,9 +92,31 @@ internal class ArtiSockets(private val port: Int, private val password: String) 
         unsupported()
 }
 
+/**
+ * A background job can hold the client of a stopped route and start another request with it, for
+ * example to the second Blossom server. After a switch from Direct to Tor that would reveal the IP.
+ * OkHttp registers a call before the interceptors run, so a call is either cancelled or refused.
+ */
+private class RouteGate : Interceptor {
+    @Volatile var closed = false
+
+    override fun intercept(chain: Interceptor.Chain) =
+        if (closed) throw IOException("The route is stopped") else chain.proceed(chain.request())
+}
+
+/** Clients derived with newBuilder share the gate and the dispatcher, so they stop as well. */
+private fun OkHttpClient.retire() {
+    // Close first: a call that cancelAll does not see must find the gate closed.
+    interceptors.filterIsInstance<RouteGate>().forEach { it.closed = true }
+    dispatcher.cancelAll()
+    connectionPool.evictAll()
+    dispatcher.executorService.shutdown()
+}
+
 internal fun httpClient(tor: ArtiSockets? = null) =
     OkHttpClient.Builder()
         .apply {
+            addInterceptor(RouteGate())
             proxy(Proxy.NO_PROXY)
             followRedirects(false)
             followSslRedirects(false)
@@ -174,9 +197,7 @@ internal class Routes(private val root: String) {
     fun stop() {
         val old = client
         client = null
-        old?.dispatcher?.cancelAll()
-        old?.connectionPool?.evictAll()
-        old?.dispatcher?.executorService?.shutdown()
+        old?.retire()
         if (password.isNotEmpty()) Native.run("torStop")
         password = ""
         mode = ""

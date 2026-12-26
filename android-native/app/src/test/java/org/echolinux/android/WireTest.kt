@@ -40,4 +40,17 @@ class WireTest {
             assertTrue(Mls.receive(updated, 0, removed.s("body"), Obj()).getBoolean("removed"))
         }
     }
+
+    @Test
+    fun invitationWithTheOldWebAddress() {
+        val link = Invites.make("Яна", randomBytes(32), Wire.PQ)
+        val old = "https://leag1234.github.io/echo-app/app/"
+        for (base in listOf(old, old.dropLast(1))) {
+            val inv = Invites.parse(link.replace(Wire.BASE, base))
+            assertEquals("Яна", inv.s("name"))
+            assertEquals(Invites.parse(link).toString(), inv.toString())
+        }
+        for (base in listOf("https://leag1234.github.io/", old.replace(".io/", ".io.example/")))
+            assertTrue(runCatching { Invites.parse(link.replace(Wire.BASE, base)) }.isFailure)
+    }
 }

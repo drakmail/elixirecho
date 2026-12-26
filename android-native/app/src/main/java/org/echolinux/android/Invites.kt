@@ -5,6 +5,8 @@ package org.echolinux.android
  * subscription, gateway address or push setting goes in it.
  */
 internal object Invites {
+    // github.io is the old address of the web client. Its links are still in use, and the desktop
+    // accepts them too. The manifest doesn't declare that host, so they come by paste, QR or Share.
     private val link =
         Regex(
             """^(?:(?:https://(?:elixirecho\.org/app|leag1234\.github\.io/echo-app/app)/?)?#?i=)?([a-zA-Z0-9_-]{16,})(?:&c=[0-9a-f]{24,64})?$"""

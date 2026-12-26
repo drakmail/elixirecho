@@ -26,6 +26,62 @@ class GroupsTest {
     }
 
     @Test
+    fun helloCannotTurnDirectChatIntoGroup() {
+        for (early in listOf(true, false)) {
+            val a = mobile("Аня")
+            val b = mobile("Борис")
+            val aDirect = a.newDirect("Борис")
+            val inv = Invites.parse(aDirect.s("link"))
+            a.takeEvents()
+            val bDirect = b.accept(aDirect.s("link"))
+            a.incoming(b.takeEvents().single())
+            val welcome = a.takeEvents().single()
+            val state = aDirect.o("state")
+            val hello = helloPacket(inv, Invites.hello(inv, state, "Группа"))
+            for (event in if (early) listOf(hello, welcome) else listOf(welcome, hello)) {
+                assertTrue(b.incoming(event))
+            }
+            assertFalse(bDirect.optBoolean("group"))
+            assertEquals("Аня", bDirect.s("title"))
+
+            val change = Mls.commit(state, listOf(Mls.identity("Eve").s("kp")))
+            val packet = Wire.packet(aDirect.s("tag"), change.s("body"))
+            assertThrows(IllegalArgumentException::class.java) { b.incoming(packet) }
+            assertEquals(2, Mls.members(bDirect.o("state")).size)
+        }
+    }
+
+    @Test
+    fun lateHelloBringsTheFirstMessage() {
+        val a = mobile("Аня")
+        val b = mobile("Борис")
+        val aDirect = a.newDirect("Борис")
+        val inv = Invites.parse(aDirect.s("link"))
+        val first = obj("id" to id(), "text" to "Привет", "ts" to now())
+        val body = obj("n" to "Аня", "k" to aDirect.o("keys").s("kp"), "m" to first).toString()
+        val hello =
+            obj(
+                "h" to body,
+                "spk" to aDirect.o("keys").s("key"),
+                "sig" to Mls.sign(aDirect.o("keys"), Invites.signed(inv, "hello", body)),
+            )
+        a.takeEvents()
+        val bDirect = b.accept(aDirect.s("link"))
+        a.incoming(b.takeEvents().single())
+        b.incoming(a.takeEvents().single())
+        assertTrue(bDirect.has("state"))
+        assertTrue(b.incoming(helloPacket(inv, hello)))
+        assertEquals("Привет", bDirect.history().single().s("text"))
+        assertFalse(bDirect.has("invite"))
+    }
+
+    private fun helloPacket(inv: Obj, body: Obj) =
+        Wire.packet(
+            Wire.tag(inv.bin("secret"), "hello"),
+            Wire.seal(inv.bin("secret"), "hello", body),
+        )
+
+    @Test
     fun oldNewAndUnorderedEpochs() {
         val admin = mobile("Админ")
         val a = admin.newGroup("Созвон")

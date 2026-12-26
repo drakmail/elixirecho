@@ -177,7 +177,8 @@ private fun Account.receiveHello(chat: Obj, body: Obj) {
             chat.put("bot", true).put("botInfo", info)
         }
     }
-    if (h.has("g") && !chat.has("nameV")) {
+    // Once joined, only the Welcome tells whether this is a group.
+    if (h.has("g") && !chat.has("nameV") && !chat.has("state")) {
         chat.put("title", h.o("g").s("name").clean(60)).put("group", true)
     } else if (h.has("m") && !chat.optBoolean("group")) {
         val first = h.o("m")
@@ -314,7 +315,10 @@ internal fun Account.handleInvite(chat: Obj, channel: String, envelope: String) 
                     .put("group", true)
                     .put("tag", groupTag)
                     .put("title", meta.o("g").s("name").clean(60))
-            } else require(Mls.members(state).size == 2 && state.getInt("me") == 1)
+            } else {
+                require(Mls.members(state).size == 2 && state.getInt("me") == 1)
+                chat.put("group", false)
+            }
             activate(chat, state, admin)
             if (group || chat.optBoolean("helloSeen")) {
                 chat.remove("invite")

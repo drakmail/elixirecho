@@ -37,18 +37,18 @@ Android отмечает свои сообщения [скрытым призн�
 
 ## Проверка зависимостей сборки
 
-Перед первым запуском `gradlew` проверьте обёртку и значение `distributionSha256Sum` в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) по [контрольным суммам Gradle](https://gradle.org/release-checksums/) для 8.14.3. Сравните первую строку с Wrapper JAR, вторую с дистрибутивом Binary-only. Команды выполняются в Bash из корня репозитория.
+Перед первым запуском `gradlew` проверьте обёртку и значение `distributionSha256Sum` в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) по [контрольным суммам Gradle](https://gradle.org/release-checksums/) для версии, указанной там же в `distributionUrl`. Сравните первую строку с Wrapper JAR, вторую с дистрибутивом Binary-only. Команды выполняются в Bash из корня репозитория.
 
 ```sh
 sha256sum android/gradle/wrapper/gradle-wrapper.jar
 grep '^distributionSha256Sum=' android/gradle/wrapper/gradle-wrapper.properties
 ```
 
-В [списке Gradle](gradle/verification-metadata.xml) записаны SHA-256 библиотек, инструментов и их метаданных. Если Gradle остановился на неизвестном файле, проверьте его имя, версию и происхождение перед добавлением. Хеш из локального кэша сам по себе не подтверждает происхождение. На примере AAPT2 для Linux проверить опубликованный файл можно без его запуска.
+В [списке Gradle](gradle/verification-metadata.xml) записаны SHA-256 библиотек, инструментов и их метаданных. Если Gradle остановился на неизвестном файле, проверьте его имя, версию и происхождение перед добавлением. Хеш из локального кэша сам по себе не подтверждает происхождение. На примере AAPT2 для Linux проверить опубликованный файл можно без его запуска. Версия берётся из того же списка.
 
 ```sh
 set -o pipefail
-version=8.13.2-14304508
+version=$(sed -n 's/.*name="aapt2-\(.*\)-linux\.jar".*/\1/p' android/gradle/verification-metadata.xml)
 base=https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2
 curl --fail --silent --show-error "$base/$version/aapt2-$version-linux.jar" | sha256sum
 grep -F -A1 "name=\"aapt2-$version-linux.jar\"" android/gradle/verification-metadata.xml

@@ -34,28 +34,6 @@ mobile::Json tor(const mobile::Json &r) {
     if (op == "torStop") {
         if (auto *old = std::exchange(s->handle, nullptr)) {
             s->stopQueue.push(old);
-            if (!s->stopperStarted) {
-                std::thread stopper([s] {
-                    for (;;) {
-                        EchoTor *target = nullptr;
-                        {
-                            std::unique_lock workerGuard(s->lock);
-                            s->cv.wait(workerGuard, [s] { return !s->stopQueue.empty(); });
-                            target = s->stopQueue.front();
-                            s->stopQueue.pop();
-                            s->stopping = true;
-                        }
-                        echo_tor_stop(target);
-                        {
-                            std::lock_guard workerGuard(s->lock);
-                            s->stopping = false;
-                        }
-                        s->cv.notify_all();
-                    }
-                });
-                stopper.detach();
-                s->stopperStarted = true;
-            }
             s->cv.notify_all();
         }
         return mobile::Json::object();
@@ -63,6 +41,29 @@ mobile::Json tor(const mobile::Json &r) {
     if (op == "torStart") {
         s->cv.wait(guard, [s] { return s->stopQueue.empty() && !s->stopping; });
         mobile::check(!s->handle);
+        // Creating a thread can fail. Do it before there is a client to stop.
+        if (!s->stopperStarted) {
+            std::thread stopper([s] {
+                for (;;) {
+                    EchoTor *target = nullptr;
+                    {
+                        std::unique_lock workerGuard(s->lock);
+                        s->cv.wait(workerGuard, [s] { return !s->stopQueue.empty(); });
+                        target = s->stopQueue.front();
+                        s->stopQueue.pop();
+                        s->stopping = true;
+                    }
+                    echo_tor_stop(target);
+                    {
+                        std::lock_guard workerGuard(s->lock);
+                        s->stopping = false;
+                    }
+                    s->cv.notify_all();
+                }
+            });
+            stopper.detach();
+            s->stopperStarted = true;
+        }
         s->handle = echo_tor_start(r.at("root").get_ref<const std::string &>().c_str(),
                                    r.at("password").get_ref<const std::string &>().c_str());
     }

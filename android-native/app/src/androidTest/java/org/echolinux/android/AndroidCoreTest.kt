@@ -52,6 +52,10 @@ class AndroidCoreTest {
             routes.start("clear")
             assertNotNull(routes.client)
             assertEquals("clear", routes.mode)
+            // Waits until the previous client has stopped.
+            routes.start("tor")
+            assertNull(routes.client)
+            assertEquals(0, routes.issue)
         } finally {
             routes.stop()
         }

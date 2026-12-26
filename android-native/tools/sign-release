@@ -3,8 +3,10 @@
 # arguments. apksigner prompts at the terminal unless CI injects passwords.
 set -euo pipefail
 umask 077
+remote=()
+if [[ ${1:-} == --without-remote-catalog ]]; then remote=("$1"); shift; fi
 if [[ $# -ne 3 ]]; then
-    echo "Usage: android/tools/sign-release /path/to/key.jks alias /path/to/new.apk" >&2
+    echo "Usage: android/tools/sign-release [--without-remote-catalog] /path/to/key.jks alias /path/to/new.apk" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -30,6 +32,7 @@ if [[ -n ${ECHO_KEY_PASS:-} ]]; then passwords+=(--key-pass env:ECHO_KEY_PASS); 
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias_name" \
     ${passwords[@]+"${passwords[@]}"} --v4-signing-enabled false --out "$temp/app.apk" "$input"
 unset ECHO_STORE_PASS ECHO_KEY_PASS
-ANDROID_BUILD_TOOLS="$tools" "$root/android/tools/check-apk" --release "$temp/app.apk"
+ANDROID_BUILD_TOOLS="$tools" "$root/android/tools/check-apk" --release \
+    ${remote[@]+"${remote[@]}"} "$temp/app.apk"
 ln "$temp/app.apk" "$out"
 echo "Verified release APK written to $out"

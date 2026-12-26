@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Local release checks, no network or device required.
+#
+# A release must know where to get the signed list of notification servers and which
+# two keys may sign it. A build without them needs --without-remote-catalog.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 release=false
-if [[ ${1:-} == --release ]]; then release=true; shift; fi
+remote=()
+while [[ ${1:-} == --* ]]; do
+    case "$1" in
+        --release) release=true ;;
+        --without-remote-catalog) remote=("$1") ;;
+        *) echo "Unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 apk="${1:-android/app/build/outputs/apk/staging/app-staging.apk}"
 tools=$(android/tools/build-tools)
 signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
@@ -28,6 +39,15 @@ if $release; then
         actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$signature")
         [[ "$expected" == "$actual" ]] || { echo "Unexpected release signing certificate" >&2; exit 1; }
     fi
+    # The build shortens file names, the resource table keeps the original ones.
+    file=$("$tools/aapt2" dump resources "$apk" \
+        | awk '$1 == "resource" { found = $3 == "raw/push_remote" } found && /\(file\)/ { print $3 }')
+    # Bash 3.2 on macOS treats an empty array as unset.
+    python3 -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    sys.stdout.buffer.write(apk.read(sys.argv[2]))
+' "$apk" "$file" | android/tools/check-push-remote ${remote[@]+"${remote[@]}"}
 else
     grep -q "^package: name='cloud.aiomi.echo.staging'" <<<"$badging"
 fi

@@ -3,6 +3,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default_keystore := env("ECHO_KEYSTORE", home_directory() + "/echo-release.jks")
 default_alias := env("ECHO_KEY_ALIAS", "echo-release")
 turn_endpoint := env("ECHO_TURN_ENDPOINT", "")
+# "none" allows a release that never downloads the signed list of notification servers
+remote_catalog := env("ECHO_REMOTE_CATALOG", "required")
+remote_option := if remote_catalog == "none" { "--without-remote-catalog" } else { "" }
 
 # List available recipes
 default:
@@ -21,6 +24,8 @@ release keystore=default_keystore alias=default_alias out="":
         echo "Keystore not found or unreadable: $ks" >&2
         exit 2
     fi
+    # The signed APK is checked as well, but do not wait for the build to find this out.
+    ./tools/check-push-remote {{remote_option}} < app/src/main/res/raw/push_remote.json
     version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
     target="{{out}}"
     if [[ -z "$target" ]]; then
@@ -35,7 +40,7 @@ release keystore=default_keystore alias=default_alias out="":
         gradle_args+=(-PechoTurnEndpoint="{{turn_endpoint}}")
     fi
     ./gradlew "${gradle_args[@]}"
-    ./tools/sign-release "$ks" "{{alias}}" "$target"
+    ./tools/sign-release {{remote_option}} "$ks" "{{alias}}" "$target"
 
 # Build the unsigned release APK only
 release-unsigned:
@@ -78,7 +83,7 @@ verify apk="":
     if [[ -z "$target" ]]; then
         target="build/release/Echo-${version}.apk"
     fi
-    ./tools/check-apk --release "$target"
+    ./tools/check-apk --release {{remote_option}} "$target"
 
 # Install the signed release APK onto a connected device via ADB
 install-release apk="":

@@ -29,8 +29,8 @@ internal class Account(
     val calls = mutableListOf<Obj>() // never serialized as plaintext
     var spokeAt = 0L // the last message of our own in this transaction
 
-    // The vault owns older messages. In-memory messages and queued
-    // ciphertexts are immutable once committed. See History.kt.
+    // The vault owns older messages. In-memory messages, posts and queued
+    // ciphertexts are immutable once committed. See History.kt and updatePost.
     internal var historySource: HistorySource? = null
     internal var revision: String? = null
     internal val dirty = mutableMapOf<Pair<String, String>, Obj?>()
@@ -160,7 +160,9 @@ internal class Account(
         q.remove(i)
         chatOrNull(chatId)?.let { c ->
             updateEvent(c, eventId) { m -> m.remove("event") }
-            c.posts().firstOrNull { it.s("event") == eventId }?.remove("event")
+            c.posts().firstOrNull { it.s("event") == eventId }?.let { p ->
+                c.updatePost(p.s("uid")) { it.remove("event") != null }
+            }
         }
         return true
     }
@@ -215,8 +217,11 @@ internal class Account(
                     if (m.s("delivery").isEmpty()) m.put("failed", true)
                 }
                 c.posts().firstOrNull { it.s("event") == eid }?.let { p ->
-                    p.remove("event")
-                    p.put("failed", true)
+                    c.updatePost(p.s("uid")) {
+                        it.remove("event")
+                        it.put("failed", true)
+                        true
+                    }
                 }
             }
             changed = true
@@ -361,7 +366,8 @@ internal const val OUTBOX_LIMIT = 2000
 internal class OutboxFull : IllegalStateException()
 
 internal fun Obj.forkChat(): Obj =
-    without("messages", "future")
+    without("messages", "posts", "future")
         .fork()
         .put("messages", Arr(history()))
+        .put("posts", Arr(posts()))
         .put("future", Arr(a("future").objects()))

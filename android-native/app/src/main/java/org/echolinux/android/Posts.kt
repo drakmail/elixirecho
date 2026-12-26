@@ -149,23 +149,37 @@ internal object Posts {
         }
     }
 
-    fun removeReply(post: Obj, targetUid: String, person: String, admin: Boolean): Boolean {
-        val replies = post.optJSONArray("replies") ?: return false
-        for (i in 0 until replies.length()) {
-            val reply = replies.getJSONObject(i)
-            val replyUid = reply.optJSONObject("ref")?.asUid() ?: reply.s("id")
-            if (replyUid != targetUid) continue
-            if (reply.s("by") != person && !admin) return false
-            replies.remove(i)
-            return true
+    fun replyIndex(post: Obj, uid: String) =
+        post.optJSONArray("replies")?.objects().orEmpty().indexOfFirst {
+            (it.optJSONObject("ref")?.asUid() ?: it.s("id")) == uid
         }
-        return false
+
+    fun removeReply(post: Obj, targetUid: String, person: String, admin: Boolean): Boolean {
+        val index = replyIndex(post, targetUid)
+        if (index < 0) return false
+        val replies = post.a("replies")
+        if (replies.getJSONObject(index).s("by") != person && !admin) return false
+        replies.remove(index)
+        return true
     }
 }
 
+/** For reading only. Every change goes through [updatePost]. */
 internal fun Obj.posts(): List<Obj> = optJSONArray("posts")?.objects().orEmpty()
 
-private fun Obj.ensurePosts(): Arr = optJSONArray("posts") ?: arr().also { put("posts", it) }
+/**
+ * Changes a copy of the post and puts it in place of the original. Saved posts are shared by all
+ * candidates, and the store recognises a changed post only by its new object. A change in place
+ * would survive a rollback and never reach the database. Without a change return false.
+ */
+internal fun Obj.updatePost(uid: String, change: (Obj) -> Boolean): Boolean {
+    val index = posts().indexOfFirst { it.s("uid") == uid }
+    if (index < 0) return false
+    val copy = a("posts").getJSONObject(index).fork()
+    if (!change(copy)) return false
+    a("posts").put(index, copy)
+    return true
+}
 
 private fun Obj.findPost(uid: String): Obj? = posts().firstOrNull { it.s("uid") == uid }
 
@@ -246,7 +260,10 @@ internal fun Account.sharePost(sourceId: String, uid: String, targetId: String):
     val self = Mls.self(to.o("state"))
     receivePost(to, self, payload, event)
     val newUid = self.s("id") + ":" + mid
-    to.findPost(newUid)?.put("source", origin)
+    to.updatePost(newUid) {
+        it.put("source", origin)
+        true
+    }
     return newUid
 }
 
@@ -325,12 +342,15 @@ internal fun Account.postAction(c: Obj, uid: String, kind: String, value: String
     val isAdmin = c.creatorPerson() == self.s("person")
     when (kind) {
         "hide" -> {
-            post.put("hidden", true)
+            c.updatePost(uid) {
+                it.put("hidden", true)
+                true
+            }
             return
         }
         "dismissReports" -> {
             require(isAdmin)
-            post.remove("reports")
+            c.updatePost(uid) { it.remove("reports") != null }
             return
         }
         "post-report" -> {
@@ -338,8 +358,11 @@ internal fun Account.postAction(c: Obj, uid: String, kind: String, value: String
             require(Posts.validReason(reason) && !isAdmin && !post.optBoolean("mine"))
             val reportId = id()
             sendPostReport(c, post, reportId, reason)
-            post.put("reported", obj("id" to reportId, "r" to reason, "tries" to 0))
-            post.put("hidden", true)
+            c.updatePost(uid) {
+                it.put("reported", obj("id" to reportId, "r" to reason, "tries" to 0))
+                it.put("hidden", true)
+                true
+            }
             return
         }
     }
@@ -486,10 +509,17 @@ private fun Account.applyPostControl(
     val post = c.findPost(targetUid)
     if (post == null) {
         if (kind == "post-del") {
-            for (existing in c.posts()) {
-                if (!existing.optBoolean("deleted") && Posts.removeReply(existing, targetUid, person, isAdmin))
-                    return true
-            }
+            val parent =
+                c.posts().firstOrNull {
+                    !it.optBoolean("deleted") && Posts.replyIndex(it, targetUid) >= 0
+                }
+            if (
+                parent != null &&
+                    c.updatePost(parent.s("uid")) {
+                        Posts.removeReply(it, targetUid, person, isAdmin)
+                    }
+            )
+                return true
         }
         if (defer) deferPostControl(c, sender, p, ts, isAdmin)
         return false
@@ -498,13 +528,17 @@ private fun Account.applyPostControl(
     if (kind == "post-del") {
         val owner = post.s("author") == person
         if (!owner && !isAdmin) return false
-        for (k in listOf("text", "file", "thumb", "replies", "takes", "takeHistory", "reports", "share"))
-            post.remove(k)
-        post.put("deleted", true).put("text", "")
+        c.updatePost(targetUid) {
+            for (k in listOf("text", "file", "thumb", "replies", "takes", "takeHistory", "reports", "share"))
+                it.remove(k)
+            it.put("deleted", true).put("text", "")
+            true
+        }
         forgetPostCopies(c.s("id"), targetUid)
         return true
     }
-    val changed = Posts.applyChange(post, p, key, person, name, mine, ts)
+    val changed =
+        c.updatePost(targetUid) { Posts.applyChange(it, p, key, person, name, mine, ts) }
     if (changed && kind == "post-reply") {
         replayPostDeferred(c, "$key:${p.s("id")}")
     }
@@ -530,7 +564,10 @@ internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? 
             val report = post.optJSONObject("reported") ?: continue
             if (report.s("id") != p.s("r") || report.optInt("tries") >= 3) continue
             sendPostReport(c, post, p.s("r"), report.s("r"))
-            report.put("tries", report.optInt("tries") + 1)
+            c.updatePost(post.s("uid")) {
+                it.o("reported").put("tries", report.optInt("tries") + 1)
+                true
+            }
             return
         }
         return
@@ -586,8 +623,7 @@ internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? 
     }
     if (!Posts.populate(m, p, time)) return
 
-    val list = c.ensurePosts()
-    val items = list.objects().toMutableList()
+    val items = c.posts().toMutableList()
     val insertPos = items.indexOfFirst { it.optLong("ts") > ts }.let { if (it < 0) items.size else it }
     items.add(insertPos, m)
     c.put("posts", Arr(items))

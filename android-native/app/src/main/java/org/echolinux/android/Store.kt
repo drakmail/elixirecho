@@ -123,9 +123,12 @@ private fun combine(rows: List<Pair<Int, ByteArray>>): ByteArray {
 
 private const val BLOCK = 256 * 1024
 
-// Metadata, ratchets, future ciphertexts, jobs and queue entries are
+// Metadata, ratchets, posts, future ciphertexts, jobs and queue entries are
 // independent, paged records. Each message has its own indexed row.
-internal class ProfileStore(private val db: EchoDb) : HistorySource {
+// A constant record is skipped while it is the same object. "strict" also
+// checks that nobody has changed it in place, which would never be saved.
+internal class ProfileStore(private val db: EchoDb, private val strict: Boolean = true) :
+    HistorySource {
     private val dao = db.storage()
     private var fingerprints = mapOf<String, ByteArray>()
     private var immutable = mapOf<String, Obj>()
@@ -196,6 +199,17 @@ internal class ProfileStore(private val db: EchoDb) : HistorySource {
                 check(c.getString("id") == room)
                 val waiting = c.a("future").strings().map { part("wait/$room/$it", true) }
                 c.put("future", Arr(waiting))
+                // Older versions kept the posts in the chat record. The next commit moves them.
+                val posts = c.optJSONArray("posts") ?: arr()
+                c.put(
+                    "posts",
+                    Arr(
+                        (0 until posts.length()).map {
+                            posts.optJSONObject(it)
+                                ?: part("post/$room/" + posts.getString(it), true)
+                        }
+                    ),
+                )
                 val batch = before(room, Long.MAX_VALUE, "~", WINDOW + 1)
                 if (batch.size > WINDOW) a.more.add(room)
                 val pending = dao.pending(room).map { it.decodeRecord() }
@@ -253,7 +267,9 @@ internal class ProfileStore(private val db: EchoDb) : HistorySource {
             if (constant) {
                 fixed[name] = record
                 if (!replace && immutable[name] === record) {
-                    hashes[name] = fingerprints.getValue(name)
+                    val hash = fingerprints.getValue(name)
+                    check(!strict || record.bytes().sha().contentEquals(hash))
+                    hashes[name] = hash
                     return
                 }
             }
@@ -297,7 +313,18 @@ internal class ProfileStore(private val db: EchoDb) : HistorySource {
                         store("wait/$room/$id", it, true)
                         id
                     }
-                store("chat/$room", c.without("messages", "future").put("future", Arr(waiting)))
+                val posts =
+                    c.posts().map {
+                        val uid = it.getString("uid")
+                        store("post/$room/$uid", it, true)
+                        uid
+                    }
+                store(
+                    "chat/$room",
+                    c.without("messages", "posts", "future")
+                        .put("posts", Arr(posts))
+                        .put("future", Arr(waiting)),
+                )
                 if (replace) for (m in c.history()) saveLine(room, m)
             }
             for (kind in listOf("queue", "jobs")) {

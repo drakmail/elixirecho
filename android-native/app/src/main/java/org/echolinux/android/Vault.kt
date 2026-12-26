@@ -2,6 +2,7 @@ package org.echolinux.android
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -227,7 +228,8 @@ internal class Vault(context: Context, file: String = "echo.db", authenticated: 
                 .build()
     }
 
-    private val records by lazy { ProfileStore(db) }
+    private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val records by lazy { ProfileStore(db, strict = debug) }
 
     fun read() = records.read()
 

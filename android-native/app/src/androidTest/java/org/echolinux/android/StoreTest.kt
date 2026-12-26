@@ -330,4 +330,177 @@ class StoreTest {
             assertEquals(1, reloaded.outbox().size)
         }
     }
+
+    private val EchoDb.sql
+        get() = openHelper.writableDatabase
+
+    private fun EchoDb.postRows() =
+        sql.query("SELECT DISTINCT part FROM parts WHERE part LIKE 'post/%'").use { rows ->
+            buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+
+    /** Logs the posts that a commit writes or removes. */
+    private fun EchoDb.watchPosts() {
+        sql.execSQL("CREATE TEMP TABLE touched (part TEXT NOT NULL)")
+        for ((event, row) in listOf("INSERT" to "NEW", "DELETE" to "OLD")) sql.execSQL(
+            "CREATE TEMP TRIGGER watch_$event AFTER $event ON parts WHEN $row.part LIKE 'post/%' " +
+                "BEGIN INSERT INTO touched VALUES($row.part); END"
+        )
+    }
+
+    private fun EchoDb.touchedPosts(): Set<String> {
+        val parts =
+            sql.query("SELECT part FROM touched").use { rows ->
+                buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+            }
+        sql.execSQL("DELETE FROM touched")
+        return parts
+    }
+
+    private class Feed {
+        val a = Account().apply { profile("Анна", "tor") }
+        val b = Account().apply { profile("Борис", "tor") }
+        val c = a.newGroup("Чат")
+        val d = b.accept(a.createInvite(c))
+        val room = c.s("id")
+
+        init {
+            a.outbox().forEach { a.ack(it.s("id")) }
+            a.incoming(b.outbox().single())
+            b.incoming(a.outbox().first())
+            a.outbox().forEach { a.ack(it.s("id")) }
+            b.outbox().forEach { b.ack(it.s("id")) }
+        }
+
+        fun fromBoris(action: Account.() -> Unit): Obj {
+            b.action()
+            return b.outbox().single().also { b.ack(it.s("id")) }
+        }
+
+        fun row(uid: String) = "post/$room/$uid"
+    }
+
+    private fun Account.post(uid: String) = chats.single().posts().single { it.s("uid") == uid }
+
+    @Test
+    fun postsOfAnOlderVersionMoveToTheirOwnRows() = fixture { file, key ->
+        val feed = Feed()
+        val a = feed.a
+        val room = feed.room
+        // Large enough for several pages in the old record.
+        val thumb = "data:image/jpeg;base64," + "A".repeat(50_000)
+        repeat(6) { a.incoming(feed.fromBoris { sendPost(feed.d, "Пост $it", "news", false) }) }
+        for (post in feed.c.posts()) post.put("thumb", thumb)
+        val own = a.sendPost(feed.c, "Свой", "news", shareable = false)
+        val event = a.outbox().single().s("id")
+        val uids = feed.c.posts().map { it.s("uid") }
+        val expected = feed.c.posts().map { it.toString() }
+        db(file, key).use { db ->
+            ProfileStore(db).commit(a)
+            assertEquals(uids.map(feed::row).toSet(), db.postRows())
+            // Restore the layout of the older version.
+            val name = "chat/$room"
+            val pages = db.storage().parts(name)
+            val chat = Obj(pages.map { it.payload }.reduce(ByteArray::plus).decodeToString())
+            assertEquals(uids, chat.a("posts").strings())
+            val old = chat.put("posts", feed.c.a("posts")).bytes()
+            db.runInTransaction {
+                db.sql.execSQL("DELETE FROM parts WHERE part LIKE 'post/%'")
+                db.storage().dropPart(name)
+                for (start in old.indices step 262144) db.storage().insert(
+                    Part(name, start, old.copyOfRange(start, minOf(start + 262144, old.size)))
+                )
+            }
+            assertTrue(db.storage().parts(name).size > 1)
+        }
+        db(file, key).use { db ->
+            val store = ProfileStore(db)
+            val loaded = store.read()
+            assertEquals(expected, loaded.chats.single().posts().map { it.toString() })
+            assertTrue(db.postRows().isEmpty())
+            val next = loaded.candidate()
+            next.postAction(next.chat(room), uids[0], "post-take", "funny")
+            // A crash in the middle keeps the old record.
+            db.sql.execSQL(
+                "CREATE TEMP TRIGGER fail_move BEFORE INSERT ON parts WHEN NEW.part = '${feed.row(uids[3])}' BEGIN SELECT RAISE(ABORT,'interrupted'); END"
+            )
+            assertTrue(runCatching { store.commit(next) }.isFailure)
+            assertTrue(db.postRows().isEmpty())
+            val intact = ProfileStore(db).read().chats.single()
+            assertEquals(expected, intact.posts().map { it.toString() })
+            db.sql.execSQL("DROP TRIGGER fail_move")
+            store.commit(next)
+            assertEquals(uids.map(feed::row).toSet(), db.postRows())
+            assertTrue(db.storage().parts("chat/$room").sumOf { it.payload.size } < 100_000)
+        }
+        fun step(action: (Account) -> Unit, check: (Account) -> Unit) =
+            db(file, key).use { db ->
+                val store = ProfileStore(db)
+                val next = store.read().candidate()
+                action(next)
+                store.commit(next)
+                val reloaded = ProfileStore(db).read()
+                assertEquals(uids, reloaded.chats.single().posts().map { it.s("uid") })
+                check(reloaded)
+            }
+        step({ assertTrue(it.ack(event)) }) {
+            assertEquals("funny", it.post(uids[0]).o("takes").let { t -> t.s(t.keys().next()) })
+            assertFalse(it.post(own).has("event"))
+        }
+        val deletion = feed.fromBoris { postAction(feed.d, uids[1], "post-del") }
+        step({ assertTrue(it.incoming(deletion)) }) {
+            assertTrue(it.post(uids[1]).optBoolean("deleted"))
+            assertFalse(it.post(uids[1]).has("thumb"))
+            assertEquals(thumb, it.post(uids[2]).s("thumb"))
+        }
+        db(file, key).use { db ->
+            val store = ProfileStore(db)
+            val next = store.read().candidate()
+            next.forget(next.chat(room))
+            store.commit(next)
+            assertTrue(db.postRows().isEmpty())
+        }
+    }
+
+    @Test
+    fun commitWritesOnlyTheChangedPosts() = fixture { file, key ->
+        val feed = Feed()
+        val a = feed.a
+        repeat(5) { a.incoming(feed.fromBoris { sendPost(feed.d, "Пост $it", "news", false) }) }
+        val uids = feed.c.posts().map { it.s("uid") }
+        db(file, key).use { db ->
+            val store = ProfileStore(db)
+            store.commit(a)
+            db.watchPosts()
+            var current = a
+            fun commit(action: Account.(Obj) -> Unit): Set<String> {
+                val next = current.candidate()
+                next.action(next.chat(feed.room))
+                store.commit(next)
+                current = next
+                return db.touchedPosts()
+            }
+            // These only move the ratchet or start a new epoch.
+            val message = feed.fromBoris { send(feed.d, "Привет") }
+            assertTrue(commit { assertTrue(incoming(message)) }.isEmpty())
+            assertTrue(commit { send(it, "Ответ") }.isEmpty())
+            assertTrue(commit { renew(it) }.isEmpty())
+            // The same with a profile that has just been read.
+            current = store.read()
+            assertTrue(commit { send(it, "После запуска") }.isEmpty())
+
+            assertEquals(
+                setOf(feed.row(uids[2])),
+                commit { postAction(it, uids[2], "post-reply", "Комментарий") },
+            )
+            val saved = ProfileStore(db).read()
+            assertEquals("Комментарий", saved.post(uids[2]).a("replies").getJSONObject(0).s("text"))
+            assertEquals("Ответ", saved.chats.single().history()[1].s("text"))
+
+            // A post changed in place would be lost, so a debug build refuses to go on.
+            val wrong = current.candidate()
+            wrong.post(uids[0]).put("hidden", true)
+            assertTrue(runCatching { store.commit(wrong) }.isFailure)
+        }
+    }
 }

@@ -13,6 +13,7 @@ from aiohttp import web
 from common import (
     TAG,
     canonical,
+    check_operator,
     decode,
     new_access,
     onion_host,
@@ -101,6 +102,8 @@ def main():
         for item in gateways:
             require(set(item) == {"id", "operator", "key", "vapid"})
         nodes = watchers + gateways
+        for node in nodes:
+            check_operator(node["operator"])
         require(len({n["id"] for n in nodes}) == len(nodes))
         require(
             any(not same_operator(w["operator"], g["operator"]) for w in watchers for g in gateways)

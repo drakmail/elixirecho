@@ -67,6 +67,27 @@ class PushPlanTest {
         assertTrue(runCatching { pair(modified, Node("Beta", true)) }.isFailure)
     }
 
+    /** The operator's tools must accept the same names, see test_push.py. */
+    @Test
+    fun operatorNameMustBeClean() {
+        val watcher = Node("Alpha")
+        val gateway = Node("Beta", true)
+        fun select(name: String) {
+            gateway.node.put("operator", name)
+            assertEquals(name, pair(watcher, gateway).o("gateway").s("operator"))
+        }
+        val b63 = "b".repeat(63)
+        val good =
+            listOf("B", "Оператор 1", "a\u00adb", b63 + "b", "👋".repeat(32), b63.drop(1) + "👋")
+        val bad =
+            listOf("", " ", "\u3000", " B", "B ", "\u00a0B", "B\u2003") +
+                listOf("a\nb", "a\tb", "B\u0000", "a\u007fb", "a\u0085b") +
+                listOf("a\u200bb", "\u200eB", "a\u202eb", "B\u2060", "\ufeffB", "\u061cB") +
+                listOf("\u200b", b63 + "bb", "👋".repeat(33), b63 + "👋", b63 + "\ud83d")
+        good.forEach(::select)
+        for (name in bad) assertThrows(name, IllegalArgumentException::class.java) { select(name) }
+    }
+
     @Test
     fun retryRegistrationRequiresConsentAndBacksOffAfterErrors() {
         for ((attempt, delay) in listOf(60000L, 300000L, 1800000L, 86400000L).withIndex()) {

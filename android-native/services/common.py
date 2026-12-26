@@ -20,6 +20,10 @@ LEASE = 14 * 86400
 TAG = re.compile(r"[a-f0-9]{32}")
 CODE = re.compile(r"[A-Za-z0-9_-]{30}")
 ENDPOINT = re.compile(r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9._:=-]{1,1024}")
+# The characters that String.clean removes in Wire.kt, and lone surrogates, which UTF-8 can't carry.
+HIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]"
+)
 
 
 def require(value):
@@ -46,8 +50,24 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
+def check_operator(name):
+    """The rules of PushPlan.kt. One bad name makes the client reject the whole catalog."""
+    if not isinstance(name, str) or not name.strip():
+        problem = "it must be text and not blank"
+    elif HIDDEN.search(name):
+        problem = "it has control, invisible or invalid characters"
+    elif name != name.strip():
+        problem = "it starts or ends with a space"
+    elif len(name.encode("utf-16-le")) > 2 * 64:
+        problem = "it is longer than 64 UTF-16 units"
+    else:
+        return
+    raise ValueError(f"Rejected operator name {name!r}: {problem}")
+
+
 def new_keys(role, operator):
-    require(role in ("watcher", "gateway") and 0 < len(operator) <= 64)
+    require(role in ("watcher", "gateway"))
+    check_operator(operator)
     handle = tink.new_keyset_handle(
         hybrid.hybrid_key_templates.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM
     )

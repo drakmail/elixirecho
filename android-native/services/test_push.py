@@ -29,6 +29,7 @@ from common import (
     LEASE,
     WATCH,
     canonical,
+    check_operator,
     decode,
     decryptor,
     digest,
@@ -1026,6 +1027,51 @@ class PushTest(PushBase):
             self.assertEqual(
                 json.loads(output.getvalue()), {"watchers": [w_pub], "gateways": [g_pub_ok]}
             )
+
+    # PushPlanTest checks the client with the same names.
+    GOOD_NAMES = ["B", "Оператор 1", "a\u00adb", "b" * 64, "👋" * 32, "b" * 62 + "👋"]
+    BAD_NAMES = [
+        *["", " ", "\u3000", " B", "B ", "\u00a0B", "B\u2003"],
+        *["a\nb", "a\tb", "B\0", "a\x7fb", "a\u0085b"],
+        *["a\u200bb", "\u200eB", "a\u202eb", "B\u2060", "\ufeffB", "\u061cB", "\u200b"],
+        *["b" * 65, "👋" * 33, "b" * 63 + "👋", "b" * 63 + "\ud83d"],
+    ]
+
+    def test_operator_name_follows_the_rules_of_the_client(self):
+        for name in self.GOOD_NAMES:
+            with self.subTest(name=name):
+                self.assertEqual(new_keys("watcher", name)["public"]["operator"], name)
+        for name in [*self.BAD_NAMES, None, 5]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "^Rejected operator name "):
+                    check_operator(name)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "keys")
+            with self.assertRaisesRegex(ValueError, "^Rejected operator name "):
+                write_keys(path, "gateway", "Beta ")
+            self.assertEqual(os.listdir(folder), [])
+
+    def test_catalog_rejects_operator_names_that_the_client_rejects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {"watcher": Path(folder, "w.public"), "gateway": Path(folder, "g.public")}
+            args = ["push.py", "catalog"]
+            for role, path in paths.items():
+                args += [f"--{role}", str(path)]
+            public = {"watcher": self.w["public"], "gateway": self.g["public"]}
+            for role in public:
+                for name in self.BAD_NAMES:
+                    for other, path in paths.items():
+                        node = public[other] | ({"operator": name} if other == role else {})
+                        path.write_text(json.dumps(node))
+                    output = io.StringIO()
+                    with (
+                        self.subTest(role=role, name=name),
+                        contextlib.redirect_stdout(output),
+                        patch.object(sys, "argv", args),
+                        self.assertRaisesRegex(ValueError, "^Rejected operator name "),
+                    ):
+                        push_main()
+                    self.assertEqual(output.getvalue(), "")
 
     def test_expired_lease_cleanup_frees_capacity_on_demand(self):
         watch = self.make_watcher(capacity=1)

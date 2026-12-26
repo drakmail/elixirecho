@@ -12,6 +12,12 @@ internal object Posts {
     const val LIFETIME_MS = 30L * 86_400_000L
     const val HOUR_MS = 3_600_000L
 
+    // Any member can send a report that does not open, so the answers are limited.
+    const val RESTALES_PER_REPORT = 3 // the reporter does not resend it more often
+    const val RESTALES_PER_PERSON = 10 // an hour
+    const val RESTALES_PER_CHAT = 30 // an hour
+    const val RESTALE_LOG = 100
+
     val categories = listOf("news", "opinion", "humour", "photo", "question", "good", "help")
     val takes = listOf("insightful", "funny", "touching", "useful", "aggressive", "dubious")
     val reasons =
@@ -376,6 +382,52 @@ internal fun Account.postAction(c: Obj, uid: String, kind: String, value: String
     }
 }
 
+/**
+ * Asks the reporter to seal a report again: our key has changed since. The request waits in
+ * "restales" while the outbox is full, because a failure here would undo receiving the report.
+ */
+private fun Account.requestReport(c: Obj, person: String, target: String, report: String) {
+    val post = c.findPost(target)
+    if (
+        post != null &&
+            (post.optBoolean("deleted") ||
+                post.optJSONArray("reports")?.objects().orEmpty().any { it.s("by") == person })
+    )
+        return
+    val log = c.optJSONArray("restales") ?: arr().also { c.put("restales", it) }
+    val time = now()
+    val recent =
+        log.objects().filter {
+            it.optBoolean("waiting") || time - it.optLong("at") in 0 until Posts.HOUR_MS
+        }
+    if (
+        log.objects().count { it.s("by") == person && it.s("report") == report } >=
+            Posts.RESTALES_PER_REPORT ||
+            recent.count { it.s("by") == person } >= Posts.RESTALES_PER_PERSON ||
+            recent.size >= Posts.RESTALES_PER_CHAT
+    )
+        return
+    log.bounded(
+        obj("by" to person, "report" to report, "at" to time, "waiting" to true),
+        Posts.RESTALE_LOG,
+    )
+    sendRestales(c)
+}
+
+internal fun Account.restalesDue(c: Obj) =
+    c.isAdmin() &&
+        canSend(c) &&
+        data.a("queue").length() < OUTBOX_LIMIT - 100 &&
+        c.optJSONArray("restales")?.objects().orEmpty().any { it.optBoolean("waiting") }
+
+internal fun Account.sendRestales(c: Obj) {
+    while (restalesDue(c)) {
+        val entry = c.a("restales").objects().first { it.optBoolean("waiting") }
+        transmit(c, obj("t" to "post-restale", "to" to entry.s("by"), "r" to entry.s("report")))
+        entry.put("at", now()).remove("waiting")
+    }
+}
+
 private fun deferPostControl(c: Obj, sender: Obj, p: Obj, ts: Long, isAdmin: Boolean) {
     if (p.bytes().size > 12_000) return
     val deferred = c.optJSONArray("postDeferred") ?: arr().also { c.put("postDeferred", it) }
@@ -489,16 +541,13 @@ internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? 
         if (
             mine ||
                 runCatching { ref(targetUid) }.isFailure ||
-                c.creatorPerson() != self.s("person") ||
-                !p.has("b")
+                c.creatorPerson() != self.s("person")
         )
             return
-        val boxes = p.optJSONArray("b") ?: return
+        val boxes = p.optJSONArray("b")?.takeIf { it.length() > 0 } ?: return
         val opened = openFromSender(c, sender, "post-report", boxes)
         if (opened == null) {
-            if (c.isAdmin() && canSend(c)) {
-                transmit(c, obj("t" to "post-restale", "to" to person, "r" to p.s("id")))
-            }
+            if (c.isAdmin() && canSend(c)) requestReport(c, person, targetUid, p.s("id"))
             return
         }
         if (opened.asUid() != targetUid || !Posts.validReason(opened.s("r"))) return

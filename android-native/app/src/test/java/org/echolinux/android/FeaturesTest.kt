@@ -6,21 +6,21 @@ import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
-class FeaturesTest {
-    private fun pairAccounts(): Triple<Account, Account, Pair<Obj, Obj>> {
-        val alice = mobile("Alice")
-        val bob = mobile("Bob")
-        val groupA = alice.newGroup("Friends")
-        val link = alice.createInvite(groupA)
-        alice.takeEvents()
-        val groupB = bob.accept(link)
-        val join = bob.takeEvents().single()
-        assertTrue(alice.incoming(join))
-        val welcome = alice.takeEvents().first { Wire.destination(it) in bob.subscriptions() }
-        assertTrue(bob.incoming(welcome))
-        return Triple(alice, bob, groupA to groupB)
-    }
+internal fun pairAccounts(): Triple<Account, Account, Pair<Obj, Obj>> {
+    val alice = mobile("Alice")
+    val bob = mobile("Bob")
+    val groupA = alice.newGroup("Friends")
+    val link = alice.createInvite(groupA)
+    alice.takeEvents()
+    val groupB = bob.accept(link)
+    val join = bob.takeEvents().single()
+    assertTrue(alice.incoming(join))
+    val welcome = alice.takeEvents().first { Wire.destination(it) in bob.subscriptions() }
+    assertTrue(bob.incoming(welcome))
+    return Triple(alice, bob, groupA to groupB)
+}
 
+class FeaturesTest {
     @Test
     fun emojiSuggestionsMatchDesktopBehavior() {
         val tsv = File("src/main/res/raw/emoji.tsv")

@@ -354,6 +354,7 @@ quint64 MlsGroup::messageEpoch(const QByteArray &message, const QByteArray &grou
 
 Received MlsGroup::receive(const QByteArray &message, quint32 adminIndex) {
     const auto msg = decode(message);
+    require(std::holds_alternative<PrivateMessage>(msg.message));
     State next = *state_;
     const auto validated = next.unwrap(msg);
     const auto &content = validated.authenticated_content().content;
@@ -361,7 +362,6 @@ Received MlsGroup::receive(const QByteArray &message, quint32 adminIndex) {
     require(sender != index());
     Received result{sender, {}, binary(content.authenticated_data), false};
     if (content.content_type() == ContentType::application) {
-        require(std::holds_alternative<PrivateMessage>(msg.message));
         result.plaintext = binary(std::get<ApplicationData>(content.content).data);
     } else {
         require(content.content_type() == ContentType::commit && sender == adminIndex);

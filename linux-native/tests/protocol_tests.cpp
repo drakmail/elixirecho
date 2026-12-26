@@ -4,6 +4,7 @@
 #include "protocol/attachment.h"
 #include "protocol/nostr.h"
 #include "protocol/handshake.h"
+#include "protocol/snapshot.h"
 
 using namespace echo;
 
@@ -148,6 +149,27 @@ private slots:
         QVERIFY(bob.receive(leave.commit).isCommit);
         QCOMPARE(bob.members().size(), 2);
         QCOMPARE(alice.receive(bob.protect("ok")).plaintext, QByteArray("ok"));
+    }
+
+    void publicCommit_data() { nativeMls_data(); }
+
+    // No Echo client sends handshakes in the clear, so MLS++ builds this one.
+    void publicCommit() {
+        QFETCH(int, code);
+        const auto suite = static_cast<Suite>(code);
+        const auto b = Identity::generate(suite, {{"n", "Bob"}});
+        auto alice = MlsGroup::create(Identity::generate(suite, {{"n", "Alice"}}));
+        auto bob = MlsGroup::join(b, alice.commit({b.package}).welcome);
+        const auto snapshot = alice.snapshot();
+        auto state = mls::EchoSnapshot::decode(std::vector<uint8_t>(snapshot.begin(), snapshot.end()));
+        const auto commit =
+            std::get<0>(state.commit(mls::random_bytes(32), mls::CommitOpts{}, {false, {}, 0}));
+        const std::vector<uint8_t> wire = mls::tls::marshal(commit);
+        const QByteArray packet(reinterpret_cast<const char *>(wire.data()), qsizetype(wire.size()));
+        const auto epoch = bob.epoch();
+        QVERIFY_THROWS_EXCEPTION(std::exception, bob.receive(packet));
+        QCOMPARE(bob.epoch(), epoch);
+        QVERIFY(bob.receive(alice.commit({}).commit).isCommit);
     }
 };
 

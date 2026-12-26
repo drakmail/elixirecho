@@ -6,6 +6,7 @@
 #include "protocol/crypto.h"
 #include "protocol/handshake.h"
 #include "protocol/nostr.h"
+#include "protocol/snapshot.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -84,6 +85,16 @@ int main(int argc, char **argv) {
                     p["ts"] = Account::now();
                 auto ev = nostr::packet(c.tag, c.mls->protect(json(p)).toBase64());
                 a.outbox.append(QJsonObject{{"chat", c.id}, {"net", a.usesTor() ? "tor" : "direct"}, {"event", ev}});
+            } else if (op == "publicCommit") {
+                // No Echo client sends this, so MLS++ builds it from the given state.
+                const auto snapshot = from64(request["snapshot"]);
+                auto state =
+                    mls::EchoSnapshot::decode(std::vector<uint8_t>(snapshot.begin(), snapshot.end()));
+                const auto commit =
+                    std::get<0>(state.commit(mls::random_bytes(32), mls::CommitOpts{}, {false, {}, 0}));
+                const std::vector<uint8_t> wire = mls::tls::marshal(commit);
+                reply["body"] =
+                    to64(QByteArray(reinterpret_cast<const char *>(wire.data()), qsizetype(wire.size())));
             } else if (op == "botInvite") {
                 const auto suite = request["pq"].toBool(true) ? Suite::PostQuantum : Suite::Classic;
                 QJsonObject cred{{"n", request["name"].toString("HelperBot")},

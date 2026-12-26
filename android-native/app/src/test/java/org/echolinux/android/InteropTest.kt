@@ -65,6 +65,22 @@ class InteropTest {
         }
 
     @Test
+    fun commitMustBeAPrivateMessage() =
+        Linux().use { pc ->
+            for (suite in listOf(Wire.PQ, Wire.CLASSIC)) {
+                val keys = Mls.identity("Bob", suite)
+                val admin = Mls.commit(Mls.create(Mls.identity("Ada", suite)), listOf(keys.s("kp")))
+                val state = Mls.join(keys, admin.s("welcome"))
+                val open = pc.cmd("publicCommit", "snapshot" to admin.s("snapshot")).getString("body")
+                assertThrows(IllegalArgumentException::class.java) {
+                    Mls.receive(state, 0, open, obj())
+                }
+                val next = Mls.receive(state, 0, Mls.commit(admin).s("body"), obj())
+                assertEquals(state.getInt("epoch") + 1, next.getInt("epoch"))
+            }
+        }
+
+    @Test
     fun androidRecoversFromMissingDesktopCommit() =
         Linux().use { pc ->
             val a = mobile()

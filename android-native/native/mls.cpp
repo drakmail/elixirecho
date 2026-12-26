@@ -114,7 +114,7 @@ Json save(State &s, bool full = false) {
 
 Json receive(const Json &r, State &s) {
     const auto msg = message(field(r, "body"));
-    check(msg.group_id() == s.group_id());
+    check(std::holds_alternative<PrivateMessage>(msg.message) && msg.group_id() == s.group_id());
     if (msg.epoch() > s.epoch())
         return {{"future", msg.epoch()}};
     bool delayed = msg.epoch() < s.epoch();
@@ -172,7 +172,6 @@ Json receive(const Json &r, State &s) {
     }
     check(sender != myIndex);
     if (c.content_type() == ContentType::application) {
-        check(std::holds_alternative<PrivateMessage>(msg.message));
         auto out = save(s);
         if (delayed) {
             out["readEpoch"] = msg.epoch();

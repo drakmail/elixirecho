@@ -300,6 +300,40 @@ internal fun ChooseRoute(initial: String, change: (String) -> Unit) {
     }
 }
 
+/** Asks before a switch to [mode], because it pauses the chats of the other one. */
+@Composable
+internal fun SwitchMode(mode: String, close: () -> Unit, switch: () -> Unit) {
+    val tor = mode == "tor"
+    AlertDialog(
+        onDismissRequest = close,
+        title = {
+            Text(
+                stringResource(
+                    if (tor) R.string.turn_on_tor_title else R.string.turn_off_tor_title
+                )
+            )
+        },
+        text = {
+            Text(stringResource(if (tor) R.string.turn_on_tor_body else R.string.turn_off_tor_body))
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    close()
+                    switch()
+                }
+            ) {
+                Text(
+                    stringResource(if (tor) R.string.connect_via_tor else R.string.connect_directly)
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = close) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
 @Composable
 internal fun Welcome(s: Screen, connect: (String, String) -> Unit) {
     var nick by remember(s.name) { mutableStateOf(s.name) }

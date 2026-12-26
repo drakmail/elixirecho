@@ -196,7 +196,13 @@ internal fun CreateScreen(vm: EchoModel, nav: (String) -> Unit, back: () -> Unit
 }
 
 @Composable
-internal fun JoinScreen(link: String, device: Boolean, vm: EchoModel, back: () -> Unit) {
+internal fun JoinScreen(
+    link: String,
+    device: Boolean,
+    vm: EchoModel,
+    s: Screen,
+    back: () -> Unit,
+) {
     var raw by remember(link) { mutableStateOf(link) }
     var scan by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -214,6 +220,16 @@ internal fun JoinScreen(link: String, device: Boolean, vm: EchoModel, back: () -
     val linking = device || raw.contains("#l=")
     val inv = remember(raw) { runCatching { Invites.parse(raw) }.getOrNull() }
     val valid = if (linking) isDeviceLink(raw.trim()) else inv != null
+    // Nothing goes to the network before the button, so a link of the other mode reveals nothing.
+    val mode =
+        remember(raw, linking) {
+            if (!linking) "tor".takeIf { inv?.optBoolean("onion") == true }
+            else runCatching { deviceOffer(raw.trim()).s("net") }.getOrNull()
+        }
+            ?.takeIf { it != s.net && it in listOf("tor", "clear") }
+    var switching by remember(mode) { mutableStateOf(false) }
+    if (switching && mode != null)
+        SwitchMode(mode, { switching = false }) { vm.start(s.name, mode) }
     Form(stringResource(if (linking) R.string.link_device else R.string.open_invitation), back) {
         if (scan) {
             QrScanner(
@@ -243,8 +259,21 @@ internal fun JoinScreen(link: String, device: Boolean, vm: EchoModel, back: () -
         } else if (inv != null && inv.s("name").isNotBlank()) {
             Title(inv.s("name"))
             Note(stringResource(R.string.invite_name_note))
-        } else if (raw.isNotEmpty()) Note(stringResource(R.string.invalid_echo_link))
-        Primary(
+        } else if (inv == null && raw.isNotEmpty()) Note(stringResource(R.string.invalid_echo_link))
+        if (mode != null) {
+            Text(
+                stringResource(
+                    if (linking) R.string.link_device_other_mode else R.string.invite_needs_tor
+                )
+            )
+            Primary(
+                stringResource(
+                    if (mode == "tor") R.string.connect_via_tor else R.string.connect_directly
+                )
+            ) {
+                switching = true
+            }
+        } else Primary(
             stringResource(if (linking) R.string.compare_codes else R.string.accept_invitation),
             valid,
         ) {

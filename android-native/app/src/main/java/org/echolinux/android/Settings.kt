@@ -26,13 +26,15 @@ internal fun Settings(
 ) {
     var mode by remember(s.net) { mutableStateOf(s.net) }
     var nick by remember(s.name) { mutableStateOf(s.name) }
+    var switching by remember(s.net) { mutableStateOf(false) }
+    if (switching) SwitchMode(mode, { switching = false }) { vm.start(nick, mode) }
     Form(stringResource(R.string.settings), back) {
         Entry(nick, stringResource(R.string.settings_name_label), { nick = it.take(40) })
         ChooseRoute(mode) { mode = it }
         if (mode != s.net || nick != s.name) {
             Note(stringResource(R.string.settings_mode_switch_note))
             Primary(stringResource(R.string.apply), nick.clean().isNotBlank()) {
-                vm.start(nick, mode)
+                if (mode != s.net) switching = true else vm.start(nick, mode)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {

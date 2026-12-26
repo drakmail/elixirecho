@@ -361,7 +361,7 @@ internal fun Account.forgetPostCopies(chatId: String, uid: String) {
 }
 
 internal fun Account.withdrawalsDue(c: Obj) =
-    c.has("withdrawals") && canSend(c) && data.a("queue").length() < OUTBOX_LIMIT - 100
+    c.has("withdrawals") && canSend(c) && queued() < OUTBOX_LIMIT - 100
 
 internal fun Account.sendWithdrawals(c: Obj) {
     while (withdrawalsDue(c)) {
@@ -478,7 +478,7 @@ private fun Account.requestReport(c: Obj, person: String, target: String, report
 internal fun Account.restalesDue(c: Obj) =
     c.isAdmin() &&
         canSend(c) &&
-        data.a("queue").length() < OUTBOX_LIMIT - 100 &&
+        queued() < OUTBOX_LIMIT - 100 &&
         c.optJSONArray("restales")?.objects().orEmpty().any { it.optBoolean("waiting") }
 
 internal fun Account.sendRestales(c: Obj) {

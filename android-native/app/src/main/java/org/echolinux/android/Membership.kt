@@ -261,8 +261,7 @@ internal const val RECOVER_MS = 120000L
 internal const val REJOIN_RETRY_MS = 600000L
 
 internal fun Account.maintenanceDue(c: Obj, time: Long): Boolean {
-    if (!active(c) || !c.has("state") || c.has("left") || data.a("queue").length() >= OUTBOX_LIMIT)
-        return false
+    if (!active(c) || !c.has("state") || c.has("left") || queued() >= OUTBOX_LIMIT) return false
     if (c.readyToDrain(time) || restalesDue(c) || withdrawalsDue(c)) return true
     if (!c.isAdmin() && c.has("behind"))
         return time - c.getLong("behind") >= RECOVER_MS &&
@@ -364,7 +363,7 @@ private fun Account.applyRequest(c: Obj, r: Obj, local: Boolean, rejoinSender: I
         else -> error("Invalid membership request")
     }
     val urgent = local && r.s("type") == "device-remove"
-    if (!urgent && data.a("queue").length() + (if (added.isNotEmpty()) 2 else 1) > OUTBOX_LIMIT)
+    if (!urgent && queued() + (if (added.isNotEmpty()) 2 else 1) > OUTBOX_LIMIT)
         throw OutboxFull()
     val change = Mls.commit(s, added, remove)
     Mls.install(c, change)

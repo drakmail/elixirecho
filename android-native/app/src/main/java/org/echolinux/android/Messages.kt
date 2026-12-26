@@ -640,7 +640,7 @@ internal fun Account.applyPayload(c: Obj, sender: Obj, p: Obj, outgoing: String?
                     !c.optBoolean("group") &&
                         type != "group-invite" &&
                         canSend(c) &&
-                        data.a("queue").length() < OUTBOX_LIMIT - 100
+                        queued() < OUTBOX_LIMIT - 100
                 )
                     transmit(c, obj("t" to "rcpt", "s" to "d", "to" to arr(ref(uid))))
             }

@@ -156,6 +156,68 @@ class ScreensTest {
     }
 
     @Test
+    fun onionOnlyInvitationNeedsTor() {
+        val author = Account().apply { profile("Анна", "tor") }
+        val data = author.newDirect("Яна").s("link").substringAfter("#i=").unUrl()
+        data[33] = 0x18
+        val link = Wire.BASE + "#i=" + data.url64()
+        val vm = open(Account().apply { profile("Яна", "clear") }, link)
+        tap(R.string.connect_directly)
+        visible(R.string.invite_needs_tor)
+        compose.onNodeWithText(str(R.string.accept_invitation)).assertDoesNotExist()
+        // The dialog explains what stops, and nothing changes without it.
+        compose.onNodeWithText(str(R.string.connect_via_tor)).performScrollTo().performClick()
+        visible(R.string.turn_on_tor_body)
+        shot("turn-on-tor")
+        tap(R.string.cancel)
+        compose.waitForIdle()
+        assertEquals("clear", vm.screen.value.net)
+        compose.onNodeWithText(str(R.string.connect_via_tor)).performScrollTo().performClick()
+        visible(R.string.turn_on_tor_title)
+        val confirm = hasText(str(R.string.connect_via_tor)) and hasAnyAncestor(isDialog())
+        compose.onNode(confirm).performClick()
+        compose.waitUntil(20000) { vm.screen.value.net == "tor" }
+        visible(R.string.accept_invitation)
+        compose.onNodeWithText(str(R.string.invite_needs_tor)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.accept_invitation)).performScrollTo().performClick()
+        compose.waitUntil(8000) { vm.screen.value.chats.singleOrNull()?.net == "tor" }
+        // The same link leads to the same chat.
+        val chat = vm.screen.value.chats.single().id
+        vm.start("Яна", "clear")
+        compose.waitUntil(20000) { vm.screen.value.net == "clear" }
+        assertFalse(vm.screen.value.chats.single().active)
+        vm.accept(link)
+        compose.waitForIdle()
+        assertEquals(chat, vm.screen.value.chats.single().id)
+    }
+
+    @Test
+    fun failedModeSwitchKeepsTheConnection() {
+        val vm = open(Account().apply { profile("Анна", "clear") })
+        tap(R.string.connect_directly)
+        visible(R.string.empty_chats_title)
+        compose.waitUntil(8000) { vm.screen.value.canCheckBots }
+        database { db ->
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_mode BEFORE INSERT ON parts BEGIN SELECT RAISE(ABORT,'test'); END"
+            )
+            val notices = CopyOnWriteArrayList<Int>()
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            scope.launch {
+                vm.events.collect { notices.add(((it as UiEvent.Error).notice as UiText.Resource).id) }
+            }
+            try {
+                vm.start("Анна", "tor")
+                compose.waitUntil(20000) { R.string.error_profile_start in notices }
+                compose.waitUntil(8000) { vm.screen.value.canCheckBots }
+                assertEquals("clear", vm.screen.value.net)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun torCallRequiresConfirmation() {
         val a = Account().apply { profile("Яна", "tor") }
         val b = Account().apply { profile("Оля", "tor") }

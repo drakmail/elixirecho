@@ -113,6 +113,10 @@
     <!-- Settings, Info & Devices -->
     <string name="settings_name_label">Name for new chats</string>
     <string name="settings_mode_switch_note">When switching modes, chats from the other mode will pause. History remains available.</string>
+    <string name="turn_on_tor_title">Turn on Tor?</string>
+    <string name="turn_on_tor_body">Regular chats will pause and active transfers will stop. Your network provider may see that you use Tor.</string>
+    <string name="turn_off_tor_title">Turn off Tor?</string>
+    <string name="turn_off_tor_body">Echo will connect directly. Chat servers will see your IP address. Tor chats will pause and active transfers will stop.</string>
     <string name="apply">Apply</string>
     <string name="reconnect">Reconnect</string>
     <string name="linked_devices">Linked devices</string>
@@ -184,6 +188,8 @@
     <string name="link_device_note">Scan only your own device\'s code. After comparing numbers, it will be able to read your messages.</string>
     <string name="invite_name_note">Name taken from the link. After connecting, compare the safety code with your contact.</string>
     <string name="invalid_echo_link">Could not recognize Echo link</string>
+    <string name="invite_needs_tor">This invitation works only through Tor. Switch to Tor mode to accept it.</string>
+    <string name="link_device_other_mode">The other device uses a different connection mode. Use the same mode on both devices.</string>
     <string name="compare_codes">Compare codes</string>
     <string name="error_camera_unavailable">Camera unavailable. Paste the link.</string>
 

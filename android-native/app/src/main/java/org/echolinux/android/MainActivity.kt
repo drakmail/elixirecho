@@ -205,7 +205,8 @@ private fun Session(vm: EchoModel, s: Screen, incoming: String, consumed: () -> 
                         )
                     !s.started -> Welcome(s, vm::start)
                     page == "create" -> CreateScreen(vm, ::go, ::back)
-                    page == "join" || page == "link" -> JoinScreen(link, page == "link", vm, ::back)
+                    page == "join" || page == "link" ->
+                        JoinScreen(link, page == "link", vm, s, ::back)
                     page == "devices" -> Devices(vm, s, ::go, ::back)
                     page == "settings" ->
                         Settings(vm, s, ::go, ::back) {

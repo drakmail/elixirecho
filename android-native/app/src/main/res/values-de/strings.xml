@@ -111,6 +111,10 @@
     <!-- Settings, Info & Devices -->
     <string name="settings_name_label">Name für neue Chats</string>
     <string name="settings_mode_switch_note">Beim Wechsel des Modus werden Chats des anderen Modus pausiert. Der Verlauf bleibt verfügbar.</string>
+    <string name="turn_on_tor_title">Tor einschalten?</string>
+    <string name="turn_on_tor_body">Normale Chats werden pausiert und laufende Übertragungen abgebrochen. Dein Netzanbieter kann sehen, dass du Tor verwendest.</string>
+    <string name="turn_off_tor_title">Tor ausschalten?</string>
+    <string name="turn_off_tor_body">Echo verbindet sich direkt. Die Chat-Server sehen deine IP-Adresse. Tor-Chats werden pausiert und laufende Übertragungen abgebrochen.</string>
     <string name="apply">Übernehmen</string>
     <string name="reconnect">Neu verbinden</string>
     <string name="linked_devices">Verknüpfte Geräte</string>
@@ -182,6 +186,8 @@
     <string name="link_device_note">Scanne nur den Code deines eigenen Geräts. Nach dem Zahlenvergleich kann es deine Nachrichten lesen.</string>
     <string name="invite_name_note">Name aus dem Link übernommen. Vergleiche nach dem Verbinden den Sicherheitscode mit deinem Kontakt.</string>
     <string name="invalid_echo_link">Echo-Link konnte nicht erkannt werden</string>
+    <string name="invite_needs_tor">Diese Einladung funktioniert nur über Tor. Wechsle in den Tor-Modus, um sie anzunehmen.</string>
+    <string name="link_device_other_mode">Das andere Gerät verwendet einen anderen Verbindungsmodus. Verwende auf beiden Geräten denselben Modus.</string>
     <string name="compare_codes">Codes vergleichen</string>
     <string name="error_camera_unavailable">Kamera nicht verfügbar. Füge den Link ein.</string>
 

@@ -30,8 +30,11 @@ internal class EchoModel(
     app: Application,
     private val profile: String,
     urls: List<String>,
+    onions: List<String> = emptyList(),
 ) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app, "echo.db", Wire.relays.map { "wss://$it" })
+    constructor(
+        app: Application
+    ) : this(app, "echo.db", Wire.relays.map { "wss://$it" }, Wire.onions.map { "ws://$it" })
 
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     val calls =
@@ -58,7 +61,7 @@ internal class EchoModel(
     private val main = Executors.newSingleThreadScheduledExecutor()
     private val io = Executors.newFixedThreadPool(3)
     private val route = Routes(File(app.noBackupFilesDir, "arti").absolutePath)
-    private val relays = Relays(::dispatch, ::receive, ::ack, urls)
+    private val relays = Relays(::dispatch, ::receive, ::ack, urls, onions, { ack(it, false) })
     private val push = PushControl(app, ::dispatch, ::ackPush, urls)
     private val _screen = MutableStateFlow(Screen())
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 24)
@@ -430,6 +433,8 @@ internal class EchoModel(
             publish()
         } catch (_: Exception) {
             error(R.string.error_profile_start)
+            // The profile is as before, so return to its network.
+            if (started && foreground && route.mode.isEmpty()) connect()
         }
     }
 
@@ -488,7 +493,9 @@ internal class EchoModel(
     private fun sync() {
         if (route.mode != a.net) return
         val labels = a.subscriptions()
-        relays.sync(route.client, labels, a.outbox())
+        val large = a.large().toSet()
+        val events = a.outbox().filter { it !in large }
+        relays.sync(route.client, labels, events, a.net == "tor", a.late())
         relays.recover(
             a.chats.filter(a::active).flatMap {
                 it.optJSONArray("retryEvents")?.strings().orEmpty().asReversed()
@@ -504,7 +511,7 @@ internal class EchoModel(
         route.tick()
         if (!foreground)
             Presence.coveredUntil =
-                if (relays.online > 0 && a.outbox().isEmpty() && time - spokeAt in 0..OWN_SIGNAL)
+                if (relays.hearsEveryone && a.outbox().isEmpty() && time - spokeAt in 0..OWN_SIGNAL)
                     SystemClock.elapsedRealtime() + 3000
                 else 0
         if (time >= nextPostRelease) publish()
@@ -591,10 +598,14 @@ internal class EchoModel(
         null
     }
 
-    private fun ack(id: String) {
-        if (!started || !awake || a.outbox().none { it.s("id") == id }) return
+    private fun ack(id: String) = ack(id, true)
+
+    private fun ack(id: String, onion: Boolean) {
+        if (!started || !awake) return
+        val waiting = if (onion) a.outbox() + a.late() else a.outbox()
+        if (waiting.none { it.s("id") == id }) return
         val next = a.candidate()
-        if (next.ack(id)) commit(next)
+        if (next.ack(id, onion)) commit(next)
     }
 
     private fun receive(e: Obj) {
@@ -719,7 +730,7 @@ internal class EchoModel(
                 next.finishJob(id, body)
             }
         }
-        for (event in a.outbox().filter { it.s("content").length > 100000 }.take(2)) {
+        for (event in a.large().take(2)) {
             val id = event.s("id")
             background(
                 "upload$id",
@@ -790,7 +801,8 @@ internal class EchoModel(
 
     fun accept(link: String) =
         change(R.string.error_accept_invite) {
-            "chat/" + accept(link).s("id")
+            // A chat stays in the network where its link was opened. It shows if it is paused.
+            "chat/" + (opened(link) ?: accept(link)).s("id")
         }
 
     fun submit(chat: String, text: String, reply: String?, edit: String?, done: (Boolean) -> Unit) =

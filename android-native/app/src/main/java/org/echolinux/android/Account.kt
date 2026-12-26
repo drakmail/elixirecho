@@ -121,7 +121,7 @@ internal class Account(
         urgent: Boolean = false,
     ): String {
         require(active(c))
-        if (!urgent && data.a("queue").length() >= OUTBOX_LIMIT) throw OutboxFull()
+        if (!urgent && queued() >= OUTBOX_LIMIT) throw OutboxFull()
         val e = Wire.packet(tag, content, ttl, c.mark(mark))
         if (mark == LOUD) spokeAt = now()
         data
@@ -148,20 +148,81 @@ internal class Account(
         }
     }
 
-    fun outbox() =
-        data
-            .a("queue")
-            .objects()
-            .filter { it.s("net") == net && it.getLong("until") > now() }
-            .map { it.o("event") }
+    /**
+     * Labels of the chats, invitations and devices of the other network. A relay must never see the
+     * same label both through Tor and from the user's IP address, even if a chat or device of this
+     * network has it too.
+     */
+    fun foreignTags(): Set<String> = buildSet {
+        for (chat in chats.filter { it.s("net") != net }) {
+            for (tag in listOf(chat.s("tag"), chat.s("closedTag")).filter { it.isNotEmpty() }) {
+                add(tag)
+                add(controlTag(tag))
+            }
+            chat.optJSONObject("rejoin")?.let { add(it.s("wt")) }
+            chat.optJSONObject("invite")?.let { inv ->
+                for (name in listOf("hello", "join", "welcome"))
+                    add(Wire.tag(inv.bin("secret"), name))
+            }
+        }
+        for (device in data.a("devices").objects().filter { it.s("net") != net }) {
+            for (incoming in listOf(true, false)) {
+                add(device.linkTag(incoming))
+                add(device.linkTag(incoming, true))
+            }
+        }
+    }
 
-    fun ack(eventId: String): Boolean {
+    private fun current(late: Boolean): List<Obj> {
+        val time = now()
+        val items =
+            data.a("queue").objects().filter {
+                it.s("net") == net && it.has("late") == late && it.getLong("until") > time
+            }
+        if (items.isEmpty()) return items
+        val foreign = foreignTags()
+        return items.filter { it.o("event").label() !in foreign }
+    }
+
+    /** The events that wait to be sent. The [late] ones are not among them. */
+    fun outbox() = current(false).map { it.o("event") }
+
+    /** Those of them that are too large for some relay. A file replaces their content. */
+    fun large(): List<Obj> {
+        val tor = net == "tor"
+        return current(false)
+            .filter { it.o("event").s("content").length > if (tor) it.torLimit() else INLINE }
+            .map { it.o("event") }
+    }
+
+    /** Tor mode only: the events that the .onion relays have missed so far. */
+    fun late() = current(true).map { it.o("event") }
+
+    /** How many events wait to be sent in this network, without the [late] ones. */
+    fun queued() = data.a("queue").objects().count { it.s("net") == net && !it.has("late") }
+
+    /**
+     * Relays have stored the event. If [onion] is false, the .onion relays still miss it: the
+     * message is sent, but the event stays in the queue for them.
+     */
+    fun ack(eventId: String, onion: Boolean = true): Boolean {
         val q = data.a("queue")
         val i = q.objects().indexOfFirst { it.s("net") == net && it.o("event").s("id") == eventId }
         if (i < 0) return false
-        val chatId = q.getJSONObject(i).s("chat")
-        if (q.getJSONObject(i).s("mark") == LOUD) spokeAt = now()
-        q.remove(i)
+        val item = q.getJSONObject(i)
+        if (item.has("late")) {
+            if (onion) q.remove(i)
+            return onion
+        }
+        val chatId = item.s("chat")
+        if (item.s("mark") == LOUD) spokeAt = now()
+        if (onion) q.remove(i)
+        else {
+            item.put("late", true)
+            // These relays may be gone for good.
+            val late = q.objects().filter { it.has("late") }
+            if (late.size > LATE_LIMIT) q.remove(q.objects().indexOf(late.first()))
+        }
         chatOrNull(chatId)?.let { c ->
             updateEvent(c, eventId) { m -> m.remove("event") }
             c.posts().firstOrNull { it.s("event") == eventId }?.let { p ->
@@ -285,6 +346,7 @@ internal class Account(
             // and that request also returns the ones sent before it.
             if (device.optBoolean("confirmed")) add(device.linkTag(true, true))
         }
+        removeAll(foreignTags())
     }
 
     fun incoming(event: Obj, unpacked: String? = null): Boolean {
@@ -316,6 +378,8 @@ internal class Account(
 
     fun close(c: Obj) {
         c.put("closed", true).put("past", obj()).put("future", Arr())
+        // The other network must not use the label of this chat later, see foreignTags.
+        if (c.has("tag")) c.put("closedTag", c.s("tag"))
         for (k in
             listOf(
                 "state",
@@ -364,9 +428,25 @@ internal class Account(
 
 internal fun Obj.isAdmin() = has("state") && o("state").getInt("me") == getInt("admin")
 
-internal fun Obj.controlTag() = ("oc/v1/ctl|" + s("tag")).shaHex().take(32)
+internal fun Obj.controlTag() = controlTag(s("tag"))
+
+private fun controlTag(tag: String) = ("oc/v1/ctl|$tag").shaHex().take(32)
 
 internal const val OUTBOX_LIMIT = 2000
+private const val LATE_LIMIT = 500
+
+private const val INLINE = 100_000 // characters of the content that every regular relay accepts
+private const val INLINE_TOR = 60_000
+
+// An .onion relay refuses events over 64 KB. As in the web client only commits, Welcomes and other
+// service events become files earlier. Tor Browser can't download files, so messages stay as they
+// are while the other relays accept them. Only messages have a mark, see transmit.
+private fun Obj.torLimit() = if (has("mark")) INLINE else INLINE_TOR
+
+private fun Obj.label() =
+    a("tags").let { tags ->
+        (0 until tags.length()).map { tags.getJSONArray(it) }.first { it.optString(0) == "h" }
+    }.getString(1)
 
 internal class OutboxFull : IllegalStateException()
 

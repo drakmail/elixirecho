@@ -73,6 +73,12 @@ internal fun isDeviceLink(link: String): Boolean =
     link.length < 2048 &&
         (link.startsWith(Wire.BASE + "#l=") || link.startsWith(Wire.BASE.trimEnd('/') + "#l="))
 
+/** What the QR code of another device says. The web client and the desktop omit "net". */
+internal fun deviceOffer(link: String): Obj {
+    require(isDeviceLink(link))
+    return parseObj(link.substringAfter("#l=").substringBefore('&').unUrl().decodeToString())
+}
+
 internal fun Account.linkDevice(link: String = ""): Obj {
     require(data.a("devices").length() < 4)
     val pair = P256.generate()
@@ -90,13 +96,20 @@ internal fun Account.linkDevice(link: String = ""): Obj {
         )
     if (link.isBlank()) {
         val salt = randomBytes(16)
-        val offer = obj("v" to 1, "s" to salt.url64(), "k" to pub.url64(), "d" to "Android")
+        val offer =
+            obj(
+                "v" to 1,
+                "net" to net,
+                "s" to salt.url64(),
+                "k" to pub.url64(),
+                "d" to "Android",
+            )
         d.put("salt", salt.b64())
             .put("private", pair.private.encoded.b64())
             .put("offer", Wire.BASE + "#l=" + offer.bytes().url64())
     } else {
-        require(isDeviceLink(link))
-        val o = parseObj(link.substringAfter("#l=").substringBefore('&').unUrl().decodeToString())
+        val o = deviceOffer(link)
+        require(!o.has("net") || o.s("net") == net)
         val salt = o.s("s").unUrl()
         require(
             salt.size == 16 &&
@@ -263,6 +276,13 @@ internal fun Account.deviceJobs() =
             devicesForNetwork().any { it.s("id") == job.s("device") && it.optBoolean("confirmed") }
     }
 
+/** Archives of older clients may name only the relays of a chat, not its network. */
+private fun Obj.network(): String {
+    if (has("net")) return s("net")
+    val relays = optJSONArray("relays")?.strings().orEmpty()
+    return if (relays.isNotEmpty() && relays.all { it.isOnion() }) "tor" else "clear"
+}
+
 internal fun Account.finishJob(jobId: String, result: Obj) {
     val job = deviceJobs().single { it.s("id") == jobId }
     val d = devicesForNetwork().single { it.s("id") == job.s("device") }
@@ -279,9 +299,11 @@ internal fun Account.finishJob(jobId: String, result: Obj) {
         )
     } else {
         require(result.getInt("v") == 1)
+        val foreign = foreignTags()
         for (entry in result.a("convs").objects().take(100)) {
             if (
-                entry.s("net").ifEmpty { net } != net ||
+                entry.network() != net ||
+                    entry.s("tag") in foreign ||
                     !entry.s("tag").isHex(32) ||
                     !entry.s("groupId").isHex(32) ||
                     chats.any { it.s("tag") == entry.s("tag") } ||

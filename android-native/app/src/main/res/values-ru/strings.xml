@@ -111,6 +111,10 @@
     <!-- Settings, Info & Devices -->
     <string name="settings_name_label">Имя для новых чатов</string>
     <string name="settings_mode_switch_note">При смене режима чаты другого режима встанут на паузу. История останется доступной.</string>
+    <string name="turn_on_tor_title">Включить Tor?</string>
+    <string name="turn_on_tor_body">Обычные чаты встанут на паузу, а текущие передачи файлов остановятся. Ваш провайдер может увидеть, что вы используете Tor.</string>
+    <string name="turn_off_tor_title">Выключить Tor?</string>
+    <string name="turn_off_tor_body">Echo подключится напрямую. Серверы чата увидят ваш IP. Чаты через Tor встанут на паузу, а текущие передачи файлов остановятся.</string>
     <string name="apply">Применить</string>
     <string name="reconnect">Переподключить</string>
     <string name="linked_devices">Связанные устройства</string>
@@ -182,6 +186,8 @@
     <string name="link_device_note">Сканируйте только код своего устройства. После сверки чисел оно сможет читать ваши сообщения.</string>
     <string name="invite_name_note">Имя взято из ссылки. После подключения сверьте код безопасности с собеседником.</string>
     <string name="invalid_echo_link">Не удалось распознать ссылку Echo</string>
+    <string name="invite_needs_tor">Это приглашение работает только через Tor. Чтобы принять его, включите режим Tor.</string>
+    <string name="link_device_other_mode">Другое устройство работает в другом режиме подключения. Включите на обоих устройствах один и тот же режим.</string>
     <string name="compare_codes">Сравнить коды</string>
     <string name="error_camera_unavailable">Камера недоступна. Вставьте ссылку.</string>
 

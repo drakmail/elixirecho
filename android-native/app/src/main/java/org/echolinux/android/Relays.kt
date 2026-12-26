@@ -13,19 +13,30 @@ import okhttp3.WebSocketListener
 private const val REPLAY_PAGE = 128
 private const val MAX_PAGES = 128
 
+// A relay can refuse an event for good. After a reconnect it gets the event at once.
+private const val LATE_PAUSE = 600000L
+
 /**
  * Relay callbacks are delivered on the account's serial executor. Closing a generation invalidates
  * late callbacks, including confirmations from old routes.
+ *
+ * In Tor mode there are also [onions], the .onion relays. Someone in Tor Browser reads nothing
+ * else, and everybody else reads the other relays, so an event must reach both kinds. The .onion
+ * ones can be slow or down, and nothing waits for them: once enough of the others have the event,
+ * [stored] is called instead of [accepted].
  */
 internal class Relays(
     private val dispatch: (() -> Unit) -> Unit,
     private val incoming: (Obj) -> Unit,
     private val accepted: (String) -> Unit,
-    private val urls: List<String> = Wire.relays.map { "wss://$it" },
+    private val urls: List<String>,
+    private val onions: List<String> = emptyList(),
+    private val stored: (String) -> Unit = {},
     private val caughtUp: (String) -> Unit = {},
 ) {
     private var tags = emptySet<String>()
     private var pending = emptyList<Obj>()
+    private var late = emptyList<Obj>()
     private var current: OkHttpClient? = null
     // Backpressure the socket readers instead of repeatedly cancelling
     // large subscriptions at the same point in a relay's replay.
@@ -36,7 +47,11 @@ internal class Relays(
     private var lastRecovery = 0L
     private var cursor = 0
 
-    private data class Receipt(val at: Long, val sources: MutableSet<String> = mutableSetOf())
+    private class Receipt {
+        var at = 0L
+        val sources = mutableSetOf<String>()
+        var onion = false
+    }
 
     private val receipts = mutableMapOf<String, Receipt>()
     private val multipleRelays = urls.distinct().size >= 2
@@ -46,13 +61,14 @@ internal class Relays(
 
     private fun updateCaughtUp() {
         if (caughtUpOnce || peers.isEmpty()) return
-        val done = peers.count { it.caughtUpDone }
+        val regular = peers.filterNot { it.onion }
+        val done = regular.count { it.caughtUpDone }
         val elapsed = now() - syncStartedAt
         if (
-            done == peers.size ||
-                (done >= minOf(2, peers.size) &&
-                    (peers.filter { it.ready }.all { it.caughtUpDone } || elapsed >= 15000)) ||
-                (done >= 1 && elapsed >= 20000)
+            done == regular.size ||
+                (done >= minOf(2, regular.size) &&
+                    (regular.filter { it.ready }.all { it.caughtUpDone } || elapsed >= 15000)) ||
+                (peers.any { it.caughtUpDone } && elapsed >= 20000)
         ) {
             caughtUpOnce = true
         }
@@ -60,6 +76,10 @@ internal class Relays(
 
     val online
         get() = peers.count { it.ready }
+
+    /** Whether we would hear a reply from someone who does not use Tor. */
+    val hearsEveryone
+        get() = peers.any { it.ready && !it.onion }
 
     private val sub = "echo"
     private val recovery = "missed"
@@ -105,6 +125,7 @@ internal class Relays(
         peers = emptyList()
         tags = emptySet()
         pending = emptyList()
+        late = emptyList()
         current = null
         caughtUpOnce = false
         syncStartedAt = 0L
@@ -115,15 +136,23 @@ internal class Relays(
         receipts.clear()
     }
 
-    fun sync(client: OkHttpClient?, labels: Set<String>, events: List<Obj>) {
-        if (client == null || (labels.isEmpty() && events.isEmpty())) {
+    /** [missing] are the events that only the .onion relays still need. */
+    fun sync(
+        client: OkHttpClient?,
+        labels: Set<String>,
+        events: List<Obj>,
+        tor: Boolean = false,
+        missing: List<Obj> = emptyList(),
+    ) {
+        if (client == null || (labels.isEmpty() && events.isEmpty() && missing.isEmpty())) {
             stop()
             return
         }
         if (current !== client) {
             stop()
             current = client
-            peers = urls.map { Peer(it) }
+            peers = urls.map { Peer(it, false) }
+            if (tor) peers += onions.map { Peer(it, true) }
             syncStartedAt = now()
         }
         val updated = labels != tags
@@ -135,11 +164,13 @@ internal class Relays(
             syncStartedAt = now()
         }
         tags = labels
-        pending = events.filter { it.s("content").length <= 100000 }
+        pending = events
+        late = missing
         val ids = pending.map { it.s("id") }.toSet()
+        val lateIds = late.map { it.s("id") }.toSet()
         receipts.keys.retainAll(ids)
         for (p in peers) {
-            p.sent.keys.retainAll(ids)
+            p.sent.keys.retainAll { it in ids || (p.onion && it in lateIds) }
             if (p.ws == null && p.next <= now()) p.open(client)
             if (p.ready) {
                 if (updated) p.subscribe()
@@ -149,7 +180,7 @@ internal class Relays(
         updateCaughtUp()
     }
 
-    private inner class Peer(private val url: String) {
+    private inner class Peer(private val url: String, val onion: Boolean) {
         @Volatile var ws: WebSocket? = null
         var ready = false
         var next = 0L
@@ -308,10 +339,11 @@ internal class Relays(
                 return
             }
             var budget = 25
-            for (e in pending) {
+            for (e in if (onion) late + pending else pending) {
                 if (socket.queueSize() > 524288 || budget == 0) break
                 val id = e.s("id")
-                if (time - (sent[id] ?: 0L) < 15000) continue
+                val pause = if (e in late) LATE_PAUSE else 15000L
+                if (time - (sent[id] ?: 0L) < pause) continue
                 if (socket.send(arr("EVENT", e).toString())) sent[id] = time
                 budget--
             }
@@ -385,14 +417,29 @@ internal class Relays(
                             (msg.opt(2) == true ||
                                 (msg.opt(2) == false && msg.optString(3).startsWith("duplicate:")))
                     ) {
-                        val packet = pending.firstOrNull { it.s("id") == id } ?: return
-                        // One fast relay should not discard a durable chat
-                        // event before a second one has had a chance to store
-                        // it. Keep retrying while only one relay is available.
-                        if (multipleRelays && tags.isNotEmpty() && packet.optInt("kind") == 445) {
-                            val receipt = receipts.getOrPut(id) { Receipt(now()) }
-                            receipt.sources.add(url)
-                            if (receipt.sources.size < 2 && now() - receipt.at < 45000) return
+                        val packet = pending.firstOrNull { it.s("id") == id }
+                        if (packet == null && late.none { it.s("id") == id }) return
+                        if (packet?.optInt("kind") == 445 && multipleRelays) {
+                            val receipt = receipts.getOrPut(id) { Receipt() }
+                            if (onion) receipt.onion = true
+                            else {
+                                if (receipt.sources.isEmpty()) receipt.at = now()
+                                receipt.sources.add(url)
+                            }
+                            if (receipt.sources.isEmpty()) return
+                            // One fast relay should not discard a durable chat
+                            // event before a second one has had a chance to store
+                            // it. Keep retrying while only one relay is available.
+                            if (
+                                tags.isNotEmpty() &&
+                                    receipt.sources.size < 2 &&
+                                    now() - receipt.at < 45000
+                            )
+                                return
+                            if (!receipt.onion && peers.any { it.onion }) {
+                                stored(id)
+                                return
+                            }
                         }
                         accepted(id)
                     }

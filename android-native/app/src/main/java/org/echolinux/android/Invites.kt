@@ -5,6 +5,9 @@ package org.echolinux.android
  * subscription, gateway address or push setting goes in it.
  */
 internal object Invites {
+    // One bit for each relay. The bits 3 and 4 are the .onion relays, see Wire.onions.
+    private const val REGULAR = 0xe7
+
     // github.io is the old address of the web client. Its links are still in use, and the desktop
     // accepts them too. The manifest doesn't declare that host, so they come by paste, QR or Share.
     private val link =
@@ -12,13 +15,16 @@ internal object Invites {
             """^(?:(?:https://(?:elixirecho\.org/app|leag1234\.github\.io/echo-app/app)/?)?#?i=)?([a-zA-Z0-9_-]{16,})(?:&c=[0-9a-f]{24,64})?$"""
         )
 
+    /** The result has "onion" if the link names only .onion relays and so needs Tor mode. */
     fun parse(raw: String): Obj {
         require(raw.length <= 4096)
         val data = requireNotNull(link.matchEntire(raw.trim())).groupValues[1].unUrl()
         if (data.first() == '{'.code.toByte()) {
             val o = parseObj(data.decodeToString())
             require(o.getInt("v") in 1..2)
-            require(o.a("r").strings().any { it in Wire.relays })
+            val hosts = o.a("r").strings()
+            val regular = hosts.any { it in Wire.relays }
+            require(regular || hosts.any { it in Wire.onions })
             val secret = o.s("s").unUrl()
             val fp = o.s("f").unUrl()
             require(secret.size == 16 && fp.size == 16)
@@ -28,21 +34,24 @@ internal object Invites {
                 "secret" to secret.b64(),
                 "fp" to fp.b64(),
                 "bot" to o.optBoolean("bot"),
+                "onion" to if (regular) null else true,
             )
         }
         val tag = data[0].toInt() and 0xff
         require(data.size in 34..58 && tag in 2..5)
-        require(data[33].toInt() == 0 || data[33].toInt() and 0xe7 != 0)
+        val relays = data[33].toInt()
         return obj(
             "suite" to if (tag >= 4) Wire.PQ else Wire.CLASSIC,
             "secret" to data.copyOfRange(1, 17).b64(),
             "fp" to data.copyOfRange(17, 33).b64(),
             "name" to data.decodeToString(34, data.size, true).clean(),
             "bot" to ((tag and 1) == 1),
+            "onion" to if (relays == 0 || relays and REGULAR != 0) null else true,
         )
     }
 
-    fun make(name: String, key: ByteArray, suite: Int): String {
+    /** In Tor mode the link also names the .onion relays, which Tor Browser needs. */
+    fun make(name: String, key: ByteArray, suite: Int, tor: Boolean = false): String {
         var nick = name.clean()
         while (nick.toByteArray().size > 24) nick =
             nick.dropLast(1).dropLastWhile { it.isHighSurrogate() }
@@ -50,7 +59,7 @@ internal object Invites {
             byteArrayOf(if (suite == Wire.PQ) 4 else 2) +
                 randomBytes(16) +
                 key.sha().copyOf(16) +
-                0xe7.toByte() +
+                (if (tor) 0xff else REGULAR).toByte() +
                 nick.toByteArray()
         return Wire.BASE + "#i=" + data.url64()
     }
@@ -124,17 +133,24 @@ internal fun Account.createInvite(chat: Obj): String {
     val keys = if (group) chat.o("state") else chat.o("keys")
     if (group) require(keys.getInt("me") == chat.getInt("admin"))
     val key = if (group) Mls.self(keys).bin("key") else keys.bin("key")
-    val link = Invites.make(name, key, keys.getInt("suite"))
+    val link = Invites.make(name, key, keys.getInt("suite"), net == "tor")
     val inv = Invites.parse(link)
     chat.put("invite", inv).put("link", link).put("out", true)
     offer(chat, "hello", Invites.hello(inv, keys, if (group) chat.s("title") else null))
     return link
 }
 
+/** The chat that this link has opened before, in any network. */
+internal fun Account.opened(link: String): Obj? {
+    val source = Invites.parse(link).bin("secret").sha().hex()
+    return chats.firstOrNull { it.s("source") == source && !it.optBoolean("closed") }
+}
+
 // A normal join without a preview works when the original hello has expired.
 // If the signed hello is already available, use Echo's single-roundtrip Welcome.
 internal fun Account.accept(link: String, preview: Obj? = null): Obj {
     val inv = Invites.parse(link)
+    require(net == "tor" || !inv.optBoolean("onion"))
     val secret = inv.bin("secret")
     val source = secret.sha().hex()
     require(
@@ -305,6 +321,8 @@ internal fun Account.handleInvite(chat: Obj, channel: String, envelope: String) 
             require(state.getInt("me") != admin && Mls.member(state, admin).s("key") == b.s("spk"))
             if (group) {
                 val groupTag = meta.o("g").s("tag")
+                // A group stays in the network where we joined it, even if this chat is closed.
+                require(groupTag !in foreignTags())
                 chats
                     .firstOrNull {
                         it !== chat &&

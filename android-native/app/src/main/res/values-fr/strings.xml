@@ -111,6 +111,10 @@
     <!-- Settings, Info & Devices -->
     <string name="settings_name_label">Nom pour les nouvelles discussions</string>
     <string name="settings_mode_switch_note">Lors du changement de mode, les discussions de l\'autre mode seront mises en pause. L\'historique reste accessible.</string>
+    <string name="turn_on_tor_title">Activer Tor ?</string>
+    <string name="turn_on_tor_body">Les discussions ordinaires seront mises en pause et les transferts en cours s\'arrêteront. Votre fournisseur d\'accès peut voir que vous utilisez Tor.</string>
+    <string name="turn_off_tor_title">Désactiver Tor ?</string>
+    <string name="turn_off_tor_body">Echo se connectera directement. Les serveurs de discussion verront votre adresse IP. Les discussions via Tor seront mises en pause et les transferts en cours s\'arrêteront.</string>
     <string name="apply">Appliquer</string>
     <string name="reconnect">Reconnecter</string>
     <string name="linked_devices">Appareils liés</string>
@@ -182,6 +186,8 @@
     <string name="link_device_note">Ne scannez que le code de votre propre appareil. Après comparaison des nombres, il pourra lire vos messages.</string>
     <string name="invite_name_note">Nom issu du lien. Après connexion, comparez le code de sécurité avec votre contact.</string>
     <string name="invalid_echo_link">Lien Echo non reconnu</string>
+    <string name="invite_needs_tor">Cette invitation ne fonctionne que via Tor. Passez en mode Tor pour l\'accepter.</string>
+    <string name="link_device_other_mode">L\'autre appareil utilise un autre mode de connexion. Utilisez le même mode sur les deux appareils.</string>
     <string name="compare_codes">Comparer les codes</string>
     <string name="error_camera_unavailable">Caméra indisponible. Collez le lien.</string>
 

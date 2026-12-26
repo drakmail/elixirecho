@@ -111,6 +111,10 @@
     <!-- Settings, Info & Devices -->
     <string name="settings_name_label">新聊天使用的名称</string>
     <string name="settings_mode_switch_note">切换模式时，另一模式的聊天会暂停。历史记录仍可查看。</string>
+    <string name="turn_on_tor_title">开启 Tor？</string>
+    <string name="turn_on_tor_body">普通聊天将暂停，正在进行的传输会停止。你的网络提供商可能会看到你在使用 Tor。</string>
+    <string name="turn_off_tor_title">关闭 Tor？</string>
+    <string name="turn_off_tor_body">Echo 将直接连接。聊天服务器将看到你的 IP 地址。Tor 聊天将暂停，正在进行的传输会停止。</string>
     <string name="apply">应用</string>
     <string name="reconnect">重新连接</string>
     <string name="linked_devices">已关联设备</string>
@@ -182,6 +186,8 @@
     <string name="link_device_note">仅扫描你自己设备的二维码。核对数字后，该设备即可读取你的消息。</string>
     <string name="invite_name_note">名称来自链接。连接后请与对方核对安全码。</string>
     <string name="invalid_echo_link">无法识别 Echo 链接</string>
+    <string name="invite_needs_tor">此邀请只能通过 Tor 使用。请切换到 Tor 模式后再接受。</string>
+    <string name="link_device_other_mode">另一台设备使用不同的连接模式。请在两台设备上使用相同模式。</string>
     <string name="compare_codes">核对安全码</string>
     <string name="error_camera_unavailable">相机不可用，请粘贴链接。</string>
 

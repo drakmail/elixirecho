@@ -313,13 +313,30 @@ private fun Account.sendPostReport(c: Obj, post: Obj, reportId: String, reason: 
     transmit(c, obj("t" to "post-report", "id" to reportId, "to" to postRef, "b" to boxes))
 }
 
+private fun Obj.erasePost(uid: String) =
+    updatePost(uid) {
+        for (k in listOf("text", "file", "thumb", "replies", "takes", "takeHistory", "reports", "share"))
+            it.remove(k)
+        it.put("deleted", true).put("text", "")
+        true
+    }
+
+/**
+ * Withdraws the copies that we shared to other groups, and the copies of those copies. They are
+ * deleted here at once. The request to the other members waits in "withdrawals" while the group
+ * can't send or the outbox is full, because a failure here would undo receiving the deletion.
+ */
 internal fun Account.forgetPostCopies(chatId: String, uid: String) {
+    deletedPosts?.let {
+        it.add(uid)
+        return
+    }
     val pending = ArrayDeque<Pair<String, String>>()
     pending.addLast(chatId to uid)
     while (pending.isNotEmpty()) {
         val (cid, puid) = pending.removeFirst()
         for (other in chats) {
-            if (!other.optBoolean("group") || !canSend(other)) continue
+            if (!other.optBoolean("group")) continue
             val copies =
                 other.posts().filter { item ->
                     val src = item.optJSONObject("source")
@@ -331,12 +348,27 @@ internal fun Account.forgetPostCopies(chatId: String, uid: String) {
                 }
             for (copy in copies) {
                 val copyUid = copy.s("uid")
-                val control = obj("t" to "post-del", "id" to id(), "ts" to now(), "to" to ref(copyUid))
-                receivePost(other, Mls.self(other.o("state")), control)
-                transmit(other, control)
+                other.erasePost(copyUid)
                 pending.addLast(other.s("id") to copyUid)
+                if (!other.has("state")) continue // nobody can be told from a closed group
+                val waiting =
+                    other.optJSONArray("withdrawals") ?: arr().also { other.put("withdrawals", it) }
+                waiting.put(copyUid)
             }
         }
+    }
+    for (other in chats) sendWithdrawals(other)
+}
+
+internal fun Account.withdrawalsDue(c: Obj) =
+    c.has("withdrawals") && canSend(c) && data.a("queue").length() < OUTBOX_LIMIT - 100
+
+internal fun Account.sendWithdrawals(c: Obj) {
+    while (withdrawalsDue(c)) {
+        val waiting = c.a("withdrawals")
+        transmit(c, obj("t" to "post-del", "to" to ref(waiting.getString(0))))
+        waiting.remove(0)
+        if (waiting.length() == 0) c.remove("withdrawals")
     }
 }
 
@@ -534,12 +566,7 @@ private fun Account.applyPostControl(
     if (kind == "post-del") {
         val owner = post.s("author") == person
         if (!owner && !isAdmin) return false
-        c.updatePost(targetUid) {
-            for (k in listOf("text", "file", "thumb", "replies", "takes", "takeHistory", "reports", "share"))
-                it.remove(k)
-            it.put("deleted", true).put("text", "")
-            true
-        }
+        c.erasePost(targetUid)
         forgetPostCopies(c.s("id"), targetUid)
         return true
     }

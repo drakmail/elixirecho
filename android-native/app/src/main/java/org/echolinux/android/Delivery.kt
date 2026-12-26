@@ -279,6 +279,7 @@ internal fun Account.drain(c: Obj, time: Long = now()) {
                     it.historySource = historySource
                     it.more.addAll(more)
                     it.dirty.putAll(dirty)
+                    it.deletedPosts = mutableListOf()
                 }
             // The wait for a new epoch can be much longer than the
             // reordering grace period. First learn the generations using
@@ -325,6 +326,7 @@ internal fun Account.drain(c: Obj, time: Long = now()) {
             remember(c, entry.s("event"))
             calls.addAll(trial.calls)
             dirty.putAll(trial.dirty)
+            for (uid in trial.deletedPosts.orEmpty()) forgetPostCopies(c.s("id"), uid)
             progress = true
         }
         if (!c.has("state")) return

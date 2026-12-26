@@ -137,6 +137,167 @@ class PostsTest {
             assertEquals("fraud", alice.project().posts.single().reports.single().reason)
         }
 
+    // Alice wrote a post. Bob shared it from group to group, and Alice sees his copies there.
+    private class Copies(count: Int) {
+        val alice: Account
+        val bob: Account
+        val source: Obj
+        val sourceB: Obj
+        val post: String
+        val groups = mutableListOf<Pair<Obj, Obj>>() // the same group of Alice and of Bob
+
+        init {
+            val (a, b, rooms) = pairAccounts()
+            alice = a
+            bob = b
+            source = rooms.first
+            sourceB = rooms.second
+            post = alice.sendPost(source, "Пост", "news", shareable = true)
+            assertTrue(bob.incoming(alice.takeEvents().single()))
+            var from = sourceB
+            var uid = post
+            repeat(count) {
+                val room = bob.newGroup("Группа $it")
+                val member = alice.accept(bob.createInvite(room))
+                bob.takeEvents()
+                assertTrue(bob.incoming(alice.takeEvents().single()))
+                assertTrue(alice.incoming(bob.takeEvents().first()))
+                uid = bob.sharePost(from.s("id"), uid, room.s("id"))
+                assertTrue(alice.incoming(bob.takeEvents().single()))
+                groups.add(member to room)
+                from = room
+            }
+        }
+
+        fun deletion(): Obj {
+            alice.postAction(source, post, "post-del")
+            return alice.takeEvents().single()
+        }
+
+        /** The deletion arrives before the commit of its epoch and waits. Returns the commit. */
+        fun holdDeletion(): Obj {
+            alice.renew(source)
+            val commit = alice.takeEvents().single()
+            assertTrue(bob.incoming(deletion()))
+            assertEquals(1, sourceB.a("future").length())
+            return commit
+        }
+
+        fun receiveDeletion(delayed: Boolean) {
+            assertTrue(bob.incoming(if (delayed) holdDeletion() else deletion()))
+            assertEquals(0, sourceB.a("future").length())
+            assertTrue(sourceB.posts().first { it.s("uid") == post }.optBoolean("deleted"))
+        }
+
+        fun deliver(from: Account = bob) =
+            from.takeEvents().onEach { assertTrue(alice.incoming(it)) }.size
+
+        /** Whether each copy is deleted for Alice. Bob must not see any of them. */
+        fun withdrawn(): List<Boolean> {
+            for ((_, room) in groups) assertTrue(room.posts().single().optBoolean("deleted"))
+            return groups.map { (room, _) -> room.posts().single().optBoolean("deleted") }
+        }
+    }
+
+    @Test
+    fun deletionWithdrawsAChainOfCopies() {
+        for (delayed in listOf(false, true)) with(Copies(Posts.MAX_HOPS)) {
+            receiveDeletion(delayed)
+            assertEquals(3, deliver())
+            assertEquals(listOf(true, true, true), withdrawn())
+            assertTrue(bob.chats.none { it.has("withdrawals") || bob.maintenanceDue(it, now()) })
+        }
+    }
+
+    @Test
+    fun delayedDeletionWithdrawsACopyInTheSameGroup() =
+        with(Copies(2)) {
+            // The chain ends in the group where it started.
+            val last = groups.last().second
+            bob.sharePost(last.s("id"), last.posts().single().s("uid"), sourceB.s("id"))
+            assertEquals(1, deliver())
+            assertEquals(2, source.posts().size)
+
+            val commit = holdDeletion()
+            bob.rolledBack("waiting deletion") { assertTrue(incoming(commit)) }
+            assertTrue(bob.incoming(commit))
+            assertEquals(3, deliver())
+            assertEquals(listOf(true, true), withdrawn())
+            for (room in listOf(source, sourceB))
+                assertTrue(room.posts().all { it.optBoolean("deleted") })
+        }
+
+    @Test
+    fun fullOutboxDelaysTheWithdrawalOfCopies() {
+        for (delayed in listOf(false, true)) for (free in listOf(0, 101)) with(Copies(2)) {
+            while (bob.outbox().size < OUTBOX_LIMIT - free)
+                bob.queue(sourceB, randomBytes(16).hex(), "x")
+            receiveDeletion(delayed)
+            // The last 100 places are kept for the messages of the user.
+            val sent = if (free > 100) 1 else 0
+            assertEquals(OUTBOX_LIMIT - free + sent, bob.outbox().size)
+            for ((_, room) in groups) {
+                assertTrue(room.posts().single().optBoolean("deleted"))
+                assertFalse(bob.maintenanceDue(room, now()))
+            }
+
+            // The rest is not lost when the app restarts.
+            val restored = Account(bob.persistent().copy())
+            val queue = restored.data.a("queue").objects()
+            restored.data.put("queue", Arr(queue.takeLast(sent)))
+            assertEquals(2 - sent, restored.chats.count { restored.maintenanceDue(it, now()) })
+            for (room in restored.chats) restored.maintainChat(room, now())
+            assertTrue(restored.chats.none { restored.maintenanceDue(it, now()) })
+            assertEquals(2, deliver(restored))
+            assertEquals(listOf(true, true), withdrawn())
+        }
+    }
+
+    @Test
+    fun copyIsWithdrawnWhenItsGroupCanSendAgain() {
+        for (delayed in listOf(false, true)) with(Copies(3)) {
+            val (paused, closed) = groups.map { it.second }
+            paused.put("verifyAgain", true)
+            bob.close(closed)
+            receiveDeletion(delayed)
+            // The chain does not stop at a group that can't send.
+            assertEquals(1, deliver())
+            assertEquals(listOf(false, false, true), withdrawn())
+            assertFalse(closed.has("withdrawals"))
+            assertFalse(bob.maintenanceDue(paused, now()))
+
+            paused.remove("verifyAgain")
+            assertTrue(bob.maintenanceDue(paused, now()))
+            bob.maintainChat(paused, now())
+            assertEquals(1, deliver())
+            assertEquals(listOf(true, false, true), withdrawn())
+            assertFalse(bob.maintenanceDue(paused, now()))
+        }
+    }
+
+    @Test
+    fun badWaitingPacketKeepsTheCommitAndTheWithdrawal() =
+        with(Copies(1)) {
+            fun bad(): Obj {
+                alice.transmit(source, obj("t" to "file"))
+                return alice.takeEvents().single()
+            }
+            alice.renew(source)
+            val commit = alice.takeEvents().single()
+            for (packet in listOf(bad(), deletion(), bad())) assertTrue(bob.incoming(packet))
+            assertEquals(3, sourceB.a("future").length())
+            assertTrue(bob.incoming(commit))
+            val epoch = source.o("state").getLong("epoch")
+            assertEquals(epoch, sourceB.o("state").getLong("epoch"))
+
+            // The bad packet leaves a gap before the deletion.
+            bob.maintainChat(sourceB, now() + REORDER_MS + 10)
+            assertEquals(0, sourceB.a("future").length())
+            assertEquals(epoch, sourceB.o("state").getLong("epoch"))
+            assertEquals(1, deliver())
+            assertEquals(listOf(true), withdrawn())
+        }
+
     /**
      * Runs [action] on a candidate and drops it, as after a failed write. A post changed in place
      * would show up in the account, and the store would skip it as unchanged.

@@ -36,6 +36,10 @@ internal class Account(
     internal val dirty = mutableMapOf<Pair<String, String>, Obj?>()
     internal val more = mutableSetOf<String>()
 
+    // Only in a trial of drain(), which has a single chat: the deleted posts whose
+    // copies in the other groups are withdrawn when the trial succeeds.
+    internal var deletedPosts: MutableList<String>? = null
+
     fun candidate(): Account {
         val root = data.without("chats", "queue", "jobs", "seen").fork()
         root.put("seen", Arr(data.a("seen").strings()))
@@ -335,6 +339,7 @@ internal class Account(
                 "notify",
                 "deferred",
                 "restales",
+                "withdrawals",
                 "wake",
                 "marks",
                 "noisy",

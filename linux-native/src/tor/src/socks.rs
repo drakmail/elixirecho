@@ -165,6 +165,12 @@ mod tests {
 
     #[tokio::test]
     async fn reject_invalid_or_unauthenticated_routes() {
+        let onion = |host: &str, port: u16| {
+            let length = [host.len() as u8];
+            let port = port.to_be_bytes();
+            [AUTH, b"\x05\x01\x00\x03", &length, host.as_bytes(), &port].concat()
+        };
+        let relay = "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion";
         for request in [
             b"\x05\x01\x00".to_vec(),
             [b"\x05\x01\x02\x01\x04echo\x05wrong".as_slice(), REQUEST].concat(),
@@ -172,6 +178,9 @@ mod tests {
             [AUTH, b"\x05\x01\x00\x01\x7f\x00\x00\x01\x01\xbb"].concat(),
             [AUTH, b"\x05\x01\x00\x03\x09127.0.0.1\x01\xbb"].concat(),
             [AUTH, b"\x05\x01\x00\x03\x0drelay.invalid\x00\x50"].concat(),
+            onion(relay, 80),
+            onion(relay, 443),
+            onion("Example.ONION.", 443),
         ] {
             let (mut qt, local) = duplex(128);
             qt.write_all(&request).await.unwrap();

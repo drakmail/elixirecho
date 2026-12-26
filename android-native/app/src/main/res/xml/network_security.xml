@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The .onion relays have no TLS: Tor itself encrypts the stream up to them. All other traffic
+     needs TLS. Keep in sync with Wire.onions. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion</domain>
+        <domain includeSubdomains="false">gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion</domain>
+    </domain-config>
+</network-security-config>

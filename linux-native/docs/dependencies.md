@@ -25,7 +25,7 @@
 
 [EmbeddedTor](../src/infrastructure/embeddedtor.cpp) управляет временем жизни клиента из потока сеанса. Qt передаёт запросы через SOCKS5 на `127.0.0.1`. Echo выбирает свободный порт и создаёт случайный пароль в памяти на время работы приложения. Порт открывается после успешной подготовки Arti. Адаптер принимает только запросы CONNECT с именем хоста и портом 443. Исходящие потоки открывает `TorClient::connect`. При остановке клиента закрываются слушающий сокет, потоки передачи данных и среда выполнения Tokio.
 
-На Android локального прокси нет, и модуль SOCKS5 туда не входит. [Мост JNI](../android/native/tor.cpp) открывает [поток Arti](../src/tor/src/streams.rs) по имени хоста, а [ArtiSockets](../android/app/src/main/java/org/echolinux/android/ArtiSockets.kt) передаёт его OkHttp как обычный `Socket`. TLS, WebSocket и HTTP остаются за OkHttp. Слушающих сокетов для этого не нужно.
+На Android локального прокси нет, и модуль SOCKS5 туда не входит. [Мост JNI](../android/native/tor.cpp) открывает [поток Arti](../src/tor/src/streams.rs) по имени хоста, а [ArtiSockets](../android/app/src/main/java/org/echolinux/android/ArtiSockets.kt) передаёт его OkHttp как обычный `Socket`. TLS, WebSocket и HTTP остаются за OkHttp. Слушающих сокетов для этого не нужно. Для двух ретрансляторов `.onion` в сборке Android включён компонент `onion-service-client` с пакетом [tor-hsclient 0.49.0](https://docs.rs/tor-hsclient/0.49.0/tor_hsclient/) (MIT или Apache-2.0). В сборку для Linux он не входит, а её прокси такие имена отклоняет.
 
 ## Зафиксированные исходники
 

@@ -98,6 +98,8 @@ internal class ArtiSockets(private val tor: TorClient, private val session: Long
     override fun lookup(hostname: String): List<InetAddress> {
         if (!hostPattern.matches(hostname) || '.' !in hostname || hostname.none { it.isLetter() })
             throw IOException("DNS name required")
+        if (hostname.isOnion() && hostname !in Wire.onions)
+            throw IOException("Unknown .onion address")
         return listOf(InetAddress.getByAddress(hostname, loopback))
     }
 
@@ -124,9 +126,10 @@ internal class ArtiSockets(private val tor: TorClient, private val session: Long
 
         override fun connect(remote: SocketAddress, timeout: Int) {
             val addr = remote as? InetSocketAddress ?: throw SocketException("Invalid address")
-            if (addr.port != 443 || addr.address?.address?.contentEquals(loopback) != true)
-                throw SocketException("Invalid Tor destination")
             val host = addr.hostString
+            val known = if (host in Wire.onions) 80 else 443
+            if (addr.port != known || addr.address?.address?.contentEquals(loopback) != true)
+                throw SocketException("Invalid Tor destination")
             lookup(host)
             // From here on close can cancel the connection.
             synchronized(lock) {

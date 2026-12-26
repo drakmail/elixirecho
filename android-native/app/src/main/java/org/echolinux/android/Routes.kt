@@ -3,19 +3,32 @@ package org.echolinux.android
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
+
+internal fun String.isOnion() = trimEnd('.').endsWith(".onion", ignoreCase = true)
 
 /**
  * A background job can hold the client of a stopped route and start another request with it, for
  * example to the second Blossom server. After a switch from Direct to Tor that would reveal the IP.
  * OkHttp registers a call before the interceptors run, so a call is either cancelled or refused.
+ *
+ * The .onion relays are the only addresses without TLS and exist only in Tor mode. The interceptors
+ * run before the DNS lookup, so the system resolver never sees such a name.
  */
-private class RouteGate : Interceptor {
+private class RouteGate(private val tor: Boolean) : Interceptor {
     @Volatile var closed = false
 
-    override fun intercept(chain: Interceptor.Chain) =
-        if (closed) throw IOException("The route is stopped") else chain.proceed(chain.request())
+    private fun allowed(url: HttpUrl) =
+        !url.host.isOnion() || (tor && url.host in Wire.onions && !url.isHttps && url.port == 80)
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        if (closed) throw IOException("The route is stopped")
+        if (!allowed(chain.request().url)) throw IOException("Unknown .onion address")
+        return chain.proceed(chain.request())
+    }
 }
 
 /** Clients derived with newBuilder share the gate and the dispatcher, so they stop as well. */
@@ -30,11 +43,11 @@ private fun OkHttpClient.retire() {
 internal fun httpClient(tor: ArtiSockets? = null) =
     OkHttpClient.Builder()
         .apply {
-            addInterceptor(RouteGate())
+            addInterceptor(RouteGate(tor != null))
             proxy(Proxy.NO_PROXY)
             followRedirects(false)
             followSslRedirects(false)
-            connectTimeout(if (tor != null) 50L else 15L, TimeUnit.SECONDS)
+            connectTimeout(if (tor != null) 60L else 15L, TimeUnit.SECONDS)
             writeTimeout(90, TimeUnit.SECONDS)
             readTimeout(90, TimeUnit.SECONDS)
             pingInterval(45, TimeUnit.SECONDS)

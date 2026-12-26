@@ -31,6 +31,14 @@ use tokio::{
 const TIMED_OUT: i32 = -1;
 const FAILED: i32 = -2;
 
+/// The .onion relays of Echo. They only serve ws:// on port 80. Tor encrypts
+/// the stream up to the service, and the address contains its public key. Keep
+/// in sync with Wire.kt.
+const ONION_RELAYS: [&str; 2] = [
+    "bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion",
+    "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
+];
+
 /// How long data written before close may still take to leave, as with TCP.
 const LINGER: Duration = Duration::from_secs(5);
 
@@ -182,7 +190,8 @@ pub fn session() -> (Opener, Requests) {
 impl Opener {
     /// Never blocks. Returns 0 if the stream is refused.
     pub fn open(&self, host: &str, port: u16) -> u64 {
-        if !allowed(host, port) {
+        let onion_relay = port == 80 && ONION_RELAYS.contains(&host);
+        if !onion_relay && !allowed(host, port) {
             return 0;
         }
         let stream = Arc::new(Stream {
@@ -516,6 +525,38 @@ mod tests {
         let handle = Box::into_raw(Box::new(unready));
         assert_eq!(open(handle, 443), 0);
         unsafe { echo_tor_stop(handle) };
+    }
+
+    #[test]
+    fn onion_relays_only_by_exact_name_and_port() {
+        let client = Client::new();
+        let open = |host: &str, port| unsafe {
+            echo_tor_open(client.handle, host.as_ptr(), host.len(), port)
+        };
+        for host in ONION_RELAYS {
+            let id = open(host, 80);
+            assert_eq!(echo_tor_connect(id, 0), 0);
+            let (name, port, _peer) = client.peers.recv_timeout(SOON).unwrap();
+            assert_eq!((name.as_str(), port), (host, 80));
+            echo_tor_close(id);
+            for port in [0, 81, 443, 8080] {
+                assert_eq!(open(host, port), 0, "{host}:{port}");
+            }
+            for name in [
+                format!("{host}."),
+                format!("www.{host}"),
+                host.to_uppercase(),
+                host.replacen(['b', 'g'], "c", 1),
+            ] {
+                assert_eq!(open(&name, 80), 0, "{name}");
+                assert_eq!(open(&name, 443), 0, "{name}");
+            }
+        }
+        for host in ["relay.invalid", "nostr.girino.org", "example.onion"] {
+            assert_eq!(open(host, 80), 0, "{host}");
+        }
+        assert_eq!(open("example.onion", 443), 0);
+        assert_eq!(client.attempts.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -13,5 +13,10 @@ crate-type = ["staticlib"]
 arti-client = "0.49"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
 
+# The .onion relays are only used on Android for now. The desktop is built
+# without this code, and its proxy refuses such names in any case.
+[target.'cfg(target_os = "android")'.dependencies]
+arti-client = { version = "0.49", features = ["onion-service-client"] }
+
 [dev-dependencies]
 tempfile = "3"

@@ -188,6 +188,17 @@ internal object Wire {
             "nostr.girino.org",
         )
 
+    /**
+     * Only for Tor mode. These relays serve ws:// on port 80: Tor encrypts the stream up to the
+     * service, and the address contains its public key. Keep in sync with src/tor/src/streams.rs
+     * and network_security.xml.
+     */
+    val onions =
+        listOf(
+            "bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion",
+            "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
+        )
+
     // Echo uses RFC 5869 with SHA-256 and a single output block.
     fun derive(secret: ByteArray, label: String, size: Int = 32): ByteArray {
         require(secret.isNotEmpty() && size in 1..32)

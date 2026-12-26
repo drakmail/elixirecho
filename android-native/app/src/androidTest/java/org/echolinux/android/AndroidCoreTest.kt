@@ -1,6 +1,7 @@
 package org.echolinux.android
 
 import android.os.ParcelFileDescriptor
+import android.security.NetworkSecurityPolicy
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants.EAGAIN
@@ -16,7 +17,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /** The sockets of this process, and the non-blocking ones of them that listen for connections. */
-private fun sockets(): Pair<Int, List<String>> {
+internal fun sockets(): Pair<Int, List<String>> {
     val open =
         File("/proc/self/fd").list().orEmpty().filter {
             runCatching { Os.readlink("/proc/self/fd/$it") }.getOrDefault("").startsWith("socket:")
@@ -103,6 +104,18 @@ class AndroidCoreTest {
             routes.stop()
         }
         assertNull(routes.client)
+    }
+
+    @Test
+    fun onlyTheOnionRelaysMayUseCleartext() {
+        val policy = NetworkSecurityPolicy.getInstance()
+        assertFalse(policy.isCleartextTrafficPermitted)
+        for (host in Wire.onions) {
+            assertTrue(policy.isCleartextTrafficPermitted(host))
+            assertFalse(policy.isCleartextTrafficPermitted("www.$host"))
+        }
+        val others = listOf("example.onion", "elixirecho.org", "localhost", "127.0.0.1")
+        for (host in Wire.relays + others) assertFalse(policy.isCleartextTrafficPermitted(host))
     }
 
     /** Some versions of Android let TLS use the descriptor of a socket and bypass its streams. */

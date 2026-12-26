@@ -87,10 +87,16 @@ type Status = (i32, u16, Issue); // Publish progress, port and diagnosis togethe
 
 const MAX_STREAMS: usize = 64;
 
-/// The only destinations that may go to Tor. The app must not have resolved
-/// the name itself, so a numeric address is refused.
+/// The destinations on the public Internet that may go to Tor. The app must not
+/// have resolved the name itself, so a numeric address is refused. Onion
+/// services are refused too, see streams.rs for the exceptions on Android.
 fn allowed(host: &str, port: u16) -> bool {
-    port == 443 && host.contains('.') && host.is_ascii() && host.parse::<IpAddr>().is_err()
+    let onion = host.trim_end_matches('.').to_ascii_lowercase();
+    port == 443
+        && host.contains('.')
+        && host.is_ascii()
+        && host.parse::<IpAddr>().is_err()
+        && !onion.ends_with(".onion")
 }
 
 /// How the app asks for streams.

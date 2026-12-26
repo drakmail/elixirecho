@@ -219,13 +219,19 @@ internal class Vault(context: Context, file: String = "echo.db", authenticated: 
     private val db: EchoDb
 
     init {
-        System.loadLibrary("sqlcipher")
-        db =
-            Room.databaseBuilder(context, EchoDb::class.java, file)
-                .openHelperFactory(EncryptedHelper(key))
-                .addMigrations(migrateToRows)
-                .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-                .build()
+        try {
+            System.loadLibrary("sqlcipher")
+            db =
+                Room.databaseBuilder(context, EchoDb::class.java, file)
+                    .openHelperFactory(EncryptedHelper(key))
+                    .addMigrations(migrateToRows)
+                    .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                    .build()
+        } catch (e: Throwable) {
+            // The caller gets no vault to close.
+            key.fill(0)
+            throw e
+        }
     }
 
     private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0

@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import org.webrtc.*
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -36,7 +35,7 @@ internal class VideoFeed(val context: EglBase.Context, private var track: VideoT
 /**
  * Construct only after permission and direct-media consent. Signalling stays on the chat route. One
  * factory, microphone and camera per call, up to seven DTLS-SRTP connections. All native callbacks
- * re-enter the main thread.
+ * re-enter the main thread. Closing never waits there for the camera or codecs.
  */
 internal class RtcEngine(
     private val ctx: Context,
@@ -75,6 +74,18 @@ internal class RtcEngine(
         private var initialized = false
         private val egl by lazy { EglBase.create() }
 
+        /**
+         * Shared by all calls: the next one opens the camera only after the previous one has
+         * released it. A camera that never answers holds this queue, so connections have their own.
+         */
+        private val cameraExec = background("echo-camera-queue")
+        private val releaseExec = background("echo-rtc-release")
+
+        private fun background(name: String) =
+            Executors.newSingleThreadExecutor { task ->
+                Thread(task, name).apply { isDaemon = true }
+            }
+
         fun valid(sdp: String, video: Boolean): Boolean {
             if (sdp.length !in 16..30000 || !sdp.startsWith("v=0") || '\u0000' in sdp) return false
             val lines = sdp.lines()
@@ -100,7 +111,8 @@ internal class RtcEngine(
     private var camera: CameraVideoCapturer? = null
     private var texture: SurfaceTextureHelper? = null
     private var cameraTrack: VideoTrack? = null
-    private val cameraExec = Executors.newSingleThreadExecutor()
+    // WebRTC limits the opening itself. This covers the wait for the previous call's camera.
+    private val cameraTimeout = Runnable { if (!closed && !capturing) listener.mediaError() }
     @Volatile private var capturing = false
     @Volatile private var closed = false
     var preview: VideoFeed? = null
@@ -121,8 +133,11 @@ internal class RtcEngine(
         check(!closed && factory == null)
         // Pre-Android 10 audio policy rejects a second recording client.
         // Avoid entering native WebRTC's start/retry cycle with a busy mic.
-        if (captureAudio && Build.VERSION.SDK_INT < 29)
+        if (captureAudio && Build.VERSION.SDK_INT < 29) {
+            // The previous call may still be giving the mic back.
+            runCatching { releaseExec.submit {}.get(1, TimeUnit.SECONDS) }
             check(audio.activeRecordingConfigurations.isEmpty())
+        }
         if (!initialized) {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(ctx)
@@ -214,25 +229,23 @@ internal class RtcEngine(
     }
 
     fun microphone(enabled: Boolean) {
-        mic?.setEnabled(enabled)
+        if (!closed) mic?.setEnabled(enabled)
     }
 
     fun camera(enabled: Boolean) {
         val cam = camera ?: return
-        if (closed || cameraExec.isShutdown) return
+        if (closed) return
         cameraTrack?.setEnabled(enabled)
-        try {
-            cameraExec.execute {
-                if (closed || capturing == enabled) return@execute
-                try {
-                    if (enabled) cam.startCapture(640, 480, 24) else cam.stopCapture()
-                    capturing = enabled
-                } catch (_: Exception) {
-                    main.post { if (!closed) listener.mediaError() }
-                }
+        main.removeCallbacks(cameraTimeout)
+        if (enabled) main.postDelayed(cameraTimeout, 10000)
+        cameraExec.execute {
+            if (closed || capturing == enabled) return@execute
+            try {
+                if (enabled) cam.startCapture(640, 480, 24) else cam.stopCapture()
+                capturing = enabled
+            } catch (_: Exception) {
+                main.post { if (!closed) listener.mediaError() }
             }
-        } catch (_: RejectedExecutionException) {
-            // Shutting down.
         }
     }
 
@@ -267,33 +280,37 @@ internal class RtcEngine(
         if (closed) return
         closed = true
         main.removeCallbacksAndMessages(null)
-        links.keys.toList().forEach(::drop)
         preview?.close()
-        val cam = camera
-        if (cam != null && !cameraExec.isShutdown) {
-            runCatching {
-                cameraExec.execute {
-                    if (capturing) {
-                        runCatching { cam.stopCapture() }
-                        capturing = false
-                    }
-                }
-            }
+        mic?.setEnabled(false)
+        cameraTrack?.setEnabled(false)
+        // Capture and playback are common to all connections. Stop them before the route changes.
+        links.values.firstNotNullOfOrNull(Link::pc)?.run {
+            setAudioRecording(false)
+            setAudioPlayout(false)
         }
-        cameraExec.shutdown()
-        runCatching { cameraExec.awaitTermination(2, TimeUnit.SECONDS) }
-        camera?.dispose()
-        cameraTrack?.dispose()
-        image?.dispose()
-        texture?.dispose()
-        mic?.dispose()
-        input?.dispose()
-        factory?.dispose()
-        audioModule?.release()
+        links.keys.toList().forEach(::drop)
+        cameraExec.execute(::releaseCamera)
+        // After the connections, which are already in this queue, and then after the camera.
+        releaseExec.execute { cameraExec.execute(::releaseFactory) }
         if (factory == null) return
         if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice()
         else audio.isSpeakerphoneOn = oldSpeaker
         audio.mode = oldMode
+    }
+
+    private fun releaseCamera() {
+        // The first call waits for the camera to open, the second one for its thread to close it.
+        camera?.dispose()
+        texture?.dispose()
+    }
+
+    private fun releaseFactory() {
+        cameraTrack?.dispose()
+        image?.dispose()
+        mic?.dispose()
+        input?.dispose()
+        factory?.dispose()
+        audioModule?.release()
     }
 
     private inner class Link(val key: String) : PeerConnection.Observer {
@@ -303,7 +320,7 @@ internal class RtcEngine(
 
         fun dispose() {
             feed?.close()
-            pc?.dispose()
+            pc?.let { releaseExec.execute(it::dispose) }
             pc = null
         }
 

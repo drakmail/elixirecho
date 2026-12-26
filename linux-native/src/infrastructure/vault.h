@@ -17,7 +17,7 @@ public:
     QString path() const { return file; }
 
 private:
-    QByteArray deviceKey(bool create);
+    QByteArray deviceKey(bool create, const QByteArray &header);
     void write(const QJsonObject &profile, const QByteArray &key, const QByteArray &header);
     QString file, keyFile;
     QByteArray header, key;

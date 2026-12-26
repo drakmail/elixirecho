@@ -1,4 +1,5 @@
 #include "codec.h"
+#include "wipe.h"
 #include <jni.h>
 #include <mutex>
 
@@ -83,6 +84,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_echolinux_android_Native_exchan
         const auto n = env->GetArrayLength(input);
         mobile::check(n > 0 && n <= 32 * 1024 * 1024);
         std::string str(n, '\0');
+        const echo::Wipe wipeRequest(str);
         env->GetByteArrayRegion(input, 0, n, reinterpret_cast<jbyte *>(str.data()));
         if (env->ExceptionCheck())
             return nullptr;
@@ -99,6 +101,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_echolinux_android_Native_exchan
         else
             result = mobile::mlsRequest(request);
         auto reply = result.dump();
+        const echo::Wipe wipeReply(reply);
         mobile::check(reply.size() <= 32 * 1024 * 1024);
         auto output = env->NewByteArray(jsize(reply.size()));
         if (output)

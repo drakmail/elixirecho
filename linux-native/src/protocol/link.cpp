@@ -1,6 +1,7 @@
 #include "link.h"
 #include "crypto.h"
 #include "handshake.h"
+#include "wipe.h"
 #include <QJsonDocument>
 #include <QtEndian>
 #include <openssl/evp.h>
@@ -49,12 +50,23 @@ QByteArray sharedKey(const QByteArray &sk, QByteArray pub, const QByteArray &sal
     Key peer(raw, EVP_PKEY_free);
     Context ctx(EVP_PKEY_CTX_new(local.get(), nullptr), EVP_PKEY_CTX_free);
     QByteArray shared(32, Qt::Uninitialized);
+    const Wipe wipeShared(shared);
     size_t size = 32;
     check(ctx && EVP_PKEY_derive_init(ctx.get()) == 1 &&
           EVP_PKEY_derive_set_peer(ctx.get(), peer.get()) == 1 &&
           EVP_PKEY_derive(ctx.get(), reinterpret_cast<unsigned char *>(shared.data()), &size) == 1 &&
           size == 32);
-    return crypto::derive(shared + salt, "link/key");
+    QByteArray input = shared + salt;
+    const Wipe wipeInput(input);
+    return crypto::derive(input, "link/key");
+}
+
+// An account and its candidate copies share this buffer. Only the last owner
+// may zero it, because a rejected candidate leaves the key in use.
+void release(QByteArray &secret) {
+    if (secret.isDetached())
+        OPENSSL_cleanse(secret.data(), secret.size());
+    secret.clear();
 }
 
 QString deviceName(const QString &s) {
@@ -62,6 +74,10 @@ QString deviceName(const QString &s) {
     return name.isEmpty() ? QStringLiteral("Echo") : name;
 }
 } // namespace
+
+LinkChannel::~LinkChannel() {
+    release(ephemeral);
+}
 
 LinkChannel LinkChannel::start(const QString &localLabel) {
     LinkChannel c;
@@ -88,7 +104,9 @@ LinkChannel LinkChannel::accept(const QString &url, const QString &localLabel, c
     c.label = deviceName(data["d"].toString());
     const auto pub = fromBase64Url(data["k"].toString());
     QByteArray mine;
-    c.key = sharedKey(generate(mine), pub, c.salt);
+    auto sk = generate(mine);
+    const Wipe wipe(sk);
+    c.key = sharedKey(sk, pub, c.salt);
     hello = c.seal({{"t", "hello"}, {"n", name}, {"d", deviceName(localLabel)}}, mine);
     return c;
 }
@@ -110,14 +128,15 @@ QJsonObject LinkChannel::open(const QByteArray &envelope) {
     check(newDevice && !ephemeral.isEmpty());
     if (!data.contains("e"))
         return {}; // data may arrive before the hello
-    const auto secret = sharedKey(ephemeral, fromBase64Url(data["e"].toString()), salt);
+    auto secret = sharedKey(ephemeral, fromBase64Url(data["e"].toString()), salt);
+    const Wipe wipe(secret);
     const auto hello = crypto::unseal(secret, "link", cipher);
     check(hello["t"] == "hello");
     name = cleanName(hello["n"].toString());
     check(!name.isEmpty());
     label = deviceName(hello["d"].toString());
-    key = secret;
-    ephemeral.clear();
+    key = std::move(secret);
+    release(ephemeral);
     offer.clear();
     return hello;
 }

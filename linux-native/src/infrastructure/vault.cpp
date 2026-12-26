@@ -1,6 +1,7 @@
 #include "vault.h"
 #include "application/actions.h"
 #include "protocol/crypto.h"
+#include "protocol/wipe.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -89,15 +90,18 @@ bool Vault::passphraseRequired() const {
     return protectedMode(f.read(headerSize));
 }
 
-QByteArray Vault::deviceKey(bool create) {
+QByteArray Vault::deviceKey(bool create, const QByteArray &h) {
     if (!QFileInfo::exists(keyFile)) {
         ensure(create, "missingKey");
         privateDirectory(QFileInfo(keyFile).absolutePath());
-        atomicWrite(keyFile, crypto::random(32));
+        auto fresh = crypto::random(32);
+        const Wipe wipe(fresh);
+        atomicWrite(keyFile, fresh);
     }
     auto seed = read(keyFile, 32, 32);
+    const Wipe wipe(seed);
     ensure(QFile::setPermissions(keyFile, privateFile), "storage");
-    return seed;
+    return crypto::derive(seed, "echolinux/vault/" + h.right(SaltSize));
 }
 
 QJsonObject Vault::open(const QByteArray &passphrase) {
@@ -108,14 +112,13 @@ QJsonObject Vault::open(const QByteArray &passphrase) {
     auto h = bytes.left(headerSize);
     const bool pass = protectedMode(h);
     ensure(!pass || !passphrase.isEmpty(), "locked");
-    auto secret = pass ? crypto::passKey(passphrase, h.right(SaltSize))
-                       : crypto::derive(deviceKey(false), "echolinux/vault/" + h.right(SaltSize));
+    auto secret = pass ? crypto::passKey(passphrase, h.right(SaltSize)) : deviceKey(false, h);
+    const Wipe wipe(secret);
     QByteArray cleartext;
     try {
         cleartext = crypto::decrypt(secret, bytes.mid(headerSize, NonceSize),
                                     bytes.sliced(headerSize + NonceSize), h);
     } catch (const std::exception &) {
-        clear(secret);
         throw ActionError(pass ? "password" : "corrupt");
     }
     auto result = QJsonDocument::fromJson(cleartext);
@@ -141,7 +144,8 @@ void Vault::save(const QJsonObject &profile) {
         // Never silently replace a locked, corrupted, or concurrently created profile.
         ensure(!exists(), "locked");
         const auto h = makeHeader(false);
-        auto k = crypto::derive(deviceKey(true), "echolinux/vault/" + h.right(SaltSize));
+        auto k = deviceKey(true, h);
+        const Wipe wipe(k);
         write(profile, k, h);
         header = h;
         key = std::move(k);
@@ -161,8 +165,8 @@ void Vault::changePassphrase(const QJsonObject &profile, const QByteArray &oldPa
         ensure(same, "password");
     }
     const auto h = makeHeader(!newPass.isEmpty());
-    auto k = newPass.isEmpty() ? crypto::derive(deviceKey(true), "echolinux/vault/" + h.right(SaltSize))
-                               : crypto::passKey(newPass, h.right(SaltSize));
+    auto k = newPass.isEmpty() ? deviceKey(true, h) : crypto::passKey(newPass, h.right(SaltSize));
+    const Wipe wipe(k);
     write(profile, k, h);
     close();
     key = std::move(k);

@@ -14,6 +14,7 @@ struct LinkChannel {
     QString name;
     bool newDevice = true;
 
+    ~LinkChannel();
     static LinkChannel start(const QString &localLabel);
     static LinkChannel accept(const QString &url, const QString &localLabel, const QString &name,
                               QByteArray &hello);

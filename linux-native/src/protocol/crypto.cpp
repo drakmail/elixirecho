@@ -1,4 +1,5 @@
 #include "crypto.h"
+#include "wipe.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <openssl/evp.h>
@@ -99,15 +100,20 @@ QByteArray decrypt(const QByteArray &key, const QByteArray &iv, const QByteArray
 
 QByteArray seal(const QByteArray &secret, const QByteArray &label, const QJsonObject &object) {
     const auto iv = random(12);
-    return (iv +
-            encrypt(derive(secret, "key/" + label), iv, QJsonDocument(object).toJson(QJsonDocument::Compact)))
-        .toBase64();
+    auto key = derive(secret, "key/" + label);
+    const Wipe wipeKey(key);
+    auto clear = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const Wipe wipeClear(clear);
+    return (iv + encrypt(key, iv, clear)).toBase64();
 }
 
 QJsonObject unseal(const QByteArray &secret, const QByteArray &label, const QByteArray &envelope) {
     const auto bytes = QByteArray::fromBase64(envelope, QByteArray::AbortOnBase64DecodingErrors);
     check(bytes.size() >= 28);
-    const auto clear = decrypt(derive(secret, "key/" + label), bytes.first(12), bytes.sliced(12));
+    auto key = derive(secret, "key/" + label);
+    const Wipe wipeKey(key);
+    auto clear = decrypt(key, bytes.first(12), bytes.sliced(12));
+    const Wipe wipeClear(clear);
     const auto doc = QJsonDocument::fromJson(clear);
     check(doc.isObject());
     return doc.object();

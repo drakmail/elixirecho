@@ -57,4 +57,5 @@ inline Bytes field(const Json &v, const char *key) {
 
 Json mlsRequest(const Json &req);
 Json nostrRequest(const Json &req);
+Json torRequest(const Json &req); // Android only
 } // namespace mobile

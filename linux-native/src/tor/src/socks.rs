@@ -1,11 +1,56 @@
 //! Just the SOCKS5 subset used by Qt: authenticated CONNECT to a DNS name on
 //! port 443. No system resolver, numeric addresses, UDP or direct connections.
+use crate::{Access, Issue, allowed};
 use arti_client::ErrorKind;
-use std::{future::Future, io, net::IpAddr, time::Duration};
+use std::{future::Future, io, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional},
+    net::{TcpListener, TcpStream},
     time::timeout,
 };
+
+pub struct Proxy {
+    password: Arc<[u8]>,
+    listener: Option<TcpListener>,
+}
+
+impl Proxy {
+    pub fn new(password: &[u8]) -> Self {
+        Self {
+            password: Arc::from(password),
+            listener: None,
+        }
+    }
+}
+
+impl Access for Proxy {
+    type Request = (TcpStream, Arc<[u8]>);
+
+    async fn open(&mut self) -> Result<u16, Issue> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|_| Issue::Listener)?;
+        let port = listener.local_addr().map_err(|_| Issue::Listener)?.port();
+        self.listener = Some(listener);
+        Ok(port)
+    }
+
+    async fn next(&mut self) -> Result<Self::Request, Issue> {
+        let listener = self.listener.as_ref().ok_or(Issue::Listener)?;
+        let (socket, _) = listener.accept().await.map_err(|_| Issue::Listener)?;
+        Ok((socket, Arc::clone(&self.password)))
+    }
+
+    async fn serve<F, T>(
+        (socket, password): Self::Request,
+        connect: impl FnOnce(String, u16) -> F + Send,
+    ) where
+        F: Future<Output = Result<T, ErrorKind>> + Send,
+        T: AsyncRead + AsyncWrite + Send + Unpin,
+    {
+        let _ = tunnel(socket, &password, |host| connect(host, 443)).await;
+    }
+}
 
 async fn field(input: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0; input.read_u8().await? as usize];
@@ -37,11 +82,7 @@ async fn handshake(
         return Err(denied.into());
     }
     let host = String::from_utf8(field(socket).await?).map_err(|_| io::ErrorKind::InvalidData)?;
-    if socket.read_u16().await? != 443
-        || !host.contains('.')
-        || !host.is_ascii()
-        || host.parse::<IpAddr>().is_ok()
-    {
+    if !allowed(&host, socket.read_u16().await?) {
         return Err(denied.into());
     }
     Ok(host)
@@ -61,7 +102,7 @@ fn failure_reply(kind: ErrorKind) -> u8 {
     }
 }
 
-pub async fn tunnel<S, F, T>(
+async fn tunnel<S, F, T>(
     mut socket: S,
     password: &[u8],
     connect: impl FnOnce(String) -> F,

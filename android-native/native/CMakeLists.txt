@@ -21,6 +21,7 @@ target_include_directories(echo PRIVATE "${root}/third_party" "${root}/src/proto
 target_compile_options(echo PRIVATE -Wall -Wextra -Wpedantic -fvisibility=hidden)
 target_link_libraries(echo PRIVATE mlspp secp256k1 OpenSSL::Crypto)
 if(ANDROID)
+    target_sources(echo PRIVATE tor.cpp)
     target_link_libraries(echo PRIVATE "${TOR_LIB}" "${SSL_ROOT}/lib/libssl.a" OpenSSL::Crypto log dl m)
     target_link_options(echo PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 else()

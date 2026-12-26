@@ -1,6 +1,5 @@
 package org.echolinux.android
 
-import java.io.DataInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -19,66 +18,82 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RoutesTest {
+    private val torPage = Request.Builder().url("http://relay.invalid:443/").build()
+
     @Test
-    fun hostnameAndPasswordOnlyGoToArti() {
-        val password = "a".repeat(32)
+    fun stopEndsTorStreamsAndOldClients() {
         ServerSocket(0, 4, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { server ->
             server.soTimeout = 5000
-            val worker = FutureTask {
-                server.accept().use { socket ->
-                    val input = DataInputStream(socket.getInputStream())
-                    val out = socket.getOutputStream()
-                    fun read(n: Int) = ByteArray(n).also { input.readFully(it) }
-                    assertArrayEquals(byteArrayOf(5, 1, 2), read(3))
-                    out.write(byteArrayOf(5, 2))
-                    assertEquals(1, input.readUnsignedByte())
-                    assertEquals("echo", read(input.readUnsignedByte()).decodeToString())
-                    assertEquals(password, read(input.readUnsignedByte()).decodeToString())
-                    out.write(byteArrayOf(1, 0))
-                    assertArrayEquals(byteArrayOf(5, 1, 0, 3), read(4))
-                    assertEquals(
-                        "no-such-host.invalid",
-                        read(input.readUnsignedByte()).decodeToString(),
-                    )
-                    assertEquals(443, input.readUnsignedShort())
-                    out.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-                    val reader = input.bufferedReader()
-                    assertEquals("GET /test HTTP/1.1", reader.readLine())
-                    while (reader.readLine().isNotEmpty()) {}
-                    out.write(
-                        "HTTP/1.1 302 Found\r\nLocation: https://other.invalid\r\nContent-Length: 0\r\n\r\n"
-                            .toByteArray()
-                    )
-                }
+            val tor = FakeTor(server.localPort)
+            val routes = Routes("unused", tor).apply { start("tor") }
+            val old = checkNotNull(routes.client)
+            val sockets = old.socketFactory
+            val waiting = FutureTask { runCatching { old.newCall(torPage).execute().close() } }
+            thread(isDaemon = true) { waiting.run() }
+            // The server never answers.
+            server.accept().use {
+                assertEquals(1, tor.active)
+                routes.stop()
+                assertEquals(0, tor.active)
+                assertTrue(waiting.get(3, TimeUnit.SECONDS).isFailure)
             }
-            Thread(worker).start()
-            val route = ArtiSockets(server.localPort, password)
-            val client = httpClient(route)
-            client
-                .newCall(Request.Builder().url("http://no-such-host.invalid:443/test").build())
-                .execute()
-                .use { assertEquals(302, it.code) }
-            worker.get(6, TimeUnit.SECONDS)
-            assertTrue(runCatching { route.lookup("127.0.0.1") }.isFailure)
-            assertTrue(
-                runCatching {
-                        route.createSocket().use { it.connect(InetSocketAddress("127.0.0.1", 80)) }
-                    }
-                    .isFailure
-            )
+            assertNull(routes.client)
+
+            // A new session doesn't serve the sockets of the old one.
+            routes.start("tor")
+            assertNotSame(old, routes.client)
+            assertTrue(runCatching { old.newCall(torPage).execute().close() }.isFailure)
+            val address = InetSocketAddress(old.dns.lookup("relay.invalid").single(), 443)
+            assertTrue(runCatching { sockets.createSocket().use { it.connect(address) } }.isFailure)
+            assertEquals(1, tor.opened.size)
+            routes.start("clear")
+            assertEquals(0L, tor.running)
         }
     }
 
     @Test
-    fun downProxyCannotReachDestination() {
-        val port = ServerSocket(0).use { it.localPort }
-        val route = ArtiSockets(port, randomBytes(16).hex())
-        val result = runCatching {
-            route.createSocket().use {
-                it.connect(InetSocketAddress(route.lookup("blocked.invalid").single(), 443), 300)
-            }
-        }
-        assertTrue(result.isFailure)
+    fun torFailureDoesNotFallBack() {
+        val tor = FakeTor().apply { progress = 40 }
+        val routes = Routes("unused", tor).apply { start("tor") }
+        assertNull(routes.client)
+        assertEquals(40, routes.progress)
+        tor.progress = 100
+        routes.tick()
+        val client = checkNotNull(routes.client)
+        val page = Request.Builder().url("https://refused.invalid/").build()
+        assertTrue(runCatching { client.newCall(page).execute().close() }.isFailure)
+        assertEquals(listOf("refused.invalid" to 443), tor.opened.toList())
+        assertSame(client, routes.client)
+        // A diagnosis alone keeps the client, a stopped worker doesn't.
+        tor.issue = 3
+        routes.tick()
+        assertEquals(3, routes.issue)
+        assertSame(client, routes.client)
+        tor.progress = -1
+        routes.tick()
+        assertNull(routes.client)
+        assertEquals("tor", routes.mode)
+        assertEquals(3, routes.issue)
+        assertEquals(0L, tor.running)
+        assertTrue(runCatching { client.newCall(page).execute().close() }.isFailure)
+        assertEquals(1, tor.opened.size)
+    }
+
+    @Test
+    fun secondRouteCannotStopTheFirst() {
+        val tor = FakeTor()
+        val chat = Routes("unused", tor).apply { start("tor") }
+        val push = Routes("unused", tor).apply { start("tor") }
+        assertNull(push.client)
+        assertEquals(1, push.issue)
+        push.stop()
+        chat.tick()
+        assertNotNull(chat.client)
+        assertEquals(0, chat.issue)
+        chat.stop()
+        push.start("tor")
+        assertNotNull(push.client)
+        push.stop()
     }
 
     @Test

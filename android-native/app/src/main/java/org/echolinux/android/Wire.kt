@@ -152,6 +152,25 @@ internal object Native {
 
     fun run(op: String, vararg args: Pair<String, Any?>): Obj =
         Obj(exchange(obj(*args).put("op", op).bytes()).decodeToString())
+
+    // Only on Android, see TorClient.
+    external fun torOpen(session: Long, host: ByteArray, port: Int): Long
+
+    external fun torConnect(stream: Long, timeout: Int): Int
+
+    external fun torRead(
+        stream: Long,
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        timeout: Int,
+    ): Int
+
+    external fun torWrite(stream: Long, bytes: ByteArray, offset: Int, length: Int): Int
+
+    external fun torShutdown(stream: Long, output: Boolean)
+
+    external fun torClose(stream: Long)
 }
 
 internal object Wire {

@@ -1,6 +1,10 @@
-//! The Tor client shares Echo's process. Only its control handle crosses the C ABI.
-//! Qt retains ownership of TLS, WebSocket and HTTP above the local SOCKS tunnel.
+//! The Tor client shares Echo's process. The app keeps TLS, WebSocket and HTTP
+//! and gets plain streams from here. On the desktop Qt reaches them through a
+//! local SOCKS tunnel. Android calls the library directly and nothing listens:
+//! the tunnel is not even compiled there.
+#[cfg(any(test, not(target_os = "android")))]
 mod socks;
+mod streams;
 
 use arti_client::{
     BootstrapBehavior, ErrorKind, HasKind, TorClient, config::TorClientConfigBuilder,
@@ -8,16 +12,18 @@ use arti_client::{
 };
 use std::{
     ffi::{CStr, OsStr, c_char},
-    net::Ipv4Addr,
+    future::Future,
+    net::IpAddr,
     os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
-    ptr,
+    path::Path,
+    ptr, slice, str,
     sync::Arc,
     thread,
     time::Duration,
 };
+use streams::Opener;
 use tokio::{
-    net::TcpListener,
+    io::{AsyncRead, AsyncWrite},
     runtime::Builder,
     sync::{oneshot, watch},
     task::JoinSet,
@@ -37,6 +43,7 @@ enum Issue {
     Clock = 5,
     Directory = 6,
     Unreachable = 7,
+    #[cfg(any(test, not(target_os = "android")))]
     Listener = 8,
 }
 
@@ -78,7 +85,32 @@ impl From<arti_client::Error> for Issue {
 
 type Status = (i32, u16, Issue); // Publish progress, port and diagnosis together.
 
+const MAX_STREAMS: usize = 64;
+
+/// The only destinations that may go to Tor. The app must not have resolved
+/// the name itself, so a numeric address is refused.
+fn allowed(host: &str, port: u16) -> bool {
+    port == 443 && host.contains('.') && host.is_ascii() && host.parse::<IpAddr>().is_err()
+}
+
+/// How the app asks for streams.
+trait Access: Send + 'static {
+    type Request: Send + 'static;
+    /// Called once Tor is ready. Returns the port to publish, or 0 without one.
+    async fn open(&mut self) -> Result<u16, Issue>;
+    /// Must be cancel safe.
+    async fn next(&mut self) -> Result<Self::Request, Issue>;
+    fn serve<F, T>(
+        request: Self::Request,
+        connect: impl FnOnce(String, u16) -> F + Send,
+    ) -> impl Future<Output = ()> + Send
+    where
+        F: Future<Output = Result<T, ErrorKind>> + Send,
+        T: AsyncRead + AsyncWrite + Send + Unpin;
+}
+
 pub struct EchoTor {
+    opener: Option<Opener>,
     status: watch::Receiver<Status>,
     stop: oneshot::Sender<()>,
     worker: thread::JoinHandle<()>,
@@ -111,8 +143,8 @@ fn check_blocked(
 
 async fn run(
     config: TorClientConfigBuilder,
-    password: Arc<[u8]>,
-    status: &watch::Sender<Status>,
+    access: impl Access,
+    status: watch::Sender<Status>,
 ) -> Result<(), Issue> {
     let client = TorClient::builder()
         .config(config.build().map_err(|_| Issue::Runtime)?)
@@ -138,36 +170,60 @@ async fn run(
         }
     }
 
-    // Never publish a listener during bootstrap. A cached consensus can make
-    // bootstrap succeed before the first circuit opens. Arti alone dials peers.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .map_err(|_| Issue::Listener)?;
-    let port = listener.local_addr().map_err(|_| Issue::Listener)?.port();
+    // A cached consensus can make bootstrap succeed before the first circuit
+    // opens. Arti alone dials peers.
+    let dialer = Arc::clone(&client);
+    serve(
+        access,
+        &status,
+        || {
+            let health = client.bootstrap_status();
+            let blockage = health.blocked().map(|b| b.kind().into());
+            (health.ready_for_traffic(), blockage)
+        },
+        move |host, port| {
+            let client = Arc::clone(&dialer);
+            async move {
+                client
+                    .connect((host.as_str(), port))
+                    .await
+                    .map_err(|e| e.kind())
+            }
+        },
+    )
+    .await
+}
+
+async fn serve<A, F, T>(
+    mut access: A,
+    status: &watch::Sender<Status>,
+    health: impl Fn() -> (bool, Option<Issue>),
+    connect: impl Fn(String, u16) -> F + Clone + Send + 'static,
+) -> Result<(), Issue>
+where
+    A: Access,
+    F: Future<Output = Result<T, ErrorKind>> + Send + 'static,
+    T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let port = access.open().await?;
     status.send_replace((100, port, Issue::None));
+    let mut tick = time::interval(Duration::from_millis(500));
     let mut blocked_since = None;
     let mut reported_issue = Issue::None;
     let mut streams = JoinSet::new();
     loop {
         tokio::select! {
-            incoming = listener.accept(), if streams.len() < 64 => {
-                let (socket, _) = incoming.map_err(|_| Issue::Listener)?;
-                let client = Arc::clone(&client);
-                let password = Arc::clone(&password);
-                streams.spawn(async move {
-                    let _ = socks::tunnel(socket, &password, |host| async move {
-                        client.connect((host.as_str(), 443)).await.map_err(|e| e.kind())
-                    }).await;
-                });
+            request = access.next(), if streams.len() < MAX_STREAMS => {
+                streams.spawn(A::serve(request?, connect.clone()));
             }
             _ = streams.join_next(), if !streams.is_empty() => {}
             _ = tick.tick() => {
-                let health = client.bootstrap_status();
+                let (ready, blockage) = health();
                 let (issue, should_fail) = check_blocked(
                     &mut blocked_since,
                     time::Instant::now(),
-                    health.ready_for_traffic(),
-                    health.blocked().map(|b| b.kind().into()),
+                    ready,
+                    blockage,
                     BLOCKED_GRACE,
                 );
                 if issue != reported_issue {
@@ -182,7 +238,13 @@ async fn run(
     }
 }
 
-fn start(config: TorClientConfigBuilder, password: Arc<[u8]>) -> std::io::Result<EchoTor> {
+fn start<F>(
+    opener: Option<Opener>,
+    run: impl FnOnce(watch::Sender<Status>) -> F + Send + 'static,
+) -> std::io::Result<EchoTor>
+where
+    F: Future<Output = Result<(), Issue>>,
+{
     let (tx, status) = watch::channel((0, 0, Issue::None));
     let (stop, shutdown) = oneshot::channel();
     let worker = thread::Builder::new()
@@ -201,13 +263,14 @@ fn start(config: TorClientConfigBuilder, password: Arc<[u8]>) -> std::io::Result
                 tokio::select! {
                     biased;
                     _ = shutdown => {}
-                    result = run(config, password, &tx) => {
+                    result = run(tx.clone()) => {
                         tx.send_replace((-1, 0, result.err().unwrap_or(Issue::Runtime)));
                     }
                 }
             });
         })?;
     Ok(EchoTor {
+        opener,
         status,
         stop,
         worker,
@@ -215,22 +278,79 @@ fn start(config: TorClientConfigBuilder, password: Arc<[u8]>) -> std::io::Result
 }
 
 /// # Safety
+/// The pointer must be a valid NUL-terminated string for the duration of this call.
+unsafe fn directory(root: *const c_char) -> Option<TorClientConfigBuilder> {
+    let root = Path::new(OsStr::from_bytes(
+        unsafe { CStr::from_ptr(root) }.to_bytes(),
+    ));
+    root.is_absolute().then(|| config(root))
+}
+
+fn handle(client: std::io::Result<EchoTor>) -> *mut EchoTor {
+    client.map_or(ptr::null_mut(), |client| Box::into_raw(Box::new(client)))
+}
+
+/// Serves streams through SOCKS5 on a local port, see echo_tor_status.
+///
+/// # Safety
 /// Both pointers must be valid NUL-terminated strings for the duration of this call.
+#[cfg(any(test, not(target_os = "android")))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn echo_tor_start(
     root: *const c_char,
     password: *const c_char,
 ) -> *mut EchoTor {
-    let root = PathBuf::from(OsStr::from_bytes(
-        unsafe { CStr::from_ptr(root) }.to_bytes(),
-    ));
+    let config = unsafe { directory(root) };
     let password = unsafe { CStr::from_ptr(password) }.to_bytes();
-    if !root.is_absolute() || password.len() != 32 {
+    let Some(config) = config.filter(|_| password.len() == 32) else {
         return ptr::null_mut();
+    };
+    let access = socks::Proxy::new(password);
+    handle(start(None, |status| run(config, access, status)))
+}
+
+/// Serves streams only through echo_tor_open. Nothing listens and the port in
+/// the status stays 0.
+///
+/// # Safety
+/// The pointer must be a valid NUL-terminated string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_start_direct(root: *const c_char) -> *mut EchoTor {
+    let Some(config) = (unsafe { directory(root) }) else {
+        return ptr::null_mut();
+    };
+    let (opener, requests) = streams::session();
+    handle(start(Some(opener), |status| run(config, requests, status)))
+}
+
+/// Asks for a stream and returns its number at once, see echo_tor_connect.
+/// Returns 0 if Tor is not ready or the destination is not allowed.
+///
+/// # Safety
+/// The handle must be live and the host readable for the given length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_open(
+    handle: *const EchoTor,
+    host: *const u8,
+    length: usize,
+    port: u16,
+) -> u64 {
+    let client = unsafe { &*handle };
+    let host = str::from_utf8(unsafe { slice::from_raw_parts(host, length) });
+    match (&client.opener, host) {
+        (Some(opener), Ok(host)) if client.status.borrow().0 == 100 => opener.open(host, port),
+        _ => 0,
     }
-    match start(config(&root), Arc::from(password)) {
-        Ok(client) => Box::into_raw(Box::new(client)),
-        Err(_) => ptr::null_mut(),
+}
+
+/// Closes all streams of this client without blocking, unlike echo_tor_stop.
+///
+/// # Safety
+/// The handle must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_close_all(handle: *const EchoTor) {
+    if let Some(opener) = unsafe { &(*handle).opener } {
+        opener.close();
     }
 }
 
@@ -260,7 +380,7 @@ pub unsafe extern "C" fn echo_tor_status(
 }
 
 /// # Safety
-/// Consume the unique handle returned by echo_tor_start exactly once.
+/// Consume the unique handle returned by a start function exactly once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn echo_tor_stop(handle: *mut EchoTor) {
     let client = unsafe { Box::from_raw(handle) };
@@ -272,7 +392,11 @@ pub unsafe extern "C" fn echo_tor_stop(handle: *mut EchoTor) {
 mod tests {
     use super::*;
     use arti_client::config::dir::FallbackDir;
-    use tokio::io::AsyncReadExt;
+    use std::{
+        io::{Read, Write},
+        net::Ipv4Addr,
+    };
+    use tokio::{io::AsyncReadExt, net::TcpListener};
 
     #[tokio::test]
     async fn cancel_and_restart_during_bootstrap() {
@@ -287,9 +411,16 @@ mod tests {
         let mut config = config(root.path());
         // Use only our loopback listener, including on an Internet-connected host.
         config.tor_network().set_fallback_caches(vec![local]);
-        for _ in 0..2 {
-            let client = start(config.clone(), Arc::from([0u8; 32])).unwrap();
-            let handle = Box::into_raw(Box::new(client));
+        for direct in [false, false, true, true] {
+            let config = config.clone();
+            let client = if direct {
+                let (opener, requests) = streams::session();
+                start(Some(opener), |status| run(config, requests, status))
+            } else {
+                let access = socks::Proxy::new(&[0; 32]);
+                start(None, |status| run(config, access, status))
+            };
+            let handle = Box::into_raw(Box::new(client.unwrap()));
             let hello = time::timeout(Duration::from_secs(5), async {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 socket.read_u8().await.unwrap()
@@ -298,14 +429,63 @@ mod tests {
             let mut port = 1;
             let mut issue = u16::MAX;
             let percent = unsafe { echo_tor_status(handle, &mut port, &mut issue) };
+            let host = "relay.invalid";
+            let stream = unsafe { echo_tor_open(handle, host.as_ptr(), host.len(), 443) };
             unsafe { echo_tor_stop(handle) };
             assert_eq!(hello.unwrap(), 22); // TLS Handshake
             assert!((0..100).contains(&percent));
             assert_eq!(port, 0);
             assert_eq!(issue, Issue::None as u16);
+            assert_eq!(stream, 0);
             assert!(root.path().join("state").is_dir());
             assert!(root.path().join("cache").is_dir());
         }
+    }
+
+    #[test]
+    fn socks_port_opens_after_bootstrap_and_closes_on_stop() {
+        let access = socks::Proxy::new(b"token");
+        let mut client = start(None, |status| async move {
+            serve(
+                access,
+                &status,
+                || (true, None),
+                |host, port| async move {
+                    assert_eq!((host.as_str(), port), ("relay.invalid", 443));
+                    let (near, far) = tokio::io::duplex(64);
+                    tokio::spawn(async move {
+                        let (mut input, mut output) = tokio::io::split(far);
+                        tokio::io::copy(&mut input, &mut output).await
+                    });
+                    Ok(near)
+                },
+            )
+            .await
+        })
+        .unwrap();
+        while client.status.borrow_and_update().0 != 100 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let handle = Box::into_raw(Box::new(client));
+        let (mut port, mut issue) = (0, 0);
+        assert_eq!(
+            unsafe { echo_tor_status(handle, &mut port, &mut issue) },
+            100
+        );
+        let mut qt = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        qt.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        qt.write_all(b"\x05\x01\x02\x01\x04echo\x05token\x05\x01\x00\x03\x0drelay.invalid\x01\xbb")
+            .unwrap();
+        qt.write_all(b"echo").unwrap();
+        let mut reply = [0; 18];
+        qt.read_exact(&mut reply).unwrap();
+        assert_eq!(
+            &reply,
+            b"\x05\x02\x01\x00\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00echo"
+        );
+        unsafe { echo_tor_stop(handle) };
+        assert_eq!(qt.read(&mut reply).unwrap_or(0), 0);
+        assert!(std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
     }
 
     #[test]

@@ -248,4 +248,33 @@ class FeaturesTest {
         assertTrue(alice.incoming(bob.takeEvents().single()))
         assertTrue(alice.project().posts.none { it.uid == postUid || it.uid == copyUid })
     }
+
+    @Test
+    fun implausibleSenderTimeBecomesTheTimeOfReceipt() {
+        val (alice, bob, rooms) = pairAccounts()
+        val (groupA, groupB) = rooms
+        fun receive(payload: Obj) {
+            bob.transmit(groupB, payload)
+            assertTrue(alice.incoming(bob.takeEvents().single()))
+        }
+
+        val plausible = now() - 20 * 86_400_000L
+        receive(obj("text" to "Из офлайна", "ts" to plausible))
+        assertEquals(plausible, groupA.history().single().getLong("ts"))
+        val target = groupA.history().single().s("uid")
+
+        // Zero, negative, seconds instead of milliseconds, and the far future.
+        for (claimed in listOf(0L, -5L, now() / 1000, now() + 3_600_000L)) {
+            val before = now()
+            receive(obj("text" to "Сообщение", "ts" to claimed))
+            receive(obj("t" to "post", "p" to "news", "text" to "Пост", "ts" to claimed))
+            receive(obj("t" to "edit", "to" to ref(target), "text" to "Правка", "ts" to claimed))
+            val received = before..now()
+            assertTrue("message $claimed", groupA.history().last().getLong("ts") in received)
+            assertTrue("post $claimed", groupA.posts().last().getLong("ts") in received)
+            val edited = groupA.history().first { it.s("uid") == target }
+            assertTrue("edit $claimed", edited.getLong("editedAt") in received)
+        }
+        assertEquals(4, groupA.posts().size)
+    }
 }

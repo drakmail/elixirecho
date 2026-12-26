@@ -13,6 +13,14 @@ internal fun Obj.asUid() = s("k") + ":" + s("i")
 
 internal fun Obj.history() = a("messages").objects()
 
+// "ts" is only the sender's claim. The web client and the desktop use the same
+// rule: a time before Echo existed, or more than five minutes ahead, becomes the
+// time of receipt.
+internal fun Obj.sentAt(time: Long = now()): Long {
+    val ts = optLong("ts")
+    return if (ts > 1_700_000_000_000L && ts <= time + 300_000L) ts else time
+}
+
 /**
  * The ratchet advances even for disappearing messages. Their contents must never enter a database
  * snapshot or a linked-device history export.
@@ -497,7 +505,7 @@ internal fun Account.applyPayload(c: Obj, sender: Obj, p: Obj, outgoing: String?
                     "person" to who,
                     "target" to target,
                     "kind" to type,
-                    "time" to p.optLong("ts", now()).coerceIn(0L, now() + 300000),
+                    "time" to p.sentAt(),
                 )
             when (type) {
                 "edit" -> {
@@ -540,7 +548,7 @@ internal fun Account.applyPayload(c: Obj, sender: Obj, p: Obj, outgoing: String?
         "loc",
         "card" -> {
             if (line(c, uid) != null) return
-            val ts = p.optLong("ts", now()).coerceIn(0L, now() + 300000)
+            val ts = p.sentAt()
             val m =
                 obj(
                     "uid" to uid,

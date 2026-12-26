@@ -191,7 +191,7 @@ private fun Account.receiveHello(chat: Obj, body: Obj) {
                 obj(
                     "id" to first.s("id"),
                     "text" to first.s("text").take(10000),
-                    "ts" to first.optLong("ts"),
+                    "ts" to first.sentAt(),
                 ),
             )
             if (chat.has("state")) addFirst(chat)

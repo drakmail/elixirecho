@@ -138,6 +138,27 @@ class UiMediaTest {
     }
 
     @Test
+    fun archiveContinuesFromTheOldestSavedMessage() {
+        val a = Account()
+        a.profile("Анна", "tor")
+        val c = a.newChat("Чат", true)
+        val room = c.s("id")
+        val start = now() - 3_600_000L
+        val saved =
+            List(200) {
+                obj("uid" to it.toString().padStart(4, '0'), "ts" to start + it, "text" to "ok")
+            }
+        // Neither is in the paged history, and both are older than all of it.
+        val secret = obj("uid" to "x", "ts" to start - 2, "text" to "secret", "expires" to now() + 60000)
+        val waiting = obj("uid" to "y", "ts" to start - 1, "text" to "waiting", "pending" to true)
+        c.put("messages", Arr(saved.takeLast(WINDOW) + secret + waiting))
+        a.historySource = FakeHistory(mapOf(room to saved))
+        a.more.add(room)
+
+        assertEquals(saved.map { it.s("uid") }, a.archiveLines(c).map { it.s("uid") })
+    }
+
+    @Test
     fun qrPixelsRoundTripAcrossManyRandomLinks() {
         val reader = QRCodeReader()
         fun check(link: String) {

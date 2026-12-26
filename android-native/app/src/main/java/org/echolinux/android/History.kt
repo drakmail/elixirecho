@@ -123,7 +123,12 @@ internal fun Account.trimWindow(c: Obj, limit: Int) {
 internal fun Account.archiveLines(c: Obj): List<Obj> {
     val result = mutableListOf<Obj>()
     val room = c.s("id")
-    var page = c.history().sortedWith(byTime.reversed())
+    // Disappearing and pending messages stay in the window whatever their age.
+    // They must not move the cursor past the saved history.
+    var page =
+        c.history()
+            .filterNot { it.has("expires") || it.optBoolean("pending") }
+            .sortedWith(byTime.reversed())
     var bytes = 0
     while (page.isNotEmpty()) {
         for (m in page) {

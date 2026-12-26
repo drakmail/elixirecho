@@ -469,7 +469,7 @@ internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? 
     val isAdmin = c.creatorPerson() == person
     val kind = p.s("t")
     val time = now()
-    val ts = p.optLong("ts", time).coerceIn(0L, time + 300_000L)
+    val ts = p.sentAt(time)
 
     if (kind == "post-restale") {
         if (!canSend(c) || mine || !isAdmin || p.s("to") != self.s("person") || p.s("r").isEmpty())

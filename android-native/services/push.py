@@ -13,11 +13,12 @@ from aiohttp import web
 from common import (
     TAG,
     canonical,
-    check_operator,
+    check_catalog,
     decode,
     new_access,
     onion_host,
     require,
+    same_operator,
     write_keys,
     write_pair,
 )
@@ -36,10 +37,6 @@ DEFAULT_RELAYS = [
 
 def read(path):
     return json.loads(Path(path).read_bytes())
-
-
-def same_operator(a, b):
-    return a.strip().casefold() == b.strip().casefold()
 
 
 def gateway_url(text):
@@ -95,20 +92,11 @@ def main():
     if args.mode == "init":
         write_keys(args.keys, args.role, args.operator)
     elif args.mode == "catalog":
-        watchers = [read(path) for path in args.watcher]
-        gateways = [read(path) for path in args.gateway]
-        for item in watchers:
-            require(set(item) == {"id", "operator", "key"})
-        for item in gateways:
-            require(set(item) == {"id", "operator", "key", "vapid"})
-        nodes = watchers + gateways
-        for node in nodes:
-            check_operator(node["operator"])
-        require(len({n["id"] for n in nodes}) == len(nodes))
-        require(
-            any(not same_operator(w["operator"], g["operator"]) for w in watchers for g in gateways)
+        catalog = dict(
+            watchers=[read(path) for path in args.watcher],
+            gateways=[read(path) for path in args.gateway],
         )
-        print(canonical(dict(watchers=watchers, gateways=gateways)).decode())
+        print(canonical(check_catalog(catalog)).decode())
     elif args.mode == "access":
         write_pair(args.access, *new_access())
     elif args.mode == "tor-watcher":

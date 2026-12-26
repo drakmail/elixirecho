@@ -1,0 +1,28 @@
+{
+  "watchers": [
+    {
+      "operator": "TEST \"Alpha\" \\ 1/2",
+      "id": "8d4af343a437e926c5eb0cccb95f4461",
+      "key": "CO6y1LYEEnAKZAo0dHlwZS5nb29nbGVhcGlzLmNvbS9nb29nbGUuY3J5cHRvLnRpbmsuSHBrZVB1YmxpY0tleRIqEgYIARABGAIaINxBsYvdoDEG5v1Lsk4YR7JJAwxPhkHiPFrtVkWgJN99GAMQARjustS2BCAB"
+    },
+    {
+      "operator": "TEST Beta",
+      "id": "92a265de5d3168daa49fdc5d8bf3f5d3",
+      "key": "CLHVhfwGEnAKZAo0dHlwZS5nb29nbGVhcGlzLmNvbS9nb29nbGUuY3J5cHRvLnRpbmsuSHBrZVB1YmxpY0tleRIqEgYIARABGAIaIDY9tk28jns2azxyZzwTAyUhMwp22bRNruuYbOSNmA02GAMQARix1YX8BiAB"
+    }
+  ],
+  "gateways": [
+    {
+      "operator": "ТЕСТ Гамма 👋",
+      "id": "5fb3805047e2fd0a7b45f5ba30b8d5cf",
+      "key": "CNzjjtUCEnAKZAo0dHlwZS5nb29nbGVhcGlzLmNvbS9nb29nbGUuY3J5cHRvLnRpbmsuSHBrZVB1YmxpY0tleRIqEgYIARABGAIaIIu_Vl8XNcV2FtBPyzXJ0mkD87xCPbxWdf_z7kVJL6IgGAMQARjc447VAiAB",
+      "vapid": "BCGgYdfnOkz4fSo8u13UEM5BFLX9sGE68uCo0h1j_9EStK69dgobNU1Bo4Nv0GKoMOZIOtojgtPkjr7f4WAEpGI"
+    },
+    {
+      "operator": "TEST Beta",
+      "id": "ae9f150ec0049d35d05edc8cf141f6c0",
+      "key": "CJ6j9-sGEnAKZAo0dHlwZS5nb29nbGVhcGlzLmNvbS9nb29nbGUuY3J5cHRvLnRpbmsuSHBrZVB1YmxpY0tleRIqEgYIARABGAIaIAJAnxnM0pICM-u-O0Q6gw9MRhZJnB-3rIhuwam_l_o2GAMQARieo_frBiAB",
+      "vapid": "BDK2SunRtXCpCPimy_ixI4BYbTQyubNIfGVFsTSVv_vTWyDm1Ktz1ez07nYtS6cA7FIz5bPc_N9-gD2hWY1p44I"
+    }
+  ]
+}

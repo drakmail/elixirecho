@@ -12,11 +12,14 @@ import tink
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from tink import hybrid, secret_key_access
+from tink.proto import hpke_pb2, tink_pb2
 
 hybrid.register()
 WATCH = b"echo/push/v2/lease"
 DELIVERY = b"echo/push/v2/delivery"
 LEASE = 14 * 86400
+TEMPLATE = hybrid.hybrid_key_templates.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM
+ROLES = dict(watchers=("operator", "id", "key"), gateways=("operator", "id", "key", "vapid"))
 TAG = re.compile(r"[a-f0-9]{32}")
 CODE = re.compile(r"[A-Za-z0-9_-]{30}")
 ENDPOINT = re.compile(r"https://fcm\.googleapis\.com/(?:fcm/send|wp)/[A-Za-z0-9._:=-]{1,1024}")
@@ -65,12 +68,73 @@ def check_operator(name):
     raise ValueError(f"Rejected operator name {name!r}: {problem}")
 
 
+def same_operator(a, b):
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def check_key(node):
+    raw = decode(node["key"])
+    require(64 <= len(raw) <= 1024 and node["id"] == digest(raw)[:32])
+    keyset = tink_pb2.Keyset.FromString(raw)
+    require(len(keyset.key) == 1 and keyset.primary_key_id == keyset.key[0].key_id)
+    entry = keyset.key[0]
+    require(entry.status == tink_pb2.ENABLED and entry.output_prefix_type == tink_pb2.TINK)
+    require(entry.key_data.type_url == "type.googleapis.com/google.crypto.tink.HpkePublicKey")
+    key = hpke_pb2.HpkePublicKey.FromString(entry.key_data.value)
+    expected = hpke_pb2.HpkeKeyFormat.FromString(TEMPLATE.value).params
+    require(key.params == expected and len(key.public_key) == 32)
+    tink.proto_keyset_format.parse_without_secret(raw).primitive(hybrid.HybridEncrypt)
+
+
+def check_catalog(catalog, empty=False):
+    """The rules of PushPlan.kt, which rejects a catalog with one mistake as a whole.
+
+    Returns the catalog with the fields in the order that a signed list must have.
+    """
+
+    def check(value, problem):
+        if not value:
+            raise ValueError(f"Rejected catalog: {problem}")
+
+    check(isinstance(catalog, dict) and set(catalog) == set(ROLES), "unexpected fields")
+    result = {}
+    for role, fields in ROLES.items():
+        nodes = catalog[role]
+        check(isinstance(nodes, list), f"{role} must be a list")
+        for number, node in enumerate(nodes, 1):
+            check(
+                isinstance(node, dict) and set(node) == set(fields),
+                f"unexpected fields in number {number} of {role}",
+            )
+            check_operator(node["operator"])
+            try:
+                check_key(node)
+                if "vapid" in fields:
+                    point = decode(node["vapid"])
+                    require(len(point) == 65)
+                    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point)
+            except Exception:
+                check(False, f"wrong key or id of {node['operator']!r}")
+        result[role] = [{field: node[field] for field in fields} for node in nodes]
+    watchers, gateways = result.values()
+    if empty:
+        check(not watchers and not gateways, "it is not empty")
+        return result
+    check(watchers and gateways, "it needs both a Watcher and a Gateway")
+    check(len(watchers) <= 64 and len(gateways) <= 64, "more than 64 servers of one kind")
+    nodes = watchers + gateways
+    check(len({node["id"] for node in nodes}) == len(nodes), "the same id twice")
+    check(
+        any(not same_operator(w["operator"], g["operator"]) for w in watchers for g in gateways),
+        "the Watcher and the Gateway need different operators",
+    )
+    return result
+
+
 def new_keys(role, operator):
     require(role in ("watcher", "gateway"))
     check_operator(operator)
-    handle = tink.new_keyset_handle(
-        hybrid.hybrid_key_templates.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM
-    )
+    handle = tink.new_keyset_handle(TEMPLATE)
     pub = tink.proto_keyset_format.serialize_without_secret(handle.public_keyset_handle())
     public = dict(operator=operator, id=digest(pub)[:32], key=encode(pub))
     keyset = tink.proto_keyset_format.serialize(handle, secret_key_access.TOKEN)

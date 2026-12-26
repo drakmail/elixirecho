@@ -240,4 +240,44 @@ class PostsTest {
             assertEquals(1, post.o("takes").length())
         }
     }
+
+    @Test
+    fun newPostRemovesOldPostsAndKeepsTheNewestFiveHundred() {
+        val (alice, bob, rooms) = pairAccounts()
+        val (groupA, groupB) = rooms
+        fun receive(action: () -> Unit) {
+            action()
+            assertTrue(alice.incoming(bob.takeEvents().single()))
+        }
+        fun texts() = groupA.posts().map { it.s("text") }
+        fun age(uid: String, time: Long) = groupA.updatePost(uid) { it.put("ts", time) != null }
+        val start = now()
+        for (name in listOf("старый", "скрытый", "удалённый", "свежий"))
+            receive { bob.sendPost(groupB, name, "news", shareable = false) }
+        val (old, hidden, deleted, fresh) = groupA.posts().map { it.s("uid") }
+        alice.postAction(groupA, hidden, "hide")
+        receive { bob.postAction(groupB, deleted, "post-del") }
+        for (uid in listOf(old, hidden, deleted)) age(uid, start - Posts.LIFETIME_MS - 1000)
+        age(fresh, start - Posts.LIFETIME_MS + 600_000)
+        val other = alice.newGroup("Другая группа")
+        other.put("posts", Arr(groupA.posts()))
+
+        // Nothing except a new post starts the cleaning.
+        receive { bob.postAction(groupB, fresh, "post-reply", "Ответ") }
+        receive { bob.send(groupB, "Сообщение") }
+        assertEquals(4, groupA.posts().size)
+
+        receive { bob.sendPost(groupB, "новый", "news", shareable = false) }
+        assertEquals(listOf("свежий", "новый"), texts())
+        assertEquals(1, groupA.posts().first().a("replies").length())
+        assertEquals(4, other.posts().size)
+
+        // The time of a post counts, not its place in the list.
+        val many = (1..Posts.MAX_POSTS).map { obj("uid" to "$it", "text" to "$it", "ts" to start - it) }
+        groupA.put("posts", Arr(many))
+        val previous = alice.candidate()
+        receive { bob.sendPost(groupB, "ещё", "news", shareable = false) }
+        assertEquals((Posts.MAX_POSTS - 1 downTo 1).map { "$it" } + "ещё", texts())
+        assertEquals(many.map { it.s("text") }, previous.chat(groupA.s("id")).posts().map { it.s("text") })
+    }
 }

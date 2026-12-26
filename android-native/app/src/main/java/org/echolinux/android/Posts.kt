@@ -186,9 +186,15 @@ private fun Obj.findPost(uid: String): Obj? = posts().firstOrNull { it.s("uid") 
 private fun Obj.creatorPerson(): String =
     Mls.member(o("state"), getInt("admin")).s("person")
 
-internal fun Account.prunePosts(c: Obj) {
-    val arr = c.optJSONArray("posts") ?: return
-    while (arr.length() > Posts.MAX_POSTS) arr.remove(0)
+// The web client also does this only when a post arrives. The preview is a part of the post, and
+// Android never saves the photo itself, so there are no files to remove.
+private fun Obj.prunePosts(time: Long) {
+    val all = posts()
+    val keep =
+        all.filter { time - it.optLong("ts") <= Posts.LIFETIME_MS }
+            .sortedBy { it.optLong("ts") }
+            .takeLast(Posts.MAX_POSTS)
+    if (keep.size < all.size) put("posts", Arr(keep))
 }
 
 internal fun Account.sendPost(
@@ -628,7 +634,7 @@ internal fun Account.receivePost(c: Obj, sender: Obj, p: Obj, outgoing: String? 
     items.add(insertPos, m)
     c.put("posts", Arr(items))
     replayPostDeferred(c, uid)
-    prunePosts(c)
+    c.prunePosts(time)
 }
 
 internal fun Account.postFilter(key: String, uid: String, enabled: Boolean, chatId: String = "") {

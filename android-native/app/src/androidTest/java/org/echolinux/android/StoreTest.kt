@@ -497,6 +497,14 @@ class StoreTest {
             assertEquals("Комментарий", saved.post(uids[2]).a("replies").getJSONObject(0).s("text"))
             assertEquals("Ответ", saved.chats.single().history()[1].s("text"))
 
+            // A new post also removes the row of an expired one.
+            commit { it.updatePost(uids[1]) { p -> p.put("ts", now() - Posts.LIFETIME_MS - 1000) != null } }
+            val post = feed.fromBoris { sendPost(feed.d, "Новый", "news", false) }
+            val touched = commit { assertTrue(incoming(post)) }
+            val added = current.chats.single().posts().last().s("uid")
+            assertEquals(setOf(feed.row(uids[1]), feed.row(added)), touched)
+            assertEquals((uids - uids[1] + added).map(feed::row).toSet(), db.postRows())
+
             // A post changed in place would be lost, so a debug build refuses to go on.
             val wrong = current.candidate()
             wrong.post(uids[0]).put("hidden", true)

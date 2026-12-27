@@ -93,10 +93,13 @@ const (
 // Tor is the folder with these files.
 type Tor struct {
 	folder  string
+	socks   string
 	service bool
+	port    int // of the Gateway
 
 	mu    sync.Mutex
-	stale bool // Tor has not read the latest files yet
+	stale bool  // Tor has not read the latest files yet
+	wire  *wire // to the control port, nil if there is none
 }
 
 func (t *Tor) path(parts ...string) string {
@@ -118,16 +121,8 @@ func Open(folder string, settings Settings) (*Tor, error) {
 		return nil, err
 	}
 	// A start before this one may have ended between a change and the signal for Tor.
-	t := &Tor{folder: folder, service: settings.Service != nil, stale: true}
-	lines := []string{
-		"# Written by echo-push, which also replaces it.",
-		"DataDirectory " + quoted(t.path("data")),
-		"SocksPort " + address.Host,
-		"ControlPort 127.0.0.1:auto",
-		"ControlPortWriteToFile " + quoted(t.path("control-port")),
-		"CookieAuthentication 1",
-		"CookieAuthFile " + quoted(t.path("control-cookie")),
-		"ClientOnionAuthDir " + quoted(t.path("clients")),
+	t := &Tor{
+		folder: folder, socks: address.Host, service: settings.Service != nil, port: settings.Port, stale: true,
 	}
 	folders := []string{"", "data", "clients"}
 	if t.service {
@@ -142,13 +137,54 @@ func Open(folder string, settings Settings) (*Tor, error) {
 		if err := t.writeService(settings.Service); err != nil {
 			return nil, err
 		}
+	}
+	return t, t.configure()
+}
+
+// configure writes the main file. It depends on the network of this computer.
+func (t *Tor) configure() error {
+	lines := []string{
+		"# Written by echo-push, which also replaces it.",
+		"DataDirectory " + quoted(t.path("data")),
+		"SocksPort " + t.socks,
+		"ControlPort 127.0.0.1:auto",
+		"ControlPortWriteToFile " + quoted(t.path("control-port")),
+		"CookieAuthentication 1",
+		"CookieAuthFile " + quoted(t.path("control-cookie")),
+		"ClientOnionAuthDir " + quoted(t.path("clients")),
+		"# The countries of relays do not matter here, but they would take 30 MB of memory.",
+		"GeoIPFile /dev/null",
+		"GeoIPv6File /dev/null",
+		"# Tor looks at the memory of the computer and not at the limit for this server.",
+		"MaxMemInQueues 64 MB",
+	}
+	if t.service {
 		lines = append(lines,
 			"HiddenServiceDir "+quoted(t.path("onion")),
-			fmt.Sprintf("HiddenServicePort 80 127.0.0.1:%d", settings.Port),
+			fmt.Sprintf("HiddenServicePort 80 127.0.0.1:%d", t.port),
 		)
 	}
-	_, err = t.write([]byte(strings.Join(lines, "\n")+"\n"), "torrc")
-	return t, err
+	if onlyIPv6() {
+		lines = append(lines, "ClientUseIPv4 0")
+	}
+	changed, err := t.write([]byte(strings.Join(lines, "\n")+"\n"), "torrc")
+	t.stale = t.stale || changed
+	return err
+}
+
+// onlyIPv6 tells whether there is no way to the Internet with IPv4. Tor has to be told, or it keeps
+// trying. Nothing is sent: connecting a UDP socket only looks for a way. The addresses are those for
+// examples.
+var onlyIPv6 = func() bool {
+	way := func(network, address string) bool {
+		conn, err := net.Dial(network, address)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}
+	return !way("udp4", "192.0.2.1:9") && way("udp6", "[2001:db8::1]:9")
 }
 
 func quoted(path string) string {
@@ -265,10 +301,13 @@ func (t *Tor) Stale() bool {
 	return t.stale
 }
 
-// Reload makes Tor read its files again if they have changed.
+// Reload makes Tor read its files again if they or the network have changed.
 func (t *Tor) Reload(ctx context.Context) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.configure(); err != nil {
+		return err
+	}
 	if !t.stale {
 		return nil
 	}

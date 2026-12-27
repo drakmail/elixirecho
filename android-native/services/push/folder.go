@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"echo/push/internal/common"
+	"echo/push/internal/gateway"
 	"echo/push/internal/lists"
 	"echo/push/internal/tor"
 	"echo/push/internal/watcher"
@@ -48,6 +49,20 @@ type folder struct {
 
 func (f *folder) file(name string) string { return filepath.Join(f.path, name) }
 
+func (f *folder) kind() string {
+	switch {
+	case f.gateway == nil:
+		return common.RoleWatcher
+	case f.watcher == nil:
+		return common.RoleGateway
+	}
+	return bothRoles
+}
+
+const bothRoles = "both"
+
+var errNoKeys = errors.New("there are no keys")
+
 func openFolder(path string) (*folder, error) {
 	f := &folder{path: path}
 	for _, one := range []struct {
@@ -72,7 +87,8 @@ func openFolder(path string) (*folder, error) {
 		f.operator = keys.Public.Operator
 	}
 	if f.operator == "" {
-		return nil, fmt.Errorf("%s has no keys. Make them with: echo-push create", path)
+		return nil, fmt.Errorf("%w in %s. The first start makes them if it gets --role and --operator, "+
+			"or %sROLE and %sOPERATOR", errNoKeys, path, prefix, prefix)
 	}
 	return f, nil
 }
@@ -81,7 +97,7 @@ func openFolder(path string) (*folder, error) {
 func createFolder(path, kind, operator string) error {
 	roles := map[string][]string{
 		"watcher": {common.RoleWatcher}, "gateway": {common.RoleGateway},
-		"both": {common.RoleWatcher, common.RoleGateway},
+		bothRoles: {common.RoleWatcher, common.RoleGateway},
 	}[kind]
 	if roles == nil {
 		return usage("the role must be watcher, gateway or both")
@@ -115,6 +131,65 @@ func createFolder(path, kind, operator string) error {
 	}
 	return nil
 }
+
+// firstStart makes the keys in an empty folder. It never touches a folder that has been in use: new
+// keys are a new server, and the operator has to notice that.
+func firstStart(out io.Writer, path string, a *arguments) error {
+	kind, operator := a.one("role"), a.one("operator")
+	f, err := openFolder(path)
+	if err == nil {
+		if operator != "" && operator != f.operator || kind != "" && kind != f.kind() {
+			return fmt.Errorf("%s has the keys of %q with the role %s, which is not what --operator and --role say. "+
+				"Keys are never changed: correct the settings, or take an empty folder for a new server",
+				path, f.operator, f.kind())
+		}
+		return nil
+	}
+	if !errors.Is(err, errNoKeys) || kind == "" && operator == "" {
+		return err
+	}
+	if kind == "" || operator == "" {
+		return usage("the first start needs both --role and --operator")
+	}
+	for _, name := range []string{
+		watcherFile + ".public", gatewayFile + ".public", dbFile, listFile, statusFile, torFolder,
+	} {
+		if isThere(filepath.Join(path, name)) != nil {
+			return fmt.Errorf("%s was in use, but its keys are gone. Put the copies of the files *.key back, "+
+				"or take an empty folder for a new server", path)
+		}
+	}
+	if kind != common.RoleWatcher {
+		if err := gateway.CheckContact(a.one("contact")); err != nil {
+			return err
+		}
+	}
+	if host := a.one("host"); host != "" {
+		if err := lists.CheckHost(host); err != nil {
+			return err
+		}
+	}
+	if err := createFolder(path, kind, operator); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, welcome, path, operator, path, path)
+	return printRequests(out, path, lists.Join, a)
+}
+
+const welcome = `NEW KEYS. %s was empty, so this is a new server of %q.
+
+If this server has worked before, stop it now: its old folder or volume is missing. The other
+servers do not know the new keys. Put the old folder back.
+
+What to do now:
+1. Send the text below to the owner of the list of servers. There are no secrets in it.
+   To print it again: echo-push join %s
+2. Copy the files *.key to a safe place. Whoever has them can act as this server, and without them
+   it has to join anew.
+3. Wait. As soon as the owner has added this server, it finds the others by itself.
+   To see how it is doing: echo-push status %s
+
+`
 
 // onionHost is known before Tor has ever started.
 func (f *folder) onionHost() string {

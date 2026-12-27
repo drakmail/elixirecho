@@ -30,13 +30,13 @@ import (
 // TestLoad measures a Watcher of either language as a separate process. A relay, a proxy and a
 // Gateway on this computer replace the network, and nothing goes outside.
 //
-//	ECHO_PUSH_LOAD=1 go test -run TestLoad -v -timeout 1h .
+//	ECHO_LOAD=1 go test -run TestLoad -v -timeout 1h .
 //
-// With ECHO_PUSH_LOAD=container the Go Watcher runs in a Linux container with 256 MB.
+// With ECHO_LOAD=container the Go Watcher runs in a Linux container with 256 MB.
 func TestLoad(t *testing.T) {
-	where := os.Getenv("ECHO_PUSH_LOAD")
+	where := os.Getenv("ECHO_LOAD")
 	if where == "" {
-		t.Skip("set ECHO_PUSH_LOAD=1 to measure")
+		t.Skip("set ECHO_LOAD=1 to measure")
 	}
 	languages := []string{"Go", "Python"}
 	if where == "container" {
@@ -327,7 +327,7 @@ func startLoaded(t *testing.T, language string, s *setup, relay, socks string) *
 	switch language {
 	case "Go":
 		l.command = program(t, flags(s.folder, s.path("db"), socks)...)
-		l.command.Env = append(l.command.Env, "ECHO_PUSH_TEST_RELAY="+relay)
+		l.command.Env = append(l.command.Env, "ECHO_TEST_RELAY="+relay)
 	case "Python":
 		l.command = exec.Command(python(t), "testdata/mixed.py", "watcher", s.watcher, s.path("db"), relay,
 			socks, s.path("beta-g.public"), s.access, address)
@@ -344,8 +344,8 @@ func startLoaded(t *testing.T, language string, s *setup, relay, socks string) *
 		script := `cp /data/db /tmp/db && exec /data/program "$@"`
 		l.command = exec.Command("docker", slices.Concat([]string{
 			"run", "--rm", "--pull=never", "--name", l.container, "--memory=256m", "--memory-swap=256m",
-			"-v", s.folder + ":/data:ro", "-e", "ECHO_PUSH_TEST_PROGRAM=1",
-			"-e", "ECHO_PUSH_TEST_RELAY=" + outside(relay), "debian:bookworm-slim", "sh", "-c", script, "sh",
+			"-v", s.folder + ":/data:ro", "-e", "ECHO_TEST_PROGRAM=1",
+			"-e", "ECHO_TEST_RELAY=" + outside(relay), "debian:bookworm-slim", "sh", "-c", script, "sh",
 		}, flags("/data", "/tmp/db", outside(socks)))...)
 	}
 	if language != "Python" { // an interrupted asyncio.run is not quiet
@@ -404,10 +404,10 @@ func (l *loaded) usage(t *testing.T) (u cost) {
 
 // TestLoadOfPeers measures a server with both roles and the largest list of others:
 //
-//	ECHO_PUSH_LOAD=1 go test -run TestLoadOfPeers -v .
+//	ECHO_LOAD=1 go test -run TestLoadOfPeers -v .
 func TestLoadOfPeers(t *testing.T) {
-	if os.Getenv("ECHO_PUSH_LOAD") != "1" {
-		t.Skip("set ECHO_PUSH_LOAD=1 to measure")
+	if os.Getenv("ECHO_LOAD") != "1" {
+		t.Skip("set ECHO_LOAD=1 to measure")
 	}
 	fmt.Println("| others of each kind | list, KB | check of the list, ms | start, ms | memory, MB | CPU of the first 30 s, s |")
 	for _, others := range []int{1, 20, 63} {

@@ -155,13 +155,13 @@ func TestStatusHasNoSecrets(t *testing.T) {
 	p.message()
 	p.notified()
 	for _, x := range []*node{w, g} {
-		if err := x.writeStatus(); err != nil {
+		if err := x.writeStatus(x.status(time.Now().UTC())); err != nil {
 			t.Fatal(err)
 		}
 	}
 	first, second := good(t, "status", w.path), good(t, "status", g.path)
 	for _, want := range []string{
-		"Alpha, started just now", "List: version 1 of the primary key, 1 Watchers and 3 Gateways, checked just now",
+		"Alpha, started just now", "Tor: connected", "List: version 1 of the primary key, 1 Watchers and 3 Gateways, checked just now",
 		"Watcher: 1 chats, 1 subscriptions, 0 signals waiting", "Relays: 1 of 1 work", "Gateways: 1 of 2 work",
 		`"Silent" (` + silent.gateway.keys.Public.ID[:8] + ") does not answer, last time never",
 		"Gateway: 0 phones lately", "Watchers: 0 of 0 work",

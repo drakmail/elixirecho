@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -134,6 +136,8 @@ func (f *Follower) Check(ctx context.Context) error {
 		return ctx.Err()
 	}
 	var list *List
+	// Always the same text for the same problems.
+	slices.SortFunc(problems, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	err := errors.Join(problems...)
 	if best != nil {
 		list, err = f.accept(best.file)

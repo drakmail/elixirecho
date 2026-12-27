@@ -23,11 +23,18 @@ import (
 type status struct {
 	Written  time.Time      `json:"written"`
 	Started  time.Time      `json:"started"`
+	Version  string         `json:"version"`
 	Operator string         `json:"operator"`
 	Problems []string       `json:"problems"`
+	Tor      torStatus      `json:"tor"`
 	List     *listStatus    `json:"list,omitzero"`
 	Watcher  *watcherStatus `json:"watcher,omitzero"`
 	Gateway  *gatewayStatus `json:"gateway,omitzero"`
+}
+
+type torStatus struct {
+	Runs     bool `json:"runs"`
+	Progress int  `json:"progress"` // 100 with a connection to the network
 }
 
 type listStatus struct {
@@ -73,6 +80,9 @@ const (
 	oldStatus = 3 * time.Minute
 	// A Watcher asks at least every hour and a half, even without messages.
 	quietPeer = 3 * time.Hour
+	// Tor needs this at a start, and nobody has to worry.
+	torStart   = 30 * time.Second
+	torConnect = 2 * time.Minute
 )
 
 func (s *server) peer(id string) peerStatus {
@@ -89,12 +99,16 @@ func byName(peers []peerStatus) []peerStatus {
 }
 
 func (s *server) status(now time.Time) *status {
-	r := &status{Written: now, Started: s.started, Operator: s.operator}
+	r := &status{Written: now, Started: s.started, Version: version, Operator: s.operator}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r.Tor = torStatus{s.torProblem == nil, s.torWay}
 	note := func(format string, args ...any) { r.Problems = append(r.Problems, fmt.Sprintf(format, args...)) }
-	if s.torSays != "" {
-		note("%s", s.torSays)
+	age := now.Sub(s.started)
+	if s.torProblem != nil && (s.program == "" || age > torStart) {
+		note("%v", s.torProblem)
+	} else if s.torProblem == nil && s.torWay < 100 && age > torConnect {
+		note("Tor has no connection to its network")
 	}
 	if s.problem != nil {
 		note("the servers of the list are not all in use: %v", s.problem)
@@ -166,21 +180,34 @@ func (s *server) status(now time.Time) *status {
 // compare looks for this server in the list.
 func (s *server) compare(list *lists.List, note func(string, ...any)) {
 	own, sending := s.entries(s.host)
+	// Perhaps the folder was lost, and new keys were made without the operator noticing it.
+	same := func(role string, other common.Public) {
+		if common.SameOperator(other.Operator, s.operator) {
+			note("the list has a %s of %q with other keys (%s). If the folder of that server is lost, "+
+				"put its copy back or write to the owner of the list", role, other.Operator, other.ID[:8])
+		}
+	}
 	if own != nil && !slices.Contains(list.Watchers, *own) {
 		note("this Watcher is not in the list, so Gateways refuse it")
+		for _, w := range list.Watchers {
+			same("Watcher", w.Public)
+		}
 	}
 	if sending != nil {
 		at := slices.IndexFunc(list.Gateways, func(g lists.Gateway) bool { return g.ID == sending.ID })
 		if at < 0 {
 			note("this Gateway is not in the list, so no Watcher knows it")
+			for _, g := range list.Gateways {
+				same("Gateway", g.Public)
+			}
 		} else if list.Gateways[at] != *sending {
 			note("the list has another address for this Gateway. Send a new request to its owner")
 		}
 	}
 }
 
-func (s *server) writeStatus() error {
-	data, err := json.Marshal(s.status(time.Now().UTC().Truncate(time.Second)), jsontext.WithIndent("  "))
+func (s *server) writeStatus(now *status) error {
+	data, err := json.Marshal(now, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}
@@ -210,6 +237,8 @@ func ago(now, then time.Time) string {
 	return fmt.Sprintf("%d days ago", int(passed.Hours()/24))
 }
 
+// printStatus fails if this server itself does not work. Other servers do not matter for that, or one
+// of them could make all others restart.
 func printStatus(out io.Writer, path string, now time.Time) error {
 	f, err := openFolder(path)
 	if err != nil {
@@ -226,7 +255,15 @@ func printStatus(out io.Writer, path string, now time.Time) error {
 	if now.Sub(r.Written) > oldStatus {
 		return fmt.Errorf("the server is not running. Its last sign was %s", ago(now, r.Written))
 	}
-	fmt.Fprintf(out, "%s, started %s\n", r.Operator, ago(now, r.Started))
+	fmt.Fprintf(out, "%s, started %s, version %s\n", r.Operator, ago(now, r.Started), r.Version)
+	switch {
+	case !r.Tor.Runs:
+		fmt.Fprintln(out, "Tor: does not run")
+	case r.Tor.Progress < 100:
+		fmt.Fprintf(out, "Tor: connecting, %d%% done\n", r.Tor.Progress)
+	default:
+		fmt.Fprintln(out, "Tor: connected")
+	}
 	if r.List == nil {
 		fmt.Fprintln(out, "List: none")
 	} else {
@@ -276,6 +313,9 @@ func printStatus(out io.Writer, path string, now time.Time) error {
 	}
 	for _, problem := range r.Problems {
 		fmt.Fprintln(out, "Problem:", problem)
+	}
+	if !r.Tor.Runs {
+		return errors.New("the server does not work without Tor")
 	}
 	return nil
 }

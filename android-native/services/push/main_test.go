@@ -28,8 +28,15 @@ import (
 
 // TestMain lets the tests start the program itself.
 func TestMain(m *testing.M) {
-	if os.Getenv("ECHO_PUSH_TEST_PROGRAM") != "" {
-		if relay := os.Getenv("ECHO_PUSH_TEST_RELAY"); relay != "" {
+	if os.Getenv("ECHO_TEST_TOR") != "" {
+		if err := testTor(); err != nil {
+			fmt.Println("Dec 27 12:00:00.000 [err]", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Getenv("ECHO_TEST_PROGRAM") != "" {
+		if relay := os.Getenv("ECHO_TEST_RELAY"); relay != "" {
 			testWatcher(relay)
 		} else {
 			main()
@@ -61,7 +68,7 @@ func testWatcher(relay string) {
 func program(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	command := exec.Command(os.Args[0], args...)
-	command.Env = append(os.Environ(), "ECHO_PUSH_TEST_PROGRAM=1")
+	command.Env = append(os.Environ(), "ECHO_TEST_PROGRAM=1")
 	return command
 }
 
@@ -434,7 +441,7 @@ func TestRolesDoNotKnowEachOther(t *testing.T) {
 		"internal/gateway": {"internal/common", "internal/limits"},
 		"internal/common":  nil,
 		"internal/limits":  nil,
-		"internal/tor":     {"internal/common"},
+		"internal/tor":     {"internal/common", "internal/limits"},
 		"internal/lists":   {"internal/common"},
 		"internal/owner":   {"internal/common", "internal/lists"},
 	}

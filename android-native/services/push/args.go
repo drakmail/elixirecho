@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,6 +31,11 @@ func usage(format string, items ...any) error {
 }
 
 func parse(args []string, plain []string, options map[string]option) (*arguments, error) {
+	return parseWith(args, plain, options, nil)
+}
+
+// parseWith takes what the command line does not say from the environment.
+func parseWith(args, plain []string, options map[string]option, environment map[string]string) (*arguments, error) {
 	result := &arguments{options: map[string][][]string{}}
 	for len(args) > 0 {
 		word := args[0]
@@ -62,6 +69,22 @@ func parse(args []string, plain []string, options map[string]option) (*arguments
 		result.options[name] = append(result.options[name], args[:o.values])
 		args = args[o.values:]
 	}
+	if folder := environment["folder"]; folder != "" && len(result.plain) == 0 && len(plain) == 1 {
+		result.plain = []string{folder}
+	}
+	for name, text := range environment {
+		o, known := options[name]
+		if !known || text == "" || len(result.options[name]) > 0 {
+			continue
+		}
+		values := []string{text}
+		if o.repeated {
+			values = strings.Fields(text)
+		}
+		for _, value := range values {
+			result.options[name] = append(result.options[name], []string{value})
+		}
+	}
 	if len(result.plain) > len(plain) {
 		return nil, usage("unexpected %q", result.plain[len(plain)])
 	}
@@ -80,6 +103,42 @@ func parse(args []string, plain []string, options map[string]option) (*arguments
 		}
 	}
 	return result, nil
+}
+
+// The settings of a server in a folder can come from the environment, so that a container or a service
+// needs no long command. There are no secrets among them, those stay in the folder. The files of
+// other operators need the command line.
+const prefix = "ECHO_PUSH_"
+
+var settings = []string{
+	"folder", "role", "operator", "contact", "host", "port", "jitter", "relay", "socks", "tor", "lists",
+}
+
+// readEnvironment refuses names that it does not know, or nobody would notice a slip of the pen.
+func readEnvironment(lines []string) (map[string]string, error) {
+	found := map[string]string{}
+	for _, line := range lines {
+		name, value, _ := strings.Cut(line, "=")
+		if !strings.HasPrefix(strings.ToUpper(name), strings.TrimSuffix(prefix, "_")) {
+			continue
+		}
+		at := slices.IndexFunc(settings, func(s string) bool { return name == prefix+strings.ToUpper(s) })
+		if at < 0 {
+			return nil, usage("%s in the environment is not a setting. There are %s%s", name, prefix,
+				strings.ToUpper(strings.Join(settings, ", "+prefix)))
+		}
+		found[settings[at]] = value
+	}
+	return found, nil
+}
+
+// parseServer is for the commands about a server in a folder.
+func parseServer(args []string, options map[string]option) (*arguments, error) {
+	environment, err := readEnvironment(os.Environ())
+	if err != nil {
+		return nil, err
+	}
+	return parseWith(args, []string{"FOLDER"}, options, environment)
 }
 
 func (a *arguments) one(name string) string {

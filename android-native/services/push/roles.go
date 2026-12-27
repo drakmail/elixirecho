@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"echo/push/internal/common"
@@ -211,7 +212,11 @@ func (r *gatewayRole) open(out io.Writer) (*openGateway, error) {
 
 // listen opens the port for this computer alone. Tor or a proxy is on the same one.
 func listen(port int) (net.Listener, error) {
-	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return nil, fmt.Errorf("the port %d for the Gateway is taken by another program. Choose another one with --port", port)
+	}
+	return listener, err
 }
 
 func serve(ctx context.Context, door *gateway.Server, listener net.Listener) error {

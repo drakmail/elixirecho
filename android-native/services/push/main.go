@@ -28,14 +28,23 @@ var defaultRelays = []string{
 	"wss://nostr.girino.org",
 }
 
+// version is set by the build of a release.
+var version = "unreleased"
+
 const help = `A server in one folder that follows the public list of servers:
-  echo-push create FOLDER watcher|gateway|both OPERATOR
-  echo-push join FOLDER [--contact TEXT] [--host NAME] [--replaces OLD_FOLDER]
-  echo-push run FOLDER [--contact mailto:...] [--port 8761] [--jitter 2] [--host NAME]
-                [--relay wss://... ...] [--socks socks5://127.0.0.1:9050]
+  echo-push run FOLDER [--role watcher|gateway|both] [--operator NAME] [--contact mailto:...]
+                [--tor PROGRAM] [--port 8761] [--jitter 2] [--host NAME]
+                [--relay wss://... ...] [--socks socks5://127.0.0.1:PORT]
                 [--gateway PUBLIC ACCESS URL ...] [--watcher ACCESS.public ...]
   echo-push status FOLDER
+  echo-push join FOLDER [--contact TEXT] [--host NAME] [--replaces OLD_FOLDER]
   echo-push leave FOLDER
+  echo-push create FOLDER watcher|gateway|both OPERATOR
+
+These commands also take the folder and the options from the environment, like ECHO_PUSH_FOLDER and
+ECHO_PUSH_OPERATOR, but not --gateway, --watcher and --replaces. The command line counts more.
+With --role and --operator the first start makes the keys. With --tor the server starts Tor itself,
+and Tor listens on port 8762. Without it, start "tor -f FOLDER/tor/torrc" yourself. Port 9050 then.
 
 Servers with files of their operators only:
   echo-push init watcher|gateway OPERATOR KEYS
@@ -48,6 +57,8 @@ Servers with files of their operators only:
   echo-push both WATCHER_KEYS GATEWAY_KEYS and the options of both roles
   echo-push catalog --watcher PUBLIC ... --gateway PUBLIC ...
   echo-push lab --contact mailto:...
+
+  echo-push version
 `
 
 var (
@@ -75,7 +86,7 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "echo-push:", err)
 		if isUsage(err) {
-			fmt.Fprint(os.Stderr, help+ownerHelp)
+			fmt.Fprintln(os.Stderr, "All commands: echo-push help")
 			os.Exit(2)
 		}
 		os.Exit(1)
@@ -178,7 +189,7 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 		}
 		return createFolder(a.plain[0], a.plain[1], a.plain[2])
 	case "join":
-		a, err := parse(args, []string{"FOLDER"}, map[string]option{
+		a, err := parseServer(args, map[string]option{
 			"contact": {values: 1}, "host": {values: 1}, "replaces": {values: 1},
 		})
 		if err != nil {
@@ -186,14 +197,17 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 		}
 		return printRequests(out, a.plain[0], lists.Join, a)
 	case "leave":
-		a, err := parse(args, []string{"FOLDER"}, nil)
+		a, err := parseServer(args, nil)
 		if err != nil {
 			return err
 		}
 		return printRequests(out, a.plain[0], lists.Leave, a)
 	case "run":
-		a, err := parse(args, []string{"FOLDER"}, runOptions)
+		a, err := parseServer(args, runOptions)
 		if err != nil {
+			return err
+		}
+		if err := firstStart(out, a.plain[0], a); err != nil {
 			return err
 		}
 		s, err := readServer(a.plain[0], a, out)
@@ -202,7 +216,7 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 		}
 		return s.run(ctx)
 	case "status":
-		a, err := parse(args, []string{"FOLDER"}, nil)
+		a, err := parseServer(args, nil)
 		if err != nil {
 			return err
 		}
@@ -215,6 +229,9 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 		return runCheck(ctx, out, a)
 	case "list":
 		return runList(ctx, out, args)
+	case "version":
+		fmt.Fprintln(out, version)
+		return nil
 	case "help", "-h", "--help":
 		fmt.Fprint(out, help+ownerHelp)
 		return nil

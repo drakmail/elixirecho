@@ -37,7 +37,7 @@ func (d *desk) path(name string) string { return filepath.Join(d.folder, name) }
 func (d *desk) typed(texts []string, command ...string) (string, error) {
 	d.t.Helper()
 	typist := exec.Command(python(d.t), slices.Concat([]string{"testdata/terminal.py", string(testkit.JSON(d.t, texts))}, command)...)
-	typist.Env = append(os.Environ(), "ECHO_PUSH_TEST_PROGRAM=1")
+	typist.Env = append(os.Environ(), "ECHO_TEST_PROGRAM=1")
 	text, err := typist.Output()
 	if strings.Contains(string(text), testPassword) {
 		d.t.Errorf("the password is on the screen: %s", text)
@@ -328,7 +328,7 @@ func TestTheAppAndTheServersHaveTheSameKeys(t *testing.T) {
 
 func TestAFolderKeepsItsKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server")
-	if _, err := call(t, "join", path); err == nil || !strings.Contains(err.Error(), "echo-push create") {
+	if _, err := call(t, "join", path); err == nil || !strings.Contains(err.Error(), "no keys") {
 		t.Errorf("got %v", err)
 	}
 	good(t, "create", path, "watcher", "Alpha")
@@ -382,7 +382,7 @@ func TestAFolderKeepsItsKeys(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "watcher")
 	good(t, "create", other, "watcher", "Gamma")
 	for _, args := range [][]string{
-		{"join", other, "--host", "push.example.org"}, {"run", other, "--contact", "mailto:a@example.org"},
+		{"join", other, "--host", "push.example.org"}, {"run", other, "--host", "push.example.org"},
 		{"check", other}, {"join", other, "--replaces", other + "-old"},
 	} {
 		if _, err := call(t, args...); err == nil {
@@ -408,7 +408,7 @@ func TestAServerInOneFolderStopsOnSIGTERM(t *testing.T) {
 	defer command.Process.Kill()
 	testkit.Eventually(t, "a status", 10*time.Second, func() bool {
 		text, err := call(t, "status", folder)
-		return err == nil && strings.Contains(text, "List: none") && strings.Contains(text, `"Beta" (`) &&
+		return err != nil && strings.Contains(text, "List: none") && strings.Contains(text, `"Beta" (`) &&
 			strings.Contains(text, "Problem: Tor is not running")
 	})
 	access := read[common.Access](t, s.access)

@@ -112,6 +112,8 @@ func (o *Onion) command(conn net.Conn) {
 			o.mu.Lock()
 			o.reloads++
 			o.mu.Unlock()
+		case "GETINFO status/bootstrap-phase":
+			io.WriteString(conn, "250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"\r\n")
 		default:
 			o.net.t.Errorf("Tor gets the command %q", lines.Text())
 			io.WriteString(conn, "510 Unrecognized command\r\n")

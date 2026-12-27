@@ -26,7 +26,8 @@ func (l *Links) note(gateway *link, status int) {
 	case status == 0:
 		gateway.failures++
 		gateway.refused = 0
-		pause = min(silentTime, time.Minute<<min(gateway.failures, 9)/2)
+		// 30 seconds, one minute, two and so on
+		pause = min(silentTime, 15*time.Second<<min(gateway.failures, 9))
 	case Works(status):
 		gateway.answered, gateway.failures, gateway.refused = time.Now(), 0, 0
 	default:
@@ -70,7 +71,7 @@ func (l *Links) Watch(ctx context.Context) {
 			}
 		}
 		tasks.Wait()
-		if !sleep(ctx, 30*time.Second+rand.N(30*time.Second)) {
+		if !sleep(ctx, 10*time.Second+rand.N(10*time.Second)) {
 			return
 		}
 	}

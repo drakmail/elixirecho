@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"echo/push/internal/common"
+	"echo/push/internal/lists"
 	"echo/push/internal/testkit"
 )
 
@@ -399,4 +400,114 @@ func (l *loaded) usage(t *testing.T) (u cost) {
 		u.cpu = u.cpu*60 + time.Duration(number(part)*float64(time.Second))
 	}
 	return u
+}
+
+// TestLoadOfPeers measures a server with both roles and the largest list of others:
+//
+//	ECHO_PUSH_LOAD=1 go test -run TestLoadOfPeers -v .
+func TestLoadOfPeers(t *testing.T) {
+	if os.Getenv("ECHO_PUSH_LOAD") != "1" {
+		t.Skip("set ECHO_PUSH_LOAD=1 to measure")
+	}
+	fmt.Println("| others of each kind | list, KB | check of the list, ms | start, ms | memory, MB | CPU of the first 30 s, s |")
+	for _, others := range []int{1, 20, 63} {
+		t.Run(strconv.Itoa(others), func(t *testing.T) { measurePeers(t, others) })
+	}
+}
+
+func measurePeers(t *testing.T, others int) {
+	n := newNetwork(t)
+	path := filepath.Join(t.TempDir(), "server")
+	good(t, "create", path, "both", "Alpha")
+	f, err := openFolder(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, sending := f.entries("")
+	list := &lists.List{Watchers: []lists.Watcher{*own}, Gateways: []lists.Gateway{*sending}}
+	var tokens []string
+	for i := range others {
+		other := filepath.Join(t.TempDir(), "other")
+		good(t, "create", other, "both", fmt.Sprintf("Operator %d with a longer name", i))
+		o, err := openFolder(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, g := o.entries("")
+		list.Watchers, list.Gateways = append(list.Watchers, *w), append(list.Gateways, *g)
+		token, err := common.Token(o.watcher.link.Agree, o.watcher.party(), f.gateway.party())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, token)
+	}
+	text, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := lists.Servers.Sign(n.key, 1, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.file(listFile), file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	for range 10 {
+		opened, _, err := lists.OpenServers(file, n.remote.Keys)
+		if err == nil {
+			_, err = f.peers(opened, false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checked := time.Since(begin) / 10
+
+	// Every Gateway is this one.
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	})}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	defer server.Close()
+	_, socks := testkit.NewTor(t, listener.Addr().String())
+	port := strconv.Itoa(freePort(t))
+	remote := write(t, filepath.Join(t.TempDir(), "remote.json"), n.remote)
+	l := &loaded{command: program(t, "run", path, "--contact", "mailto:tests@example.org", "--port", port,
+		"--relay", "wss://127.0.0.1:1", "--socks", socks, "--lists", remote)}
+	begin = time.Now()
+	if err := l.command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer l.stop(t)
+	testkit.Eventually(t, "a start", 20*time.Second, func() bool {
+		_, err := os.Stat(f.file(statusFile))
+		return err == nil
+	})
+	started := time.Since(begin)
+	for _, token := range tokens {
+		request, err := http.NewRequest("POST", "http://127.0.0.1:"+port+"/v2/push", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		reply, err := http.DefaultClient.Do(request)
+		if err != nil || reply.StatusCode != 400 {
+			t.Fatalf("%v, %v", reply, err)
+		}
+		reply.Body.Close()
+	}
+	time.Sleep(time.Until(begin.Add(30 * time.Second)))
+	testkit.Eventually(t, "all peers", 40*time.Second, func() bool {
+		status := good(t, "status", path)
+		return strings.Count(status, fmt.Sprintf("%d of %d work", others, others)) == 2
+	})
+	u := l.usage(t)
+	fmt.Printf("| %d | %.1f | %.1f | %d | %.0f | %.2f |\n", others, float64(len(file))/1024,
+		float64(checked.Microseconds())/1000, started.Milliseconds(), u.memory, u.cpu.Seconds())
 }

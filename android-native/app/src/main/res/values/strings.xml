@@ -248,7 +248,8 @@
     <string name="push_list_empty">There are no notification servers yet. Echo checks the list while it is open and turns notifications on when servers appear.</string>
     <string name="push_scan_catalog">Scan catalog</string>
     <string name="push_catalog_label">Server catalog</string>
-    <string name="push_operators_note">Verify that the servers belong to different people or companies. The app selects a pair using the operator names in the catalog.</string>
+    <string name="push_operators_note">If you add your own catalog, verify that the servers belong to different people or companies. The app selects a pair using the operator names in the catalog.</string>
+    <string name="push_echo_list_note">Servers from Echo\'s own list may belong to one owner. Together they can link a chat label with your phone\'s push address, but they can\'t read messages.</string>
     <string name="push_refresh_connection">Refresh connection</string>
     <string name="push_enable_google">Allow via Google</string>
 

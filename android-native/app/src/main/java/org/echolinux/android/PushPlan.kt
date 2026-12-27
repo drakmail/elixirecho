@@ -117,7 +117,7 @@ internal object PushPlan {
     }
 }
 
-/** The servers of a catalog. Those of one pair belong to different operators. */
+/** The servers of a catalog. Those of one pair have different names of the operator. */
 internal class Servers(private val watchers: List<Obj>, private val gateways: List<Obj>) {
     private val pairs = watchers.flatMap { w ->
         gateways

@@ -246,7 +246,8 @@
     <string name="push_list_empty">Todavía no hay servidores para las notificaciones. Echo comprueba la lista mientras está abierto y activará las notificaciones cuando los haya.</string>
     <string name="push_scan_catalog">Escanear catálogo</string>
     <string name="push_catalog_label">Catálogo de servidores</string>
-    <string name="push_operators_note">Comprueba que los servidores pertenezcan a distintas personas o empresas. La app elige un par usando los nombres de operadores del catálogo.</string>
+    <string name="push_operators_note">Si añades tu propio catálogo, comprueba que los servidores pertenezcan a distintas personas o empresas. La app elige un par usando los nombres de operadores del catálogo.</string>
+    <string name="push_echo_list_note">Los servidores de la lista de Echo pueden pertenecer a un mismo propietario. Juntos pueden vincular la etiqueta de un chat con la dirección push de tu teléfono, pero no pueden leer los mensajes.</string>
     <string name="push_refresh_connection">Actualizar conexión</string>
     <string name="push_enable_google">Permitir vía Google</string>
 

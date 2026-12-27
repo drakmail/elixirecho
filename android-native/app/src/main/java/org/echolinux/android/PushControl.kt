@@ -9,6 +9,7 @@ internal data class PushView(
     val available: Boolean = false,
     val watcher: String = "",
     val gateway: String = "",
+    val ours: Boolean = false, // the pair is from Echo's own list
     val status: String = "",
     val pending: Int = 0,
     val waiting: Int = 0,
@@ -52,7 +53,7 @@ internal class PushChoice(
     private val clock: () -> Long = ::now,
 ) {
     // Older profiles have no mark.
-    private fun ours(pair: Obj) =
+    fun ours(pair: Obj) =
         if (pair.has("ours")) pair.getBoolean("ours") else catalog.bundled.knows(pair)
 
     /**
@@ -138,6 +139,7 @@ internal class PushControl(
             catalog.remote || !catalog.bundled.isEmpty,
             pair?.o("watcher")?.s("operator").orEmpty(),
             pair?.o("gateway")?.s("operator").orEmpty(),
+            pair != null && choice.ours(pair),
             registration.state,
             a.pushQueue().size,
             waiting,

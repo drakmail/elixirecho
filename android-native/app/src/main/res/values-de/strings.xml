@@ -246,7 +246,8 @@
     <string name="push_list_empty">Es gibt noch keine Server für Benachrichtigungen. Echo prüft die Liste, solange die App geöffnet ist, und aktiviert Benachrichtigungen, sobald es Server gibt.</string>
     <string name="push_scan_catalog">Katalog scannen</string>
     <string name="push_catalog_label">Serverkatalog</string>
-    <string name="push_operators_note">Prüfe, ob die Server verschiedenen Personen oder Unternehmen gehören. Die App wählt ein Paar anhand der Betreibernamen im Katalog.</string>
+    <string name="push_operators_note">Wenn du einen eigenen Katalog hinzufügst, prüfe, ob die Server verschiedenen Personen oder Unternehmen gehören. Die App wählt ein Paar anhand der Betreibernamen im Katalog.</string>
+    <string name="push_echo_list_note">Die Server aus der Liste von Echo können demselben Eigentümer gehören. Zusammen können sie die Kennung eines Chats mit der Push-Adresse deines Telefons verknüpfen, aber keine Nachrichten lesen.</string>
     <string name="push_refresh_connection">Verbindung aktualisieren</string>
     <string name="push_enable_google">Über Google erlauben</string>
 

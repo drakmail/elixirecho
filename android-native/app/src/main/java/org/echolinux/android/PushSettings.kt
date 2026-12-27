@@ -131,7 +131,9 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
                 camera.launch(Manifest.permission.CAMERA)
             }
         Entry(catalog, stringResource(R.string.push_catalog_label), { catalog = it.take(65536) }, false)
-        Note(stringResource(R.string.push_operators_note))
+        // Echo's own servers may have one owner. Only a catalog of the user can promise more.
+        val ours = catalog.isBlank() && if (push.enabled) push.ours else push.available
+        Note(stringResource(if (ours) R.string.push_echo_list_note else R.string.push_operators_note))
         Primary(
             stringResource(
                 if (push.enabled || push.expecting) R.string.push_refresh_connection

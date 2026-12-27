@@ -7,6 +7,9 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -29,31 +32,38 @@ import org.junit.Test
 class ScreensTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(
+    private fun model(
         seed: Account,
-        incoming: String = "",
         source: CatalogSource? = null,
         tor: TorClient = NativeTor,
     ): EchoModel {
         val app = compose.activity.application
         app.deleteDatabase("screens.db")
         Vault(app, "screens.db").use { it.commit(seed) }
-        val vm =
-            ViewModelProvider(
-                compose.activity,
-                object : ViewModelProvider.Factory {
-                    @Suppress("UNCHECKED_CAST")
-                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        EchoModel(
-                            app,
-                            "screens.db",
-                            emptyList(),
-                            source = source,
-                            tor = tor,
-                        )
-                            as T
-                },
-            )[EchoModel::class.java]
+        return ViewModelProvider(
+            compose.activity,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    EchoModel(
+                        app,
+                        "screens.db",
+                        emptyList(),
+                        source = source,
+                        tor = tor,
+                    )
+                        as T
+            },
+        )[EchoModel::class.java]
+    }
+
+    private fun open(
+        seed: Account,
+        incoming: String = "",
+        source: CatalogSource? = null,
+        tor: TorClient = NativeTor,
+    ): EchoModel {
+        val vm = model(seed, source, tor)
         vm.foreground(true)
         compose.setContent { EchoTheme { EchoApp(vm, incoming, {}) } }
         compose.waitUntil(8000) { vm.screen.value.loaded }
@@ -431,6 +441,32 @@ class ScreensTest {
         } finally {
             forgetCatalog()
         }
+    }
+
+    @Test
+    fun noteAboutOwnersDependsOnWhereTheServersComeFrom() {
+        val vm = model(Account().apply { profile("Анна", "clear") })
+        var push by mutableStateOf(PushView())
+        compose.setContent { EchoTheme { PushSettings(Screen(push = push), vm) {} } }
+        fun expect(@StringRes shown: Int) {
+            for (id in listOf(R.string.push_echo_list_note, R.string.push_operators_note)) {
+                val note = compose.onNodeWithText(str(id))
+                if (id == shown) note.assertExists() else note.assertDoesNotExist()
+            }
+        }
+        fun change(next: PushView) = compose.runOnIdle { push = next }
+        expect(R.string.push_operators_note) // only a catalog of the user is possible
+        change(PushView(available = true))
+        expect(R.string.push_echo_list_note)
+        val catalog = compose.onNode(hasSetTextAction())
+        catalog.performTextInput("{}")
+        expect(R.string.push_operators_note)
+        catalog.performTextClearance()
+        expect(R.string.push_echo_list_note)
+        change(PushView(enabled = true, available = true, ours = true))
+        expect(R.string.push_echo_list_note)
+        change(PushView(enabled = true, available = true))
+        expect(R.string.push_operators_note)
     }
 
     @Test

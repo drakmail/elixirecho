@@ -246,7 +246,8 @@
     <string name="push_list_empty">目前还没有通知服务器。Echo 打开时会检查列表，有可用的服务器后会自动开启通知。</string>
     <string name="push_scan_catalog">扫描目录</string>
     <string name="push_catalog_label">服务器目录</string>
-    <string name="push_operators_note">请确认两个服务器由不同个人或公司运营。应用会根据目录中的运营方名称配对选择。</string>
+    <string name="push_operators_note">如果添加自己的目录，请确认两个服务器由不同个人或公司运营。应用会根据目录中的运营方名称配对选择。</string>
+    <string name="push_echo_list_note">Echo 列表中的服务器可能属于同一所有者。它们合起来可以将聊天标识与你手机的推送地址关联起来，但无法读取消息。</string>
     <string name="push_refresh_connection">刷新连接</string>
     <string name="push_enable_google">允许通过 Google</string>
 

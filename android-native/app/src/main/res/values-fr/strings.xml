@@ -246,7 +246,8 @@
     <string name="push_list_empty">Il n\'y a pas encore de serveurs pour les notifications. Echo vérifie la liste tant qu\'il est ouvert et activera les notifications dès qu\'il y en aura.</string>
     <string name="push_scan_catalog">Scanner le catalogue</string>
     <string name="push_catalog_label">Catalogue de serveurs</string>
-    <string name="push_operators_note">Vérifiez que les serveurs appartiennent à des personnes ou entreprises différentes. L\'application choisit une paire d\'après les noms d\'opérateurs du catalogue.</string>
+    <string name="push_operators_note">Si vous ajoutez votre propre catalogue, vérifiez que les serveurs appartiennent à des personnes ou entreprises différentes. L\'application choisit une paire d\'après les noms d\'opérateurs du catalogue.</string>
+    <string name="push_echo_list_note">Les serveurs de la liste d\'Echo peuvent appartenir à un même propriétaire. Ensemble, ils peuvent associer l\'étiquette d\'une discussion à l\'adresse push de votre téléphone, mais ne peuvent pas lire les messages.</string>
     <string name="push_refresh_connection">Actualiser la connexion</string>
     <string name="push_enable_google">Autoriser via Google</string>
 

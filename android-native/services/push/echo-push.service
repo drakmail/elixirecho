@@ -1,0 +1,49 @@
+# A push server of Echo without Docker. How to install it: ../README.md
+[Unit]
+Description=Echo push server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# ECHO_PUSH_ROLE, ECHO_PUSH_OPERATOR and ECHO_PUSH_CONTACT are in this file. There are no secrets.
+EnvironmentFile=/etc/echo-push.env
+Environment=ECHO_PUSH_TOR=tor
+ExecStart=/usr/local/bin/echo-push run /var/lib/echo-push
+Restart=on-failure
+RestartSec=30
+# A wrong option does not get better by itself.
+RestartPreventExitStatus=2
+# The server ends its Tor itself.
+KillMode=mixed
+TimeoutStopSec=20
+MemoryMax=256M
+TasksMax=200
+
+# An own user without any rights, who can write only to the folder of the server.
+DynamicUser=yes
+StateDirectory=echo-push
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

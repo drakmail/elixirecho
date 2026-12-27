@@ -1,0 +1,12 @@
+# Only the source goes into the image. Keys and databases of a server may lie next to it.
+*
+!go.mod
+!go.sum
+!*.go
+!internal/**/*.go
+!remote/phones.json
+!remote/servers.json
+*_test.go
+**/*_test.go
+internal/golden/*
+internal/testkit/*

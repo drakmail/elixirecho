@@ -47,10 +47,11 @@ func TestTorStartsAgainAndEndsWithTheServer(t *testing.T) {
 	files, err := Open(folder, Settings{Socks: socks})
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(folder, "control-port"), []byte("PORT=127.0.0.1:1\n"), 0o600))
+	must(t, os.WriteFile(filepath.Join(folder, "control-cookie"), make([]byte, 32), 0o600))
 	// The first start fails, the second one works until it is told to stop.
 	program := script(t, `cd "$(dirname "$2")" || exit 9
 echo "$*" >> starts
-[ -e control-port ] && echo "the old port is still there"
+[ -e control-port -o -e control-cookie ] && echo "the old port is still there"
 if [ ! -e failed ]; then
 	touch failed
 	echo "Dec 27 12:00:00.000 [notice] Tor 0.4.9.18 opening log file."

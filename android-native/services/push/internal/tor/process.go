@@ -73,9 +73,11 @@ func (t *Tor) Run(ctx context.Context, program string, say func(string)) error {
 }
 
 func (t *Tor) start(ctx context.Context, program string, output io.Writer) error {
-	// The port of the last Tor may belong to somebody else by now.
-	if err := os.Remove(t.path("control-port")); err != nil && !os.IsNotExist(err) {
-		return err
+	// The port of the last Tor may belong to somebody else by now, and its cookie is not valid.
+	for _, name := range []string{"control-port", "control-cookie"} {
+		if err := os.Remove(t.path(name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	command := exec.CommandContext(ctx, program, "-f", t.Config(),
 		// The settings of the system are for its own Tor.

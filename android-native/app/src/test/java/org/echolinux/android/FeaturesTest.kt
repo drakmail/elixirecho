@@ -23,7 +23,7 @@ internal fun pairAccounts(): Triple<Account, Account, Pair<Obj, Obj>> {
 class FeaturesTest {
     @Test
     fun emojiSuggestionsMatchDesktopBehavior() {
-        val tsv = File("src/main/res/raw/emoji.tsv")
+        val tsv = File("../../shared-native/assets/raw/emoji.tsv")
         assertTrue("emoji.tsv must exist", tsv.isFile)
         val index = tsv.inputStream().use { EmojiIndex.load(it) }
 

@@ -37,10 +37,10 @@
 | [JSON for Modern C++](https://github.com/nlohmann/json/releases/tag/v3.12.0) | `3.12.0` | Заголовочный файл для MLS++. [Лицензия](../../shared-native/licenses/nlohmann.txt) |
 | [Omacut](https://github.com/omacom/omacut/tree/d222d31079f3dc28052739dc248fc044237b6880) | `d222d310` | Адаптация диалога выбора файлов через портал XDG. [Лицензия](../licenses/omacut.txt) |
 | [Omarchy](https://github.com/basecamp/omarchy) | Локальный шаблон приложения | Интеграция с темами, языком и инструментами Omarchy. [Лицензия](../licenses/omarchy.txt) |
-| [gemoji](https://github.com/github/gemoji/tree/v4.1.0) | 4.1.0 | Короткие имена эмодзи и ключевые слова. [Лицензия](../licenses/gemoji.txt) |
-| [Unicode Emoji](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt) и [Unicode CLDR](https://github.com/unicode-org/cldr/tree/release-48/common) | 17.0 и 48 | Последовательности эмодзи, английские названия и русские аннотации. [Лицензия](../licenses/unicode.txt) |
+| [gemoji](https://github.com/github/gemoji/tree/v4.1.0) | 4.1.0 | Короткие имена эмодзи и ключевые слова. [Лицензия](../../shared-native/licenses/gemoji.txt) |
+| [Unicode Emoji](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt) и [Unicode CLDR](https://github.com/unicode-org/cldr/tree/release-48/common) | 17.0 и 48 | Последовательности эмодзи, английские названия и русские аннотации. [Лицензия](../../shared-native/licenses/unicode.txt) |
 
-[Справочник эмодзи](../src/assets/emoji.tsv) содержит 1 914 строк. В первой колонке записан символ или последовательность Unicode, во второй — уникальные имена, в третьей — слова для поиска. Варианты с оттенками кожи отдельно не индексируются. Порядок строк задаёт приоритет при совпадении нескольких имён. Справочник встроен в приложение и не требует загрузки при сборке или вводе текста.
+[Справочник эмодзи](../../shared-native/assets/raw/emoji.tsv) содержит 1 914 строк. В первой колонке записан символ или последовательность Unicode, во второй — уникальные имена, в третьей — слова для поиска. Варианты с оттенками кожи отдельно не индексируются. Порядок строк задаёт приоритет при совпадении нескольких имён. Справочник встроен в приложение и не требует загрузки при сборке или вводе текста.
 
 Шрифт Figtree в формате TTF получен из латинского WOFF2 исходного проекта. Лицензии [Figtree](../licenses/OFL.txt) и [Lucide](../licenses/LICENSE-lucide.txt) устанавливаются вместе с другими уведомлениями об авторских правах в `share/licenses/echolinux`.
 

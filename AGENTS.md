@@ -3,7 +3,7 @@
 ## Folders
 
 - `android-native/` is the Android client with its push and TURN servers, `linux-native/` is EchoLinux, `mac-native/` is the macOS client. Android builds Rust code from `linux-native/`.
-- `shared-native/` is code of several clients: MLS, Nostr signatures, saved chat states and their libraries. It must stay free of Qt, JNI and Android.
+- `shared-native/` is code of several clients: MLS, Nostr signatures, saved chat states, their libraries and the list of emoji. It must stay free of Qt, JNI and Android.
 - `.github/workflows/native.yml`, `.github/workflows/push-release.yml` and this file are ours too.
 - Everything else comes from https://github.com/leag1234/elixirecho. Do not change it, so that updates merge without conflicts: `git fetch upstream`, then `git merge upstream/main`. Never rebase.
 

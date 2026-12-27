@@ -8,6 +8,7 @@
 | [core/nostr.h](core/nostr.h) | Подпись и проверка событий Nostr. |
 | [core/bytes.h](core/bytes.h) | Типы данных и кодировки. `Secret` затирает память перед освобождением. |
 | [core/snapshot.h](core/snapshot.h) | Формат сохранённых групп. Нужен только самому ядру и тестам. |
+| [assets/raw/emoji.tsv](assets/raw/emoji.tsv) | Список эмодзи для подсказок. Каталог `raw` нужен ресурсам Android. |
 | [third_party](third_party) | MLS++ с изменениями Echo, libsecp256k1 и JSON for Modern C++. |
 
 Версии библиотек и отличия от оригиналов описаны в [списке зависимостей](../linux-native/docs/dependencies.md), лицензии лежат в [licenses](licenses).

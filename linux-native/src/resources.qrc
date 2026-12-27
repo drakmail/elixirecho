@@ -3,7 +3,7 @@
         <file alias="echolinux.svg">../share/echolinux.svg</file>
         <file>Main.qml</file>
         <file>assets/doodles.svg</file>
-        <file>assets/emoji.tsv</file>
+        <file alias="assets/emoji.tsv">../../shared-native/assets/raw/emoji.tsv</file>
         <file>assets/figtree-latin.ttf</file>
         <file>assets/palettes.json</file>
         <file>assets/sprite.svg</file>

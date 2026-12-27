@@ -67,8 +67,12 @@ android {
     sourceSets["main"].jniLibs.directories.add(
         layout.buildDirectory.dir("jniLibs").get().asFile.absolutePath
     )
+    // The list of emoji for all clients.
+    val sharedAssets = rootProject.file("../shared-native/assets")
+    sourceSets["main"].res.directories.add(sharedAssets.path)
     testOptions.unitTests.all {
         it.inputs.dir("src/main/res")
+        it.inputs.dir(sharedAssets)
         it.systemProperty(
             "java.library.path",
             rootProject.file("build/android-host").absolutePath,

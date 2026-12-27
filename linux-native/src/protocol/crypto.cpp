@@ -1,5 +1,5 @@
 #include "crypto.h"
-#include "wipe.h"
+#include "core/wipe.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <openssl/evp.h>

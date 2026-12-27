@@ -88,11 +88,10 @@ val buildNative =
         inputs.files(
             fileTree("../native"),
             file("../tools/native"),
-            fileTree(root.resolve("linux-native/third_party")),
+            fileTree(root.resolve("shared-native")) { exclude("build/**") },
             fileTree(root.resolve("linux-native/src/tor")) {
                 exclude("target/**")
             },
-            fileTree(root.resolve("linux-native/src/protocol")) { include("snapshot.*") },
         )
         outputs.files(
             listOf("arm64-v8a", "x86_64").map { abi ->

@@ -1,6 +1,6 @@
 #include "mls.h"
-#include "snapshot.h"
 #include "crypto.h"
+#include "core/snapshot.h"
 
 #include <QDateTime>
 #include <QJsonDocument>

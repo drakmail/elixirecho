@@ -4,7 +4,7 @@
 #include "protocol/attachment.h"
 #include "protocol/nostr.h"
 #include "protocol/handshake.h"
-#include "protocol/snapshot.h"
+#include "core/snapshot.h"
 
 using namespace echo;
 

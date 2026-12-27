@@ -1,4 +1,3 @@
-third_party/** linguist-vendored
 src/assets/** linguist-vendored
 *.png binary
 *.webm binary

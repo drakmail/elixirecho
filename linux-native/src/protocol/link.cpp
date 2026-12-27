@@ -1,7 +1,7 @@
 #include "link.h"
 #include "crypto.h"
 #include "handshake.h"
-#include "wipe.h"
+#include "core/wipe.h"
 #include <QJsonDocument>
 #include <QtEndian>
 #include <openssl/evp.h>

@@ -1,18 +1,21 @@
 # The Android and Linux clients. tests.yml is the workflow of the web client and comes from upstream.
 name: Native clients
 
-# Android takes code from linux-native. There is no job for mac-native yet.
+# Android and Linux take code from shared-native, Android also from linux-native. There is no job for
+# mac-native yet.
 on:
   pull_request:
     paths:
       - "android-native/**"
       - "linux-native/**"
+      - "shared-native/**"
       - ".github/workflows/native.yml"
   push:
     branches: [main, master]
     paths:
       - "android-native/**"
       - "linux-native/**"
+      - "shared-native/**"
       - ".github/workflows/native.yml"
 
 permissions:

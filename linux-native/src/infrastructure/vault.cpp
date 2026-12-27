@@ -1,7 +1,7 @@
 #include "vault.h"
 #include "application/actions.h"
+#include "core/wipe.h"
 #include "protocol/crypto.h"
-#include "protocol/wipe.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>

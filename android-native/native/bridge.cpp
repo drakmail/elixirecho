@@ -1,5 +1,5 @@
 #include "codec.h"
-#include "wipe.h"
+#include "core/wipe.h"
 #include <jni.h>
 
 // Pass UTF-8 bytes, not JNI modified UTF-8. No native state is committed while

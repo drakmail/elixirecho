@@ -19,7 +19,7 @@
 
 ### Первый APK
 
-1. **Совместимость с Echo.** Собрать [MLS++](../../linux-native/third_party/mlspp), OpenSSL и libsecp256k1 для Android. Отделить нужные части [протокола Echo](../../linux-native/src/protocol) от Qt. Проверить приглашения, подписи Nostr и расшифровку на общих тестах с EchoLinux.
+1. **Совместимость с Echo.** Собрать [MLS++](../../shared-native/third_party/mlspp), OpenSSL и libsecp256k1 для Android. Отделить нужные части [протокола Echo](../../linux-native/src/protocol) от Qt. Проверить приглашения, подписи Nostr и расшифровку на общих тестах с EchoLinux.
 2. **Встроенный Tor.** Подключить [Arti](../../linux-native/src/tor) к OkHttp. Дать выбор между прямым подключением и Tor до первого сетевого запроса Echo. В режиме Tor проверить, что имена серверов разрешаются через Tor, а при обрыве сообщения остаются в очереди.
 3. **Личный чат.** Создать профиль, принять приглашение по ссылке или QR-коду, сверить код с собеседником и отправить ответ через Nostr. Хранить историю и состояние MLS в Room с SQLCipher. Ключ базы защитить через [Android Keystore](https://developer.android.com/privacy-and-security/keystore).
 

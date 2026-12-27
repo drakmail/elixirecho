@@ -2,11 +2,11 @@
 // signed relay events between this process and the Kotlin implementation.
 #include "application/account.h"
 #include "application/commands.h"
+#include "core/snapshot.h"
 #include "protocol/attachment.h"
 #include "protocol/crypto.h"
 #include "protocol/handshake.h"
 #include "protocol/nostr.h"
-#include "protocol/snapshot.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonDocument>

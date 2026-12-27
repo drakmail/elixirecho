@@ -82,8 +82,12 @@ case "${1:-local}" in
   push-doze)
     python3 android/services/doze_test.py --awake-first
     ;;
+  smoke)
+    python3 android/tools/smoke-test "$ANDROID_SERIAL" "${@:2}"
+    ;;
   *)
     echo "Usage: $0 install|local|tor|onion|rtc|push|doze|push-doze" >&2
+    echo "       $0 smoke emulator-NNNN path/to/minified.apk" >&2
     exit 2
     ;;
 esac

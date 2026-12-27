@@ -1,0 +1,78 @@
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/echo-turn, mode: "0755" }
+    - { path: /usr/local/lib/echo-turn, mode: "0755" }
+
+# Created on the server, readable by root only. systemd passes it to the two services.
+- name: Create the TURN secret once
+  ansible.builtin.shell: umask 077 && openssl rand -hex 32 > /etc/echo-turn/secret
+  args:
+    creates: /etc/echo-turn/secret
+  no_log: true
+  notify:
+    - Restart coturn
+    - Restart the issuer
+
+- name: Configure coturn
+  ansible.builtin.template:
+    src: turnserver.conf.j2
+    dest: /etc/echo-turn/turnserver.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart coturn
+
+- name: Install the coturn launcher
+  ansible.builtin.copy:
+    src: start-coturn
+    dest: /usr/local/lib/echo-turn/start-coturn
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart coturn
+
+- name: Install the issuer and the guard
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../{{ item }}"
+    dest: /usr/local/lib/echo-turn/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - issuer.py
+    - guard.py
+  notify: Restart the issuer
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - coturn.service
+    - echo-turn-issuer.service
+    - echo-turn-guard.service
+    - echo-turn-guard.timer
+  notify:
+    - Restart coturn
+    - Restart the issuer
+    - Restart the guard
+
+- name: Enable the units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - echo-turn-guard.timer
+    - coturn.service
+    - echo-turn-issuer.service

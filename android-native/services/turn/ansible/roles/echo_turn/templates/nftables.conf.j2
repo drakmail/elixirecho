@@ -1,0 +1,100 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible. Only this table is replaced. Reloading it resets per-IP counters.
+destroy table inet echo_turn
+
+table inet echo_turn {
+    # Private, reserved and link-local space, including the cloud metadata address.
+    set reserved4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+            192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+            198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3
+        }
+    }
+    set quota4 { type ipv4_addr; size 131072; flags dynamic,timeout; timeout 24h; }
+    set rate4 { type ipv4_addr; size 131072; flags dynamic,timeout; timeout 1m; }
+    set ssh4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 5m; }
+    set web4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 5m; }
+    set webconn4 { type ipv4_addr; size 65536; flags dynamic; }
+    set turnconn4 { type ipv4_addr; size 65536; flags dynamic; }
+
+    counter over_quota {}
+    counter over_rate {}
+    counter blocked_peer {}
+
+    # Media skips connection tracking, so a flood cannot exhaust its table.
+    chain raw_in {
+        type filter hook prerouting priority raw; policy accept;
+        ip daddr {{ turn_ip }} udp dport { {{ turn_port }}, {{ turn_relay_min }}-{{ turn_relay_max }} } notrack
+    }
+    chain raw_out {
+        type filter hook output priority raw; policy accept;
+        ip saddr {{ turn_ip }} udp sport { {{ turn_port }}, {{ turn_relay_min }}-{{ turn_relay_max }} } notrack
+    }
+
+    chain client_in {
+        update @rate4 { ip saddr limit rate over {{ ip_rate_mbytes }} mbytes/second burst {{ ip_rate_mbytes * 2 }} mbytes } counter name over_rate drop
+        # "add" keeps the first deadline, so a quota lasts 24 h from the first packet.
+        add @quota4 { ip saddr quota over {{ ip_daily_mbytes }} mbytes } counter name over_quota drop
+    }
+
+    chain turn_in {
+        jump client_in
+        tcp flags & (syn | ack) == syn add @turnconn4 { ip saddr ct count over {{ ip_tcp_connections }} } drop
+        accept
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif lo accept
+        ip daddr {{ turn_ip }} meta l4proto { tcp, udp } th dport {{ turn_port }} jump turn_in
+        ip daddr {{ turn_ip }} udp dport {{ turn_relay_min }}-{{ turn_relay_max }} accept
+        # TURN over TLS shares this port with HTTPS, so both count towards the limits of an IP.
+        ip daddr {{ turn_ip }} tcp dport 443 jump client_in
+
+        ct state established,related accept
+        ct state invalid drop
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+        icmp type echo-request limit rate 10/second accept
+        meta l4proto ipv6-icmp accept
+        udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+
+        tcp dport 22 ct state new meta nfproto ipv4 update @ssh4 { ip saddr limit rate over 10/minute burst 10 packets } drop
+        tcp dport 22 ct state new meta nfproto ipv6 limit rate over 30/minute burst 30 packets drop
+        tcp dport 22 accept
+
+        meta nfproto ipv4 tcp dport { 80, 443 } ct state new jump web_in
+    }
+
+    chain web_in {
+        add @webconn4 { ip saddr ct count over 30 } drop
+        update @web4 { ip saddr limit rate over 120/minute burst 60 packets } drop
+        accept
+    }
+
+    # What coturn itself may send. It never opens TCP connections or reaches system ports.
+    chain coturn_out {
+        ip saddr {{ turn_ip }} meta l4proto { tcp, udp } th sport {{ turn_port }} accept
+        ip saddr {{ turn_ip }} ip daddr {{ turn_ip }} udp sport {{ turn_relay_min }}-{{ turn_relay_max }} udp dport {{ turn_relay_min }}-{{ turn_relay_max }} accept
+        ip daddr { {{ turn_ip }}, 127.0.0.0/8 } counter name blocked_peer drop
+        ip daddr @reserved4 counter name blocked_peer drop
+        ip saddr {{ turn_ip }} udp sport {{ turn_relay_min }}-{{ turn_relay_max }} udp dport 1024-65535 accept
+        counter name blocked_peer drop
+    }
+
+    chain client_out {
+        update @rate4 { ip daddr limit rate over {{ ip_rate_mbytes }} mbytes/second burst {{ ip_rate_mbytes * 2 }} mbytes } counter name over_rate drop
+        add @quota4 { ip daddr quota over {{ ip_daily_mbytes }} mbytes } counter name over_quota drop
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+        # Not on lo: from coturn to nginx all TLS clients would share the limits of {{ turn_ip }}.
+        oif != lo ip saddr {{ turn_ip }} meta l4proto { tcp, udp } th sport {{ turn_port }} jump client_out
+        oif != lo ip saddr {{ turn_ip }} tcp sport 443 jump client_out
+        meta skuid turnserver jump coturn_out
+    }
+}

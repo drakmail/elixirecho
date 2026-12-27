@@ -1,0 +1,32 @@
+# A push server of Echo. Fill in the three lines below, then: docker compose up -d
+#
+# OWNER is a placeholder: here comes the owner of the repository on GitHub that publishes the image.
+# The name is a part of the name of the volume, so do not change it later. A second server on the same
+# computer has its own folder with a copy of this file, and another name here.
+name: echo-push
+
+services:
+  server:
+    image: ghcr.io/OWNER/echo-push:latest
+    environment:
+      ECHO_PUSH_ROLE: "" # watcher, gateway or both
+      ECHO_PUSH_OPERATOR: "" # your public name. It cannot be changed later
+      ECHO_PUSH_CONTACT: "" # like mailto:me@example.org, for Google and for the owner of the list
+      ECHO_PUSH_COMMAND: docker compose exec server echo-push # for the advice in the log
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    stop_grace_period: 20s
+    # No ports: Tor reaches the server from inside.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    mem_limit: 256m
+    memswap_limit: 256m # as much as the memory, so without swap
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: "3" }
+
+volumes:
+  data: # the keys and the subscriptions. "docker compose down -v" would delete them

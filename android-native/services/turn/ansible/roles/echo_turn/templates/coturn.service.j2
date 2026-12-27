@@ -1,0 +1,49 @@
+# Managed by Ansible.
+[Unit]
+Description=Echo TURN relay (coturn)
+Wants=network-online.target
+After=network-online.target nftables.service
+# Without the firewall there are no per-IP limits.
+Requires=nftables.service
+ConditionPathExists=!/var/lib/echo-turn-guard/paused
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=turnserver
+Group=turnserver
+RuntimeDirectory=coturn
+RuntimeDirectoryMode=0700
+LoadCredential=secret:/etc/echo-turn/secret
+ExecStart=/usr/local/lib/echo-turn/start-coturn
+Restart=on-failure
+RestartSec=5
+# Rejected peers are ordinary: WebRTC offers private addresses. Keep addresses out of the journal.
+LogFilterPatterns=~peer IP
+LimitNOFILE=16384
+MemoryMax=600M
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+# Managed by Ansible.
+limit_req_zone $binary_remote_addr zone=turn_ip:10m rate={{ issue_rate }};
+limit_req_zone $server_name zone=turn_all:1m rate={{ issue_rate_total }};
+
+server {
+    listen 80;
+    server_name {{ turn_host }} {{ turns_host }};
+    server_tokens off;
+    access_log off;
+    location /.well-known/acme-challenge/ { root /var/www/acme; }
+    location / { return 404; }
+}
+{% if turn_host not in turn_certificates_missing %}
+
+server {
+    # Port 443 itself is in nginx-stream.conf.j2, which passes HTTPS connections here.
+    listen 127.0.0.1:8443 ssl;
+    server_name {{ turn_host }};
+    server_tokens off;
+    # Client addresses must not reach the logs, including rejected requests.
+    access_log off;
+    error_log /var/log/nginx/error.log crit;
+
+    ssl_certificate {{ turn_certificate_root }}/{{ turn_host }}/fullchain.pem;
+    ssl_certificate_key {{ turn_certificate_root }}/{{ turn_host }}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+
+    client_max_body_size 1k;
+    client_body_timeout 5s;
+    client_header_timeout 5s;
+
+    location = /v1/turn {
+        limit_req zone=turn_ip burst={{ issue_burst }} nodelay;
+        limit_req zone=turn_all burst=40 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8762;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Length "";
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 2s;
+    }
+    location / { return 404; }
+}
+{% endif %}

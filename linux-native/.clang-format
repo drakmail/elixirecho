@@ -1,0 +1,20 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 110
+AccessModifierOffset: -4
+PointerAlignment: Right
+DerivePointerAlignment: false
+BreakStringLiterals: false
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: Inline
+BinPackArguments: true
+BinPackParameters: true
+BreakBeforeBraces: Attach
+SortIncludes: Never
+FixNamespaceComments: true
+SeparateDefinitionBlocks: Always
+IndentCaseLabels: false
+StatementMacros: [Q_OBJECT, Q_GADGET, Q_PROPERTY, Q_ENUM, Q_SIGNALS, Q_DECLARE_METATYPE, Q_DISABLE_COPY, Q_UNUSED]

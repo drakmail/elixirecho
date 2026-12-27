@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Check push_remote.json of a release, given on stdin. No network, no other libraries.
+
+A release needs two addresses and two keys for the signed list of notification servers. A build
+without them needs --without-remote-catalog, so that nobody forgets them by accident.
+"""
+
+import base64
+import json
+import re
+import sys
+from urllib.parse import urlsplit
+
+# The secret parts of these keys are public, see android/services/push/release_test.go.
+TEST_KEYS = {
+    "gbFQ11tQeYHAdgVOimYGMcjBAV6bcmMT6gc2i3M9VRc",
+    "STxMpbO3cpuVfGpviz6i34a75OyQEyKxM-VCtrhs5kY",
+    "CZEiU8VLZjHi7PCF3MffYdfRdsUJMKIyQhuwTf4rF7g",
+}
+RESERVED = {"example", "invalid", "local", "localhost", "onion", "test"}
+LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+HOST = re.compile(rf"({LABEL}\.)+[a-z]{{2,63}}")
+
+P = 2**255 - 19
+ORDER = 2**252 + 27742317777372353535851937790883648493
+D = -121665 * pow(121666, -1, P) % P
+
+
+def add(a, b):
+    (x1, y1), (x2, y2) = a, b
+    k = D * x1 * x2 * y1 * y2 % P
+    x = (x1 * y2 + x2 * y1) * pow(1 + k, -1, P)
+    y = (y1 * y2 + x1 * x2) * pow(1 - k, -1, P)
+    return x % P, y % P
+
+
+def multiply(point, number):
+    result = (0, 1)
+    while number:
+        if number & 1:
+            result = add(result, point)
+        point = add(point, point)
+        number >>= 1
+    return result
+
+
+def is_key(text):
+    """An Ed25519 key of the right group. This also finds most mistakes made while copying."""
+    if not re.fullmatch("[A-Za-z0-9_-]{43}", text):
+        return False
+    raw = base64.urlsafe_b64decode(text + "=")
+    if base64.urlsafe_b64encode(raw).decode() != text + "=":
+        return False
+    number = int.from_bytes(raw, "little")
+    odd, y = number >> 255, number & (2**255 - 1)
+    if y >= P:
+        return False
+    square = (y * y - 1) * pow(D * y * y + 1, -1, P) % P
+    x = pow(square, (P + 3) // 8, P)
+    if x * x % P != square:
+        x = x * pow(2, (P - 1) // 4, P) % P
+    if x * x % P != square or (x == 0 and odd):
+        return False
+    if x & 1 != odd:
+        x = P - x
+    return (x, y) != (0, 1) and multiply((x, y), ORDER) == (0, 1)
+
+
+def unique(pairs):
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError("the same field twice")
+    return dict(pairs)
+
+
+def problem(text, remote=True):
+    try:
+        root = json.loads(text, object_pairs_hook=unique)
+        addresses, keys = root["addresses"], root["keys"]
+        values = [*addresses, *keys]
+    except (ValueError, KeyError, TypeError):
+        return "the file has a wrong format"
+    if set(root) != {"addresses", "keys"} or not all(isinstance(v, str) for v in values):
+        return "the file has a wrong format"
+    if not (isinstance(addresses, list) and isinstance(keys, list)):
+        return "the file has a wrong format"
+    if not remote:
+        return "it is not empty, but the build is meant to have no remote catalog" if values else ""
+    if not values:
+        return "it is empty. Fill it in, or use --without-remote-catalog"
+    if len(keys) != 2 or keys[0] == keys[1]:
+        return "it needs two different keys, the primary one and the backup"
+    for key in keys:
+        if key in TEST_KEYS:
+            return f"{key} is a test key, and everybody can sign with it"
+        if not is_key(key):
+            return f"{key} is not a valid Ed25519 public key"
+    if len(addresses) != 2:
+        return "it needs two addresses"
+    hosts = set()
+    for address in addresses:
+        parts = urlsplit(address)
+        host = parts.netloc
+        names = host.split(".")
+        if (
+            not address.startswith("https://")
+            or not re.fullmatch(r"https://[!-~]+", address)
+            or not HOST.fullmatch(host)
+            or names[-1] in RESERVED
+            or names[-2] == "example"
+            or not re.fullmatch(r"/[^?#\\]+", address[len("https://") + len(host) :])
+        ):
+            return f"{address} is not a public https address of a file"
+        hosts.add(host)
+    if len(hosts) != 2:
+        return "both addresses have the same host, so it could hold back an update"
+    return ""
+
+
+def main():
+    options = sys.argv[1:]
+    if options not in ([], ["--without-remote-catalog"]):
+        sys.exit("Usage: check-push-remote [--without-remote-catalog] < push_remote.json")
+    text = sys.stdin.read()
+    found = problem(text, remote=not options)
+    if found:
+        sys.exit(f"Refusing push_remote.json: {found}")
+    if options:
+        print("Signed list of notification servers: none in this build")
+        return
+    root = json.loads(text)
+    for title, value in zip(("primary key", "backup key"), root["keys"]):
+        print(f"Signed list of notification servers, {title}: {value}")
+    for value in root["addresses"]:
+        print(f"Signed list of notification servers, address: {value}")
+
+
+if __name__ == "__main__":
+    main()

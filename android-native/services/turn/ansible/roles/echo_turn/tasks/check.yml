@@ -1,0 +1,40 @@
+- name: Check the units
+  ansible.builtin.command: systemctl is-active {{ item }}
+  changed_when: false
+  loop:
+    - nftables
+    - coturn
+    - echo-turn-issuer
+    - echo-turn-guard.timer
+    - nginx
+
+- name: Request a credential
+  ansible.builtin.uri:
+    url: https://{{ turn_host }}/v1/turn
+    method: POST
+    validate_certs: "{{ turn_certificate == 'letsencrypt' }}"
+    return_content: true
+  check_mode: false
+  register: issued
+  retries: 5
+  delay: 2
+  until: issued is succeeded
+  no_log: true
+
+- name: Check the answer
+  ansible.builtin.assert:
+    that:
+      - issued.json.ttl == turn_cache
+      - issued.json.iceServers[1].username is match('[0-9]+:[0-9a-f]{16}$')
+    quiet: true
+  no_log: true
+
+- name: Check TURN over TLS
+  ansible.builtin.script:
+    cmd: check-turns.py {{ turn_ip }} {{ turns_host }} {{ 'verify' if turn_certificate == 'letsencrypt' else 'any' }}
+    executable: /usr/bin/python3
+  register: turns
+  retries: 5
+  delay: 2
+  until: turns is succeeded
+  changed_when: false

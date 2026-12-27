@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run from any directory. Only the pinned OpenSSL source and Cargo dependencies
+# are downloaded. All generated files stay out of the source tree.
+set -euo pipefail
+root="$(cd "$(dirname "$0")"/../.. && pwd)"
+base="${ECHO_NATIVE_DIR:-$root/build/android}"
+if [[ -z ${ANDROID_HOME:-} && -f "$root/android/local.properties" ]]; then
+    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties" | head -n 1)"
+fi
+if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
+    ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_HOME:?Set ANDROID_HOME}/ndk/29.0.14206865}"
+case "$(uname -s)" in
+  Darwin) host_tag=darwin-x86_64 ;;
+  Linux)  host_tag=linux-x86_64 ;;
+  *) echo "Unsupported host OS: $(uname -s)" >&2; exit 2 ;;
+esac
+ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$host_tag/bin"
+[[ -d "$ndk_bin" ]] || { echo "Missing NDK toolchain at $ndk_bin" >&2; exit 2; }
+export PATH="$ndk_bin:$PATH"
+for extra in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+    [[ -d "$extra" && ":$PATH:" != *":$extra:"* ]] && export PATH="$PATH:$extra"
+done
+jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-5}"
+version=3.5.10
+archive="$base/openssl-$version.tar.gz"
+mkdir -p "$base"
+if [[ ! -s "$archive" ]]; then
+    curl -fLsS --retry 3 "https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz" -o "$archive.part"
+    mv "$archive.part" "$archive"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+    echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  $archive" | sha256sum -c
+else
+    echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  $archive" | shasum -a 256 -c
+fi
+for abi in "${@:-x86_64}"; do
+    case "$abi" in
+      x86_64) arch=x86_64; target=x86_64-linux-android ;;
+      arm64-v8a) arch=arm64; target=aarch64-linux-android ;;
+      *) echo "Unsupported ABI $abi" >&2; exit 2 ;;
+    esac
+    dir="$base/$abi"
+    ssl="$dir/openssl-$version"
+    mkdir -p "$dir"
+    if [[ ! -f "$ssl/.ready" ]]; then
+        (
+            cd "$dir"
+            tar -xzf "$archive"
+            cd "$ssl"
+            ./Configure "android-$arch" -D__ANDROID_API__=26 no-shared no-tests no-apps no-module no-engine no-docs -fPIC --libdir=lib --prefix="$ssl/installed"
+            make -j"$jobs" build_libs
+            make install_dev
+            touch .ready
+        ) >"$dir/openssl.log" 2>&1
+    fi
+    export OPENSSL_DIR="$ssl/installed" OPENSSL_STATIC=1
+    export "CC_${target//-/_}=${target}26-clang" "AR_${target//-/_}=llvm-ar"
+    triple="${target//-/_}"
+    upper="$(printf '%s' "$triple" | tr '[:lower:]' '[:upper:]')"
+    export "CARGO_TARGET_${upper}_LINKER=${target}26-clang"
+    export CARGO_TARGET_DIR="$base/cargo"
+    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path "$root/src/tor/Cargo.toml" --release --target "$target"
+    cmake -S "$root/android/native" -B "$dir/native" \
+        -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+        -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-26 -DANDROID_ABI="$abi" \
+        -DANDROID_STL=c++_static -DSSL_ROOT="$OPENSSL_DIR" \
+        -DTOR_LIB="$CARGO_TARGET_DIR/$target/release/libecho_tor.a" \
+        -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$root/android/app/build/jniLibs/$abi"
+    cmake --build "$dir/native" --parallel "$jobs"
+done

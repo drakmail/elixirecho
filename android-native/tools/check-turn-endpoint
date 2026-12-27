@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Check the TURN address of a release, given on stdin. No network, no other libraries.
+
+Without TURN many calls between two mobile networks do not connect, and nothing in the app says
+why. A build without it needs --without-turn, so that nobody forgets the address by accident.
+"""
+
+import re
+import sys
+
+RESERVED = {"example", "invalid", "local", "localhost", "onion", "test"}
+LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+URL = re.compile(rf"https://(({LABEL}\.)+[a-z]{{2,63}})(:([1-9][0-9]{{0,4}}))?/[!-~]+")
+
+
+def problem(address, turn=True):
+    if not turn:
+        return f"it is {address}, but the build is meant to have no TURN" if address else ""
+    if not address:
+        return "it is empty. Set it, or use --without-turn"
+    found = URL.fullmatch(address)
+    names = found[1].split(".") if found else []
+    if (
+        not found
+        or len(address) > 512
+        or int(found[5] or 443) > 65535
+        or re.search(r"[?#\\]", address)
+        or names[-1] in RESERVED
+        or names[-2] == "example"
+    ):
+        return f"{address!r} is not a public https address"
+    return ""
+
+
+def main():
+    options = sys.argv[1:]
+    if options not in ([], ["--without-turn"]):
+        sys.exit("Usage: check-turn-endpoint [--without-turn] < address")
+    address = sys.stdin.read().removesuffix("\n")
+    found = problem(address, turn=not options)
+    if found:
+        sys.exit(f"Refusing the TURN address: {found}")
+    print(f"TURN address: {address or 'none in this build'}")
+
+
+if __name__ == "__main__":
+    main()

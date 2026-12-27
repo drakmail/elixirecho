@@ -1,0 +1,25 @@
+- name: Install the ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0755"
+    validate: /usr/sbin/nft -c -f %s
+  register: ruleset
+
+- name: Look for the active ruleset
+  ansible.builtin.command: nft list table inet echo_turn
+  register: active
+  changed_when: false
+  failed_when: false
+
+- name: Apply the ruleset with automatic rollback
+  ansible.builtin.include_tasks: apply-firewall.yml
+  when: (ruleset is changed or active.rc != 0) and not ansible_check_mode
+
+- name: Load the ruleset at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started

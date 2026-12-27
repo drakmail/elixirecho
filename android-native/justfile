@@ -1,0 +1,102 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default_keystore := env("ECHO_KEYSTORE", home_directory() + "/echo-release.jks")
+default_alias := env("ECHO_KEY_ALIAS", "echo-release")
+# Empty means the default address from app/build.gradle.kts, "none" allows a release without TURN
+turn_endpoint := env("ECHO_TURN_ENDPOINT", "")
+turn_option := if turn_endpoint == "none" { "--without-turn" } else { "" }
+# "none" allows a release that never downloads the signed list of notification servers
+remote_catalog := env("ECHO_REMOTE_CATALOG", "required")
+remote_option := if remote_catalog == "none" { "--without-remote-catalog" } else { "" }
+
+# List available recipes
+default:
+    @just --list
+
+# Build, sign, and verify the production release APK (cloud.aiomi.echo)
+release keystore=default_keystore alias=default_alias out="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == Darwin ]] && java17=$(/usr/libexec/java_home -v 17 2>/dev/null); then
+        export JAVA_HOME="$java17"
+    fi
+    ks="{{keystore}}"
+    ks="${ks/#\~/$HOME}"
+    if [[ ! -r "$ks" ]]; then
+        echo "Keystore not found or unreadable: $ks" >&2
+        exit 2
+    fi
+    # The signed APK is checked as well, but do not wait for the build to find this out.
+    ./tools/check-push-remote {{remote_option}} < app/src/main/res/raw/push_remote.json
+    if [[ -n "{{turn_endpoint}}" && -z "{{turn_option}}" ]]; then
+        ./tools/check-turn-endpoint <<<"{{turn_endpoint}}"
+    fi
+    version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+    target="{{out}}"
+    if [[ -z "$target" ]]; then
+        target="build/release/Echo-${version}.apk"
+        mkdir -p build/release
+        rm -f "$target"
+    else
+        mkdir -p "$(dirname "$target")"
+    fi
+    gradle_args=(:app:assembleRelease --dependency-verification strict)
+    if [[ -n "{{turn_endpoint}}" ]]; then
+        gradle_args+=(-PechoTurnEndpoint="{{turn_endpoint}}")
+    fi
+    ./gradlew "${gradle_args[@]}"
+    ./tools/sign-release {{remote_option}} {{turn_option}} "$ks" "{{alias}}" "$target"
+
+# Build the unsigned release APK only
+release-unsigned:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == Darwin ]] && java17=$(/usr/libexec/java_home -v 17 2>/dev/null); then
+        export JAVA_HOME="$java17"
+    fi
+    gradle_args=(:app:assembleRelease --dependency-verification strict)
+    if [[ -n "{{turn_endpoint}}" ]]; then
+        gradle_args+=(-PechoTurnEndpoint="{{turn_endpoint}}")
+    fi
+    ./gradlew "${gradle_args[@]}"
+
+# Build and verify the staging APK (cloud.aiomi.echo.staging)
+staging:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == Darwin ]] && java17=$(/usr/libexec/java_home -v 17 2>/dev/null); then
+        export JAVA_HOME="$java17"
+    fi
+    ./gradlew :app:assembleStaging --dependency-verification strict
+    ./tools/check-apk
+
+# Run Android unit tests and lint
+test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == Darwin ]] && java17=$(/usr/libexec/java_home -v 17 2>/dev/null); then
+        export JAVA_HOME="$java17"
+    fi
+    ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+# Verify a signed release APK against android/release-cert.sha256
+verify apk="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+    target="{{apk}}"
+    if [[ -z "$target" ]]; then
+        target="build/release/Echo-${version}.apk"
+    fi
+    ./tools/check-apk --release {{remote_option}} {{turn_option}} "$target"
+
+# Install the signed release APK onto a connected device via ADB
+install-release apk="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+    target="{{apk}}"
+    if [[ -z "$target" ]]; then
+        target="build/release/Echo-${version}.apk"
+    fi
+    adb install -r "$target"

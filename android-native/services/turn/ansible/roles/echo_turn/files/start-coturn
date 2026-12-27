@@ -1,0 +1,14 @@
+#!/bin/sh
+# Managed by Ansible. Joins the public config with the secret in a private runtime directory.
+set -eu
+umask 077
+# coturn accepts an empty secret, and then anyone could sign credentials. Never start with one.
+secret=$(cat "$CREDENTIALS_DIRECTORY/secret")
+if [ "${#secret}" -lt 64 ]; then
+    echo "TURN secret is missing or too short" >&2
+    exit 1
+fi
+config="$RUNTIME_DIRECTORY/turnserver.conf"
+cat /etc/echo-turn/turnserver.conf > "$config"
+printf 'static-auth-secret=%s\n' "$secret" >> "$config"
+exec /opt/coturn/bin/turnserver -c "$config" --pidfile "$RUNTIME_DIRECTORY/turnserver.pid"

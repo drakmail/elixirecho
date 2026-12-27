@@ -1,0 +1,45 @@
+# Managed by Ansible. The secret is appended at start and never stored here.
+listening-ip={{ turn_ip }}
+relay-ip={{ turn_ip }}
+listening-port={{ turn_port }}
+min-port={{ turn_relay_min }}
+max-port={{ turn_relay_max }}
+realm={{ turn_host }}
+use-auth-secret
+
+# nginx terminates TLS for turns: on port 443 and connects here over TCP, so coturn needs no
+# private key. Its own tcp-proxy-port would replace the TCP listener on {{ turn_port }}, not add one.
+no-tls
+no-tcp-relay
+no-multicast-peers
+no-software-attribute
+unauthorized-ratelimit
+unauthorized-ratelimit-rps=5
+
+user-quota={{ credential_allocations }}
+total-quota={{ total_allocations }}
+max-bps={{ session_bytes_per_second }}
+max-allocate-lifetime=3600
+
+# Both sides of a call may relay through this server. The relay address is IPv4, so an IPv6
+# peer is impossible; an IPv6 catch-all range here would also match every IPv4 peer.
+allowed-peer-ip={{ turn_ip }}
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.0.2.0-192.0.2.255
+denied-peer-ip=192.88.99.0-192.88.99.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+
+# Client addresses must not reach the journal.
+log-file=stdout
+simple-log
+log-min-level=error

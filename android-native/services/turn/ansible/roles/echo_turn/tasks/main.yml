@@ -1,0 +1,63 @@
+- name: Check the host variables
+  ansible.builtin.assert:
+    that:
+      - turn_ip in ansible_facts.all_ipv4_addresses
+      - turn_relay_min > 60999
+      - turns_host != turn_host
+      - turn_cache < turn_lifetime
+      - ansible_facts.distribution_version is version('26.04', '>=')
+    quiet: true
+
+- name: Install packages
+  ansible.builtin.apt:
+    name:
+      - certbot
+      - gcc
+      - libc6-dev
+      - libevent-dev
+      - libnginx-mod-stream
+      - libssl-dev
+      - libsystemd-dev
+      - make
+      - nftables
+      - nginx-light
+      - openssl
+      - pkg-config
+      - python3
+      - unattended-upgrades
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the coturn user
+  ansible.builtin.user:
+    name: turnserver
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Set up SSH
+  ansible.builtin.import_tasks: ssh.yml
+
+- name: Set up the firewall
+  ansible.builtin.import_tasks: firewall.yml
+
+- name: Build coturn
+  ansible.builtin.import_tasks: coturn.yml
+
+- name: Set up the services
+  ansible.builtin.import_tasks: services.yml
+
+# A missing DNS record stops the next step; everything before it must already be in effect.
+- name: Restart what changed so far
+  ansible.builtin.meta: flush_handlers
+
+- name: Set up HTTPS
+  ansible.builtin.import_tasks: https.yml
+
+- name: Restart what changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that everything answers
+  ansible.builtin.import_tasks: check.yml

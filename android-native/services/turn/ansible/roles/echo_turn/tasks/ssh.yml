@@ -1,0 +1,12 @@
+- name: Allow only key logins
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-echo-turn.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload SSH
+
+- name: Check the whole SSH configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false

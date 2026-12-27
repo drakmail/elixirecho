@@ -1,0 +1,17 @@
+<resources>
+    <string name="title">Echo Push Lab</string>
+    <string name="message">Текст уведомления</string>
+    <string name="hello">Привет из curl 👋</string>
+    <string name="editable">Менять текст в терминале (uv)</string>
+    <string name="connect">Подключить FCM</string>
+    <string name="copy">Скопировать curl</string>
+    <string name="save">Сохранить команду в файл</string>
+    <string name="retry">Обновить подписку</string>
+    <string name="waiting">Подключение…</string>
+    <string name="permission">Разрешить уведомления</string>
+    <string name="intro">Разрешите уведомления. Приложение зарегистрирует этот телефон в FCM через сервисы Google Play.</string>
+    <string name="privacy">Текст шифруется до отправки. Google видит IP и время доставки. В этом тесте нет Tor, ntfy и отдельного сервера Echo.</string>
+    <string name="desktop">Вставьте команду в Bash или Zsh на компьютере с uv и curl. Придёт тестовое сообщение. Затем вводите echo_push \'Ваш текст\'.</string>
+    <string name="standard">Введите текст, скопируйте команду и запустите её в терминале на компьютере. Нужны curl и base64.</string>
+    <string name="secret">Команда действует 1 час. Храните её в секрете. Любой, у кого она есть, сможет повторить отправку.</string>
+</resources>

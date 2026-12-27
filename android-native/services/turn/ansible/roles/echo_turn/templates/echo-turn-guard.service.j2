@@ -1,0 +1,14 @@
+# Managed by Ansible.
+[Unit]
+Description=Echo TURN monthly traffic budget
+
+[Service]
+Type=oneshot
+StateDirectory=echo-turn-guard
+StateDirectoryMode=0755
+Environment=INTERFACE={{ turn_interface }} BUDGET_BYTES={{ month_budget_bytes }}
+ExecStart=/usr/bin/python3 -I /usr/local/lib/echo-turn/guard.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=no

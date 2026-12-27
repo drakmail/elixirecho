@@ -1,0 +1,37 @@
+# Required per host: turn_ip (public IPv4) and two DNS names pointing to it: turn_host for issuing
+# credentials and TURN, turns_host for TURN over TLS. They share port 443, so they must differ.
+
+# Ubuntu 26.04 ships coturn 4.6.1 without the 2026 security fixes, so a pinned release is built.
+coturn_version: 4.19.2
+coturn_sha256: 2c80e4dffd0eb410951ba469f5cf8bd9b4a0658afc72d816f5c519c0c988d75c
+
+turn_interface: eth0
+turn_port: 3478
+# Above the kernel's ephemeral range (32768-60999), so nothing else uses these ports.
+turn_relay_min: 61000
+turn_relay_max: 65535
+
+# Credentials
+turn_lifetime: 21600 # seconds a credential works, the longest relayed call
+turn_cache: 600 # seconds a client may reuse one answer for new calls
+
+# Issuing credentials, per IPv4 address
+issue_rate: 20r/m
+issue_burst: 20
+issue_rate_total: 20r/s
+
+# Relayed traffic. A 640x480 call sends about 1.7 Mbit/s each way.
+ip_daily_mbytes: 10000 # per IP, both directions, 24 h from its first packet
+ip_rate_mbytes: 3 # per IP and second, both directions
+ip_tcp_connections: 40
+session_bytes_per_second: 375000 # per allocation and direction
+credential_allocations: 40
+total_allocations: 1000
+# TURN over TLS takes two nginx connections of 768 per worker; HTTPS needs the rest.
+turns_connections: 300
+
+# Outgoing traffic of the whole server per month. Hetzner includes 20 TB.
+month_budget_bytes: 18000000000000
+
+# "letsencrypt", or "selfsigned" for a local test machine
+turn_certificate: letsencrypt

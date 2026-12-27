@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Use a disposable AVD. Never select a physical phone implicitly.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [[ ! ${ANDROID_SERIAL:-} =~ ^emulator-[0-9]+$ ]]; then
+    echo 'Set ANDROID_SERIAL to the serial of the test AVD, for example emulator-5554' >&2
+    exit 2
+fi
+adb_test() { adb -P "${ANDROID_ADB_SERVER_PORT:-5037}" -s "$ANDROID_SERIAL" "$@"; }
+test "$(adb_test shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+package=cloud.aiomi.echo.dev
+namespace=org.echolinux.android
+runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
+mkdir -p build/android-tests
+work=$(mktemp -d build/android-tests/run.XXXXXXXX)
+port=
+pid=
+cleanup() {
+    if [[ "$port" ]]; then adb_test reverse --remove "tcp:$port" >/dev/null 2>&1 || true; fi
+    if [[ "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+instrument() {
+    local classes="$1"
+    shift
+    adb_test shell am instrument -w -r "$@" -e class "$classes" "$runner" > "$work/client.log"
+    if ! grep -E '^OK \([1-9][0-9]* tests?\)' "$work/client.log"; then
+        grep -E '(stack=|^Tests run:|shortMsg=|INSTRUMENTATION_FAILED|^.*\.kt:[0-9]+\))' "$work/client.log" | cut -c1-160 >&2 || true
+        echo "Test failed. See $work/client.log" >&2
+        exit 1
+    fi
+}
+start_local() {
+    port="$1"
+    shift
+    adb_test reverse "tcp:$port" "tcp:$port" >/dev/null
+    "$@" >"$work/server.log" 2>&1 &
+    pid=$!
+    for attempt in {1..100}; do
+        if grep -q '^Ready on loopback' "$work/server.log"; then return; fi
+        if ! kill -0 "$pid" 2>/dev/null; then break; fi
+        sleep 0.1
+    done
+    echo "No local server. See $work/server.log" >&2
+    exit 1
+}
+# The real push servers, with a test in the place of the operator and of the relay.
+servers=(
+    env -C android/services/push ECHO_PUSH_CHAIN="$PWD/build/android-host/peer"
+    "$PWD/$work/servers" -test.run
+)
+build_servers() {
+    go -C android/services/push test -c -o "$PWD/$work/servers" .
+}
+finish_local() {
+    wait "$pid"
+    pid=
+    grep -E '^(Call |EchoLinux|Google|Two distinct|Generic Android|FCM HTTP)' "$work/server.log"
+}
+case "${1:-local}" in
+  install)
+    abi=()
+    if [[ -n "${TEST_ABI:-}" ]]; then abi=(--abi "$TEST_ABI"); fi
+    adb_test install -r "${abi[@]}" android/app/build/outputs/apk/debug/app-debug.apk
+    adb_test install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    ;;
+  local)
+    instrument "$namespace.AndroidCoreTest,$namespace.StoreTest,$namespace.MediaTest,$namespace.CallsTest,$namespace.RtcEngineTest,$namespace.ScreensTest,$namespace.LeaveTest,$namespace.LocationTrackerTest"
+    ;;
+  tor)
+    instrument "$namespace.LiveTorTest" -e liveTor 1
+    ;;
+  onion)
+    instrument "$namespace.LiveOnionTest" -e liveOnion 1
+    ;;
+  rtc)
+    start_local 18127 build/android-host/rtc-test
+    instrument "$namespace.DesktopCallsTest" -e desktopRtc 1
+    finish_local
+    ;;
+  push)
+    adb_test shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+    build_servers
+    start_local 18125 "${servers[@]}" '^TestAndroidChain$'
+    instrument "$namespace.PushChainTest" -e pushChain 1
+    finish_local
+    ;;
+  doze)
+    build_servers
+    "${servers[@]}" '^TestAndroidDoze$'
+    ;;
+  push-doze)
+    build_servers
+    "${servers[@]}" '^TestAndroidPushDoze$'
+    ;;
+  smoke)
+    python3 android/tools/smoke-test "$ANDROID_SERIAL" "${@:2}"
+    ;;
+  *)
+    echo "Usage: $0 install|local|tor|onion|rtc|push|doze|push-doze" >&2
+    echo "       $0 smoke emulator-NNNN path/to/minified.apk" >&2
+    exit 2
+    ;;
+esac

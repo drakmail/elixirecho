@@ -1,0 +1,14 @@
+# Leaves out the names in turn_certificates_missing: nginx does not start without a certificate.
+- name: Install the nginx configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}.j2"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: nginx.conf, dest: /etc/nginx/conf.d/echo-turn.conf }
+    - { src: nginx-stream.conf, dest: /etc/nginx/modules-enabled/90-echo-turn.conf }
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Reload nginx

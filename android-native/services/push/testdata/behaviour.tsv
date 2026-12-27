@@ -1,0 +1,69 @@
+# The first version of the servers was in Python. This is every test that it had, the test in Go that took its place and what both prove.
+# python	package	go	behaviour
+test_push.test_private_keys_never_in_catalog	.	TestPrivateKeysNeverInCatalog	Private files have the mode 0600, are never replaced, and only four public fields go to the catalog
+test_push.test_signed_labels_history_replay_and_expiry	internal/watcher	TestSignedLabelsHistoryReplayAndExpiry	Only a signed, live, fresh and new event of a wanted chat makes a signal; an expired subscription disappears
+test_push.test_fresh_events_use_one_existing_subscription	internal/watcher	TestFreshEventsUseOneExistingSubscription	Two copies of an event make one signal, over a real WebSocket, also after a new connection
+test_push.test_only_owner_can_rotate_and_drop	internal/watcher	TestOnlyOwnerCanRotateAndDrop	A new envelope needs its own code, old revisions change nothing, and a removed record keeps only a hash
+test_push.test_drop_first_and_invalid_commands	internal/watcher	TestDropFirstAndInvalidCommands	A removal may come first; every wrong field is rejected; envelopes are good for one purpose only
+test_push.test_registration_waits_for_the_code	internal/watcher	TestRegistrationWaitsForTheCode	Nothing is kept before the code returns; the code belongs to owner, chat, Gateway, lifetime and envelope
+test_push.test_old_requests_in_the_history_get_no_code	internal/watcher	TestOldRequestsInTheHistoryGetNoCode	Requests older than 10 minutes in the history get no code, live ones do
+test_push.test_restart_keeps_grants_and_replaces_the_first_version	internal/watcher	TestRestartKeepsGrantsAndReplacesTheFirstVersion	A restart keeps subscriptions; labels of removed ones are in neither file; tables of version 1 go away
+test_push.test_webpush_plaintext_is_constant	internal/gateway	TestWebpushPlaintextIsConstant	A signal and a code have the same size for Google
+test_push.test_coalesce_and_capacity	internal/gateway	TestCoalesceAndCapacity	One waiting signal for each phone; the places of one Watcher do not limit another
+test_push.test_expired_state_is_removed_before_refusing	internal/gateway	TestExpiredStateIsRemovedBeforeRefusing	A full Gateway looks for idle phones before it refuses, at most once a second
+test_push.test_one_phone_has_a_budget_and_late_signals_are_not_lost	internal/gateway	TestOnePhoneHasABudgetAndLateSignalsAreNotLost	30 signals in a row, then one a minute, and the last one is late but not lost
+test_push.test_confirmations_have_their_own_budget	internal/gateway	TestConfirmationsHaveTheirOwnBudget	32 codes for one phone, the rest is counted and not reported; signals have another budget
+test_push.test_gateway_waits_when_google_asks	internal/gateway	TestGatewayWaitsWhenGoogleAsks	Retry-After is respected; after five refusals in a row everybody waits
+test_push.test_few_connections_and_waiting_is_not_a_timeout	internal/gateway	TestFewConnectionsAndWaitingIsNotATimeout	At most 32 requests at once
+test_push.test_gone_suppresses_only_the_rejected_envelope	internal/gateway	TestGoneSuppressesOnlyTheRejectedEnvelope	After 404 or 410 this envelope is silent for 10 minutes, another one of the same phone is not
+test_push.test_new_address_is_confirmed_after_a_first_refusal	internal/gateway	TestNewAddressIsConfirmedAfterAFirstRefusal	A code is repeated once, 6 to 12 seconds after 410
+test_push.test_gone_cache_cannot_block_another_phone	internal/gateway	TestGoneCacheCannotBlockAnotherPhone	The list of rejected envelopes has a limit
+test_push.test_service_distinguishes_expired_and_temporary_failures	internal/gateway	TestServiceDistinguishesExpiredAndTemporaryFailures	What each status of Google means; no redirects
+test_push.test_retry_after	internal/limits	TestRetryAfter	Only seconds, from 1 to 3600, otherwise 30
+test_push.test_rate	internal/limits	TestRate	A burst, then one action in an interval
+test_push.test_reject_redirects_tokens_and_metadata	internal/gateway	TestRejectRedirectsTokensAndMetadata	Wrong bodies, foreign envelopes and addresses outside FCM get 400
+test_push.test_only_known_watchers_reach_the_gateway	internal/gateway	TestOnlyKnownWatchersReachTheGateway	401 before anything is read; each Watcher has its own limits of requests and codes
+test_push.test_disposable_lab_uses_catalog_and_never_logs_addresses	.	TestDisposableLabUsesCatalogAndNeverLogsAddresses	Both roles in one process; the output has numbers and no secrets
+test_push.test_many_chats_keep_unchanged_blocks	internal/watcher	TestManyChatsKeepUnchangedBlocks	A changed chat changes one block of 1000
+test_push.test_relay_auth_and_live_rollover	internal/watcher	TestRelayAuthAndLiveRollover	NIP-42 with a new identity; old filters work until the new ones are ready
+test_push.test_control_pagination_backfill_and_live_stays_open	internal/watcher	TestControlPaginationBackfillAndLiveStaysOpen	Older commands come in pages while the live stream stays open
+test_push.test_control_pagination_same_second_doubles_and_closed_is_graceful	internal/watcher	TestControlPaginationSameSecondDoublesAndClosedIsGraceful	A second that fills a page gets a larger page; a refused page does not end the connection
+test_push.test_short_closed_frame_returns_cleanly	internal/watcher	TestShortClosedFrameReturnsCleanly	A CLOSED without a reason ends the connection quietly
+test_push.test_catalog_rejects_same_operator_case_and_duplicate_ids	.	TestCatalogRejectsSameOperatorCaseAndDuplicateIDs	A catalog needs two operators and different identifiers
+test_push.test_operator_name_follows_the_rules_of_the_client	.	TestOperatorNameFollowsTheRulesOfTheClient	The names that Echo accepts and rejects
+test_push.test_catalog_rejects_operator_names_that_the_client_rejects	.	TestCatalogRejectsOperatorNamesThatTheClientRejects	The same for a catalog; it prints nothing after a mistake
+test_push.test_expired_lease_cleanup_frees_capacity_on_demand	internal/watcher	TestExpiredLeaseCleanupFreesCapacityOnDemand	Expired subscriptions leave before a new one is refused
+test_push.test_notes_about_removed_subscriptions_take_places	internal/watcher	TestNotesAboutRemovedSubscriptionsTakePlaces	Notes about unknown owners count as subscriptions
+test_push.test_control_pagination_survives_invalid_control_events	internal/watcher	TestControlPaginationSurvivesInvalidControlEvents	Wrong commands neither stop the pages nor hide the good ones
+test_push.test_rejected_control_events_are_remembered_after_signature_check	internal/watcher	TestRejectedControlEventsAreRememberedAfterSignatureCheck	A forged copy cannot hide an event; a wrong command is opened only once
+test_push.test_topic_batch_closed_keeps_websocket_and_other_batches_alive	internal/watcher	TestTopicBatchClosedKeepsWebsocketAndOtherBatchesAlive	A refused block does not touch the others, and the block it replaces comes back
+test_push.test_limits_of_labels_and_groups	internal/watcher	TestLimitsOfLabelsAndGroups	Limits of chats, of secrets in a chat and of phones with one secret; a member keeps the place
+test_push.test_marks_are_hidden_and_belong_to_one_chat	internal/watcher	TestMarksAreHiddenAndBelongToOneChat	The mark of members, with the values of WakeTest.kt
+test_push.test_only_messages_wake	internal/watcher	TestOnlyMessagesWake	Handshakes and unknown content make no signal
+test_push.test_marked_and_unmarked_lanes	internal/watcher	TestMarkedAndUnmarkedLanes	Budgets of strangers and members; a key of a member works once
+test_push.test_receipts_of_members_do_not_wake	internal/watcher	TestReceiptsOfMembersDoNotWake	The quiet mark, with the values of WakeTest.kt
+test_push.test_phone_chooses_a_slower_pace_for_a_chat_with_junk	internal/watcher	TestPhoneChoosesASlowerPaceForAChatWithJunk	Three paces for events without a mark
+test_push.test_budget_of_a_chat_that_nobody_opens	internal/watcher	TestBudgetOfAChatThatNobodyOpens	The budget over days
+test_push.test_owner_limits	internal/watcher	TestOwnerLimits	Ten changes, then one in ten minutes; three codes for an active subscription
+test_push.test_daily_checks_of_the_phone	internal/watcher	TestDailyChecksOfThePhone	60 days of early renewals, also with lost answers, never interrupt a subscription
+test_push.test_failed_signals_are_repeated	internal/watcher	TestFailedSignalsAreRepeated	A signal is tried three times and waits as long as the Gateway asks
+test_push.test_operator_files_for_tor	.	TestOperatorFilesForTor	Access files, lines for Tor and addresses of a Gateway
+test_abuse.test_junk_in_a_public_chat_cannot_drain_or_silence_a_phone	internal/watcher	TestJunkInAPublicChatCannotDrainOrSilenceAPhone	Six hours of junk; a message of a member still comes within 12 seconds
+test_abuse.test_a_talk_of_a_group_is_heard_in_time	internal/watcher	TestATalkOfAGroupIsHeardInTime	The longest and the usual wait in five kinds of talks
+test_abuse.test_many_chats_share_the_budget_of_one_phone	internal/watcher	TestManyChatsShareTheBudgetOfOnePhone	20 noisy chats, one phone
+test_abuse.test_strangers_with_real_phones_cannot_take_the_places_of_members	internal/watcher	TestStrangersWithRealPhonesCannotTakeThePlacesOfMembers	Strangers fill only their own groups
+test_abuse.test_fake_registrations_leave_no_trace_and_cannot_starve_a_phone	internal/watcher	TestFakeRegistrationsLeaveNoTraceAndCannotStarveAPhone	Ten fake requests a second leave no record and do not stop a new phone
+test_abuse.test_renewals_do_not_wait_behind_new_requests	internal/watcher	TestRenewalsDoNotWaitBehindNewRequests	Renewals have their own line
+test_abuse.test_lottery_is_fair_to_everyone	internal/watcher	TestLotteryIsFairToEveryone	Under a flood every request has the same chance
+test_abuse.test_a_broken_gateway_does_not_hold_the_others	internal/watcher	TestABrokenGatewayDoesNotHoldTheOthers	In Go this also covers signals: each Gateway has its own workers
+test_catalog.test_key_is_encrypted_and_never_replaced	.	TestAKeyIsNeverReplacedOrShown	A key of the owner is encrypted, neither the key nor the password is shown, and one of its two files is enough to refuse
+test_catalog.test_key_needs_a_name_for_gitignore_and_a_good_password	.	TestAPasswordComesOnlyFromATerminal	The name of the file is one that git ignores; short and different passwords are refused and leave no file
+test_catalog.test_password_is_never_read_from_a_pipe	.	TestAPasswordComesOnlyFromATerminal	Without a terminal nothing is read
+test_catalog.test_sign_and_verify	.	TestTheOwnerSignsBothLists	Signing and checking with a key file, two public keys or the file of the app; a file is never replaced
+test_catalog.test_only_a_correct_list_is_signed	internal/owner	TestNoListGetsEmptyByMistake	An empty list needs an option; TestGoldenCatalogs and TestAListWithOneMistakeIsRefused have the wrong servers
+test_catalog.test_every_change_breaks_the_signature	internal/lists	TestAChangedFileIsRefused	Every byte of a signed list counts
+test_catalog.test_signed_list_has_one_spelling	internal/lists	TestPhonesAcceptOneSpelling	Another spelling of the same list is refused, also with a good signature
+test_catalog.test_samples_for_the_app_are_up_to_date	internal/lists	TestTheSamplesOfTheAppKeepTheirBytes	The files that the tests of the app open are signed again byte for byte
+test_catalog.test_release_needs_two_keys_and_two_addresses	.	TestAReleaseNeedsTwoKeysAndTwoAddresses	What check-push-remote refuses before a release
+test_catalog.test_release_without_the_list_needs_an_option	.	TestAReleaseWithoutTheListNeedsAnOption	A release without keys is never made by mistake
+test_catalog.test_release_refuses_the_keys_of_the_tests	.	TestNobodyTrustsTheKeysOfTheTests	Neither a release nor a server accepts the keys that everybody can calculate

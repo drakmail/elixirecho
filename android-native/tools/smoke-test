@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Drive two emulators through a finished APK, the way a person would.
+
+The other instrumented tests need the debug build. This one uses only adb and the screen, so it
+works with the minified staging and release APKs, where R8 could have removed or renamed too much.
+It replaces the app and its data on both emulators. Texts and calls of two invented people go
+through the public relays, STUN, TURN and Google, so all of them see the address of this computer.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[2]
+REMOTE = ROOT / "android/app/src/main/res/raw/push_remote.json"
+ACTIVITY = "org.echolinux.android.MainActivity"
+CLOCK = re.compile(r"\d+:\d\d")
+BROKEN = re.compile(
+    r"FATAL EXCEPTION|Fatal signal|JNI DETECTED ERROR|No implementation found|ANR in"
+    r"|(ClassNotFound|NoSuchMethod|NoSuchField|ClassCast|ExceptionInInitializer)\w*"
+    r"|(NoClassDefFound|UnsatisfiedLink|AbstractMethod|IncompatibleClassChange|Verify)Error"
+)
+
+
+def texts():
+    file = ROOT / "android/app/src/main/res/values/strings.xml"
+    return {
+        e.get("name"): e.text.replace("\\'", "'").replace("\\n", "\n")
+        for e in ElementTree.parse(file).getroot().iter("string")
+    }
+
+
+T = texts()
+
+
+class Failure(Exception):
+    pass
+
+
+class Phone:
+    def __init__(self, serial, name):
+        if not re.fullmatch(r"emulator-\d+", serial):
+            sys.exit(f"{serial} is not an emulator")
+        self.serial = serial
+        self.name = name
+        self.package = ""
+        if self.shell("getprop ro.kernel.qemu").strip() != "1":
+            sys.exit(f"{serial} is not an emulator")
+
+    def adb(self, *args, check=True):
+        result = subprocess.run(
+            ["adb", "-s", self.serial, *args], capture_output=True, text=True, timeout=180
+        )
+        if check and result.returncode:
+            raise Failure(f"adb {args[0]}: {result.stderr.strip() or result.stdout.strip()}")
+        return result.stdout
+
+    def shell(self, command, check=True):
+        return self.adb("shell", command, check=check)
+
+    # What is on the screen
+
+    def nodes(self):
+        """The accessibility tree also works for windows that forbid screenshots."""
+        for _ in range(12):
+            out = self.adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+            if "</hierarchy>" in out:
+                xml = out[out.index("<") : out.index("</hierarchy>") + len("</hierarchy>")]
+                return [dict(n.attrib) for n in ElementTree.fromstring(xml).iter("node")]
+            time.sleep(0.5)  # something moves on the screen
+        raise Failure(f"{self.name}: cannot read the screen")
+
+    def find(self, wanted, nodes=None):
+        for node in self.nodes() if nodes is None else nodes:
+            values = (node["text"], node["content-desc"])
+            if any(wanted(v) if callable(wanted) else v == wanted for v in values):
+                return node
+        return None
+
+    def wait(self, wanted, seconds=30, what=""):
+        end = time.monotonic() + seconds
+        while True:
+            node = self.find(wanted)
+            if node:
+                return node
+            if time.monotonic() > end:
+                shown = [n["text"] or n["content-desc"] for n in self.nodes()]
+                raise Failure(
+                    f"{self.name}: no {what or wanted!r} after {seconds} s. "
+                    f"On the screen: {[s for s in shown if s]}"
+                )
+            time.sleep(0.5)
+
+    def press(self, node):
+        left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+        self.shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+
+    def reach(self, wanted, seconds=30):
+        """Waits for it and scrolls the page if necessary."""
+        end = time.monotonic() + seconds
+        down = True
+        while True:
+            nodes = self.nodes()
+            node = self.find(wanted, nodes)
+            if node and node["enabled"] == "true":
+                return node
+            if time.monotonic() > end:
+                self.wait(wanted, 0)
+                raise Failure(f"{self.name}: {wanted!r} is disabled")
+            if not node and any(n["scrollable"] == "true" for n in nodes):
+                self.shell(f"input swipe 360 {900 if down else 400} 360 {400 if down else 900} 300")
+                down = self.nodes() != nodes and down or not down
+            time.sleep(0.5)
+
+    def tap(self, wanted, seconds=30):
+        self.press(self.reach(wanted, seconds))
+
+    def field(self):
+        found = [n for n in self.nodes() if n["class"] == "android.widget.EditText"]
+        if not found:
+            raise Failure(f"{self.name}: no text field")
+        return found[-1]
+
+    def type(self, text):
+        self.press(self.field())
+        time.sleep(0.5)
+        for start in range(0, len(text), 200):
+            part = text[start : start + 200].replace(" ", "%s")
+            self.shell(f"input text {shlex.quote(part)}")
+        for _ in range(20):
+            if text in self.field()["text"]:
+                return
+            time.sleep(0.5)
+        raise Failure(f"{self.name}: the field contains {self.field()['text']!r}")
+
+    def key(self, name):
+        self.shell(f"input keyevent {name}")
+
+    # The app
+
+    def install(self, apk, package):
+        self.package = package
+        self.adb("install", "-r", str(apk))
+        for permission in ("RECORD_AUDIO", "CAMERA", "POST_NOTIFICATIONS"):
+            self.shell(f"pm grant {package} android.permission.{permission}")
+
+    def prepare(self, package):
+        self.adb("uninstall", package, check=False)
+        for name in ("window_animation", "transition_animation", "animator_duration"):
+            self.shell(f"settings put global {name}_scale 0")
+        self.shell("settings put secure show_ime_with_hard_keyboard 0")
+        self.shell("svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        self.adb("logcat", "-c", check=False)
+
+    def open(self, link=""):
+        view = f"-a android.intent.action.VIEW -d {shlex.quote(link)}" if link else ""
+        self.shell(f"am start -W {view} -n {self.package}/{ACTIVITY}")
+
+    def running(self):
+        return bool(self.shell(f"pidof {self.package}", check=False).strip())
+
+    def problems(self):
+        uid = re.search(r"uid:(\d+)", self.shell(f"cmd package list packages -U {self.package}"))
+        log = self.shell(f"logcat -d --uid={uid[1]}")
+        return [line for line in log.splitlines() if BROKEN.search(line)]
+
+    def notified(self):
+        listed = self.shell("cmd notification list", check=False)
+        return any(f"|{self.package}|" in line for line in listed.splitlines())
+
+    def talking(self, least, seconds):
+        """Waits until the clock of a call shows this many seconds. Messages have a time too."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            nodes = self.nodes()
+            clock = self.find(CLOCK.fullmatch, nodes)
+            if clock and self.find(T["call_hangup"], nodes):
+                minutes, passed = map(int, clock["text"].split(":"))
+                if minutes * 60 + passed >= least:
+                    return
+            time.sleep(0.5)
+        raise Failure(f"{self.name}: the call is not connected for {least} s")
+
+    def pictures(self):
+        """The threads that have drawn video. WebRTC writes this down every 4 seconds."""
+        log = self.shell("logcat -d -s org.webrtc.Logging")
+        drawn = r"^\S+ \S+ +(\d+ +\d+) .*EglRenderer: .*Rendered: [1-9]"
+        return set(re.findall(drawn, log, re.M))
+
+    # Things that people do in Echo
+
+    def connect(self, tor=False):
+        """The first screen. After a restart it must remember the name and the mode."""
+        self.open()
+        back = T["welcome_back"].replace("%1$s", self.name)
+        self.wait(lambda s: s in (T["welcome_name_title"], back))
+        if self.find(T["welcome_name_title"]):
+            self.type(self.name)
+            self.tap(T["mode_tor" if tor else "mode_direct"])
+        self.tap(T["connect_via_tor" if tor else "connect_directly"])
+        self.wait(T["tab_chats"])
+
+    def home(self):
+        for _ in range(6):
+            if self.find(T["tab_chats"]):
+                return
+            self.tap(T["back"])
+        raise Failure(f"{self.name}: cannot leave the page")
+
+    def chat(self, title):
+        self.home()
+        self.tap(title)
+        self.wait(T["chat_details"])
+
+    def invite(self, title):
+        """Creates a chat. The link goes through the clipboard into a field, where we can read it."""
+        self.home()
+        self.tap(T["create_chat"])
+        self.type(title)
+        self.tap(T["create_invitation"])
+        self.wait(T["qr_code"])
+        self.tap(T["copy_link"])
+        self.home()
+        self.tap(T["create_chat"])
+        self.tap(T["open_invitation"])
+        self.press(self.field())
+        self.key("KEYCODE_PASTE")
+        link = self.wait(lambda s: s.startswith("https://"), 10, "link")["text"]
+        self.home()
+        return link
+
+    def join(self, link):
+        self.home()
+        self.open(link)
+        self.tap(T["accept_invitation"])
+        self.wait(T["chat_details"])
+
+    def code(self):
+        self.tap(T["chat_details"])
+        code = self.wait(lambda s: re.fullmatch(r"[\d\s]{20,}", s), 90, "safety code")["text"]
+        if not self.find(T["safety_code_verified"]):
+            self.tap(T["codes_match"])
+            self.reach(T["safety_code_verified"])
+        self.tap(T["back"])
+        return code
+
+    def verified(self):
+        self.tap(T["chat_details"])
+        self.reach(T["safety_code_verified"])
+        self.tap(T["back"])
+
+    def send(self, text):
+        self.type(text)
+        self.tap(T["send"])
+
+    def switch(self, tor):
+        self.home()
+        self.tap(T["settings"])
+        self.tap(T["mode_tor" if tor else "mode_direct"])
+        self.tap(T["apply"])
+        self.tap(T["connect_via_tor" if tor else "connect_directly"])
+
+    def notifications(self):
+        self.home()
+        self.tap(T["settings"])
+        self.tap(T["notifications"])
+        self.reach(T["push_catalog_label"])
+
+
+def step(text):
+    print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
+
+
+def talk(one, two, first, second):
+    """Both have this chat open."""
+    one.send(first)
+    two.wait(first, 90)
+    two.send(second)
+    one.wait(second, 90)
+
+
+def meet(one, two, tor):
+    link = one.invite(two.name)
+    two.join(link)
+    one.chat(lambda s: s == two.name)
+    codes = one.code(), two.code()
+    if codes[0] != codes[1]:
+        raise Failure(f"Different safety codes {codes}")
+    step(f"Chat {'through Tor' if tor else 'without Tor'}, the safety codes are the same")
+
+
+def call(caller, other, video):
+    phones = (caller, other)
+    for phone in phones:
+        phone.adb("logcat", "-G", "16M")
+    before = [phone.pictures() for phone in phones]
+    caller.tap(T["video_call" if video else "audio_call"])
+    caller.tap(T["call_dial_directly"])
+    other.wait(T["call_incoming"], 60)
+    other.tap(T["call_answer_directly"])
+    for phone in phones:
+        phone.talking(1, 45)
+    for phone in phones:
+        phone.talking(10, 20)
+    if video:
+        # A picture from the own camera and one from the other side
+        for phone, old in zip(phones, before):
+            if len(phone.pictures() - old) < 2:
+                raise Failure(f"{phone.name}: no video from the other side")
+    caller.tap(T["call_hangup"])
+    for phone in phones:
+        phone.wait(T["chat_details"], 30)
+    step(f"{'Video' if video else 'Audio'} call connected")
+
+
+def restart(phone, title, *messages, tor=False):
+    phone.shell(f"am force-stop {phone.package}")
+    phone.connect(tor)
+    phone.chat(title)
+    for text in messages:
+        phone.wait(text)
+    phone.verified()
+
+
+@contextlib.contextmanager
+def push_lab():
+    """The disposable Watcher and Gateway. Its catalog is a file in a temporary folder."""
+    program = ROOT / "build/echo-push"
+    build = ["go", "-C", str(ROOT / "android/services/push"), "build", "-o", str(program), "."]
+    subprocess.run(build, check=True)
+    with tempfile.TemporaryFile("w+") as log:
+        lab = subprocess.Popen(
+            [str(program), "lab", "--contact", "mailto:echo-test@example.com"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+
+        def output():
+            log.seek(0)
+            return log.read()
+
+        try:
+            for _ in range(100):
+                found = re.search(r"— (.*catalog\.json)$", output(), re.M)
+                if found:
+                    break
+                if lab.poll() is not None:
+                    raise Failure(f"The lab does not start: {output()}")
+                time.sleep(0.2)
+            yield Path(found[1]).read_text(), output
+        finally:
+            lab.terminate()
+            lab.wait()
+
+
+def push(phone, other):
+    """`other` writes to `phone`, whose app is not running."""
+    with push_lab() as (catalog, output):
+        phone.notifications()
+        if not json.loads(REMOTE.read_text())["addresses"]:
+            phone.reach(T["push_no_bundled_note"])
+            phone.reach(T["push_operators_note"])
+            step("The notifications screen works without a list of servers")
+        phone.reach(T["push_catalog_label"])
+        phone.type(catalog)
+        phone.tap(T["push_enable_google"])
+        phone.wait(T["push_status_connected"], 180)
+        step(f"{phone.name} is registered with Google and has confirmed the subscription")
+        phone.home()
+        phone.key("KEYCODE_HOME")
+        end = time.monotonic() + 90
+        while phone.running() and time.monotonic() < end:
+            time.sleep(5)
+            phone.shell(f"am kill {phone.package}")
+        if phone.running():
+            raise Failure(f"{phone.name}: the app does not stop in the background")
+        phone.shell("cmd notification cancel_all", check=False)
+        if phone.notified():
+            raise Failure(f"{phone.name}: an old notification")
+        other.chat(phone.name)
+        text = "Written while the app was closed"
+        other.send(text)
+        end = time.monotonic() + 90
+        while not phone.notified():
+            if time.monotonic() > end:
+                raise Failure(f"{phone.name}: no notification. {output().splitlines()[-1]}")
+            time.sleep(1)
+        step(f"{phone.name} got a notification without a running app")
+        phone.connect()
+        phone.chat(other.name)
+        phone.wait(text, 90)
+        phone.notifications()
+        phone.tap(T["push_disable"])
+        phone.reach(T["push_enable_google"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("serials", nargs=2, metavar="emulator-NNNN")
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--package", default="cloud.aiomi.echo.staging")
+    parser.add_argument("--previous", type=Path, help="install this APK first, then update it")
+    args = parser.parse_args()
+    anna, boris = phones = [Phone(s, n) for s, n in zip(args.serials, ("Anna", "Boris"))]
+    try:
+        for phone in phones:
+            phone.prepare(args.package)
+            phone.install(args.previous or args.apk, args.package)
+            phone.connect()
+        step("Both have a profile")
+        meet(anna, boris, tor=False)
+        talk(anna, boris, "Hello Boris", "Hello Anna")
+        step("Messages in both directions")
+        if args.previous:
+            for phone in phones:
+                phone.install(args.apk, args.package)
+            step(f"Updated {args.previous.name} to {args.apk.name}")
+        restart(anna, "Boris", "Hello Boris", "Hello Anna")
+        restart(boris, "Anna", "Hello Boris", "Hello Anna")
+        talk(boris, anna, "Still here", "Me too")
+        step("Name, mode, chat and the checked safety code survive a restart")
+        call(anna, boris, video=False)
+        call(boris, anna, video=True)
+        push(boris, anna)
+        for phone in phones:
+            phone.switch(tor=True)
+        for phone in phones:
+            phone.home()
+            phone.wait(T["status_tor_ready"], 180)
+        meet(boris, anna, tor=True)
+        talk(anna, boris, "Hello through Tor", "Heard through Tor")
+        step("Messages through Tor")
+    except Failure as e:
+        step(f"FAILED: {e}")
+        failed = True
+    else:
+        failed = False
+    for phone in phones:
+        for line in phone.problems():
+            failed = True
+            print(f"{phone.name}: {line}")
+    if failed:
+        sys.exit(1)
+    step("OK. No errors in the log of the app")
+
+
+if __name__ == "__main__":
+    main()

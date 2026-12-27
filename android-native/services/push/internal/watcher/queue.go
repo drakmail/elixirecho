@@ -132,8 +132,30 @@ type outbox struct {
 	heap    plan
 	ready   turns
 	paused  time.Duration
-	probing int // confirmations on their way
+	probing int           // confirmations on their way
+	sending int           // signals on their way
+	failed  int           // requests in a row without a good answer
+	again   time.Duration // when a silent one gets the next signal
 	wake    chan struct{}
+}
+
+// After some failures in a row a Gateway gets one signal a minute until it answers. A request in vain
+// lasts long and costs memory here and in Tor, and without the network of Tor this happens with all
+// Gateways at once.
+const (
+	patience = 5
+	restTime = time.Minute
+)
+
+// rest is the time until this Gateway may get the next signal.
+func (o *outbox) rest(now time.Duration) time.Duration {
+	switch {
+	case o.failed < patience:
+		return 0
+	case o.sending > 0:
+		return time.Hour // its end wakes the worker
+	}
+	return o.again - now
 }
 
 func newOutbox(id string) *outbox {

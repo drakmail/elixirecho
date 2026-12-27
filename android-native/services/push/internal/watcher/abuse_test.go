@@ -389,6 +389,81 @@ func TestABrokenGatewayDoesNotHoldTheOthers(t *testing.T) {
 	})
 }
 
+func TestASilentGatewayGetsOneSignalAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := newWorld(t, func(o *Options) { o.Jitter = 0 })
+		w := x.watch
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		var mu sync.Mutex
+		var now, most, requests, answered int
+		silent := true
+		go func() {
+			ended <- w.Run(ctx, nil, func(context.Context, string, string, string) error {
+				mu.Lock()
+				now++
+				requests++
+				most = max(most, now)
+				waits := silent
+				mu.Unlock()
+				if waits {
+					time.Sleep(45 * time.Second)
+				} else {
+					time.Sleep(time.Second)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				now--
+				if waits {
+					return errors.New("no answer")
+				}
+				answered++
+				return nil
+			})
+		}()
+		chat, err := parseLabel(x.tag)
+		must(t, chat, err)
+		const phones = 100
+		for range phones {
+			accepts(t, w, x.request(1, fields{"owner": owner()}))
+		}
+		w.signal(chat, hash(testkit.Bytes(32)))
+		count := func(pause time.Duration) (parallel, all int) {
+			time.Sleep(pause)
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			parallel, all = most, requests
+			most, requests = 0, 0
+			return parallel, all
+		}
+		if parallel, _ := count(40 * time.Second); parallel != w.options.Signals {
+			t.Errorf("%d signals at once in the beginning", parallel)
+		}
+		count(10 * time.Second)
+		// Each request takes 45 seconds, and then comes the pause.
+		if parallel, all := count(35 * time.Minute); parallel != 1 || all != 20 {
+			t.Errorf("a silent Gateway gets %d signals, %d at once", all, parallel)
+		}
+		mu.Lock()
+		silent = false
+		mu.Unlock()
+		if parallel, _ := count(5 * time.Minute); parallel != w.options.Signals {
+			t.Errorf("%d signals at once after it is back", parallel)
+		}
+		// Whoever was not tried three times in vain gets a signal now.
+		mu.Lock()
+		if answered < phones-10 {
+			t.Errorf("%d of %d signals have arrived", answered, phones)
+		}
+		mu.Unlock()
+		cancel()
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // The next attempt after a failure waits in the queue, not in a worker.
 func TestFailedConfirmationsAreRepeatedLater(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

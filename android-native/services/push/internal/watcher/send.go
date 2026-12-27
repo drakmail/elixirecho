@@ -102,13 +102,25 @@ func (w *Watcher) sendSignals(ctx context.Context, o *outbox, forward Forward) {
 			return
 		case slots <- struct{}{}:
 		}
+		var item *signal
 		w.mu.Lock()
-		item, pause := w.nextSignal(o, w.clock())
+		now := w.clock()
+		pause := o.rest(now)
+		if pause <= 0 {
+			item, pause = w.nextSignal(o, now)
+		}
+		if item != nil {
+			o.sending++
+		}
 		w.mu.Unlock()
 		if item != nil {
 			tasks.Go(func() {
-				defer func() { <-slots }()
 				w.deliverSignal(ctx, o, item, forward)
+				w.mu.Lock()
+				o.sending--
+				w.mu.Unlock()
+				<-slots
+				notify(o.wake)
 			})
 			continue
 		}
@@ -157,16 +169,23 @@ func (w *Watcher) attempt(
 		return pause, false
 	}
 	err := forward(ctx, o.id, box, code)
-	if err == nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return 0, false
 	}
 	var busy *limits.Busy
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil {
+		o.failed = 0
+		return 0, false
+	}
 	if errors.As(err, &busy) {
-		w.mu.Lock()
+		o.failed = 0
 		o.paused = w.clock() + busy.After
-		w.mu.Unlock()
 		return busy.After, false
 	}
+	o.failed++
+	o.again = w.clock() + restTime
 	// Fail closed if Tor is unavailable. There is no other route.
 	return 10 * time.Second, true
 }

@@ -381,6 +381,8 @@ class Watcher:
             require(hmac.compare_digest(decode(cmd["code"])[6:], self.proof(owner, cmd["lease"])))
             # An active subscription can always be removed.
             require(old or CHANGES.ready(changes, clock) <= clock)
+            # Notes about subscriptions that were never seen take places like any others.
+            require(last or len(self.leases) + len(self.dropped) < self.capacity)
             # A drop may be seen first when replaying the control stream.
             # Keep only a hash and revision until all older commands expire.
             expiry = now + LEASE + 600

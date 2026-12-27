@@ -98,6 +98,15 @@ def member_key(wake, kind=LOUD):
             return start.add(step.to_bytes(32))
 
 
+def stranger(wake):
+    """A key without a mark. One of 2048 keys has one by chance."""
+    while True:
+        key = PrivateKey()
+        pub = key.public_key_xonly.format()
+        if not marked(wake, pub) and not marked(wake, pub, QUIET):
+            return key
+
+
 def due(watcher, now=None):
     """Every signal that the workers would send at this moment."""
     now = time.monotonic() if now is None else now
@@ -1085,6 +1094,21 @@ class PushTest(PushBase):
             self.assertTrue(watch.command(self.request(**fresh)))
             self.assertEqual(watch.labels(), [new_tag])
 
+    def test_notes_about_removed_subscriptions_take_places(self):
+        watch = self.make_watcher(capacity=3)
+        self.assertTrue(watch.command(self.request()))
+        others = [encode(os.urandom(32)) for _ in range(3)]
+        for owner in others[:2]:
+            self.assertTrue(watch.command(self.drop(owner=owner)))
+        # There is no end of owners that never had a subscription here.
+        with self.assertRaises(ValueError):
+            watch.command(self.drop(owner=others[2]))
+        self.assertEqual(len(watch.dropped), 2)
+        # Whoever has a place can always use it.
+        self.assertTrue(watch.command(self.drop(3, owner=others[0])))
+        self.assertTrue(watch.command(self.drop()))
+        self.assertEqual(len(watch.dropped), 3)
+
     async def test_control_pagination_survives_invalid_control_events(self):
         # Page 1 has CONTROL_PAGE events total, including invalid HPKE, invalid command,
         # and invalid signature events; older valid leases live on page 2.
@@ -1339,7 +1363,7 @@ class PushTest(PushBase):
                 return len(due(watch, clock.now))
 
             def junk():
-                watch.event(signed(self.tag), True)
+                watch.event(signed(self.tag, key=stranger(self.wake)), True)
 
             def member(key=None):
                 watch.event(signed(self.tag, key=key or member_key(self.wake)), True)
@@ -1455,7 +1479,7 @@ class PushTest(PushBase):
 
         def works():
             clock.now += 200
-            watch.signal(self.tag, os.urandom(32))
+            watch.signal(self.tag, stranger(self.wake).public_key_xonly.format())
             return due(watch, clock.now) == [(self.gid, live["box"])]
 
         with (

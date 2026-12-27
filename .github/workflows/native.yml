@@ -63,6 +63,47 @@ jobs:
       - name: Run service unit tests
         run: python3 -m unittest discover -s android/services -p 'test_*.py'
 
+  android-push:
+    name: Android push servers in Go
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android/services/push
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: android/services/push/go.mod
+          cache-dependency-path: android/services/push/go.sum
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The Go servers are also tested together with the ones in Python.
+      - name: Install Python service dependencies
+        run: python3 -m pip install -r ../requirements.txt
+
+      - name: Check formatting and common mistakes
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod verify
+          go vet ./...
+
+      - name: Run tests with the race detector
+        run: ECHO_PYTHON=python3 go test -race -timeout 20m ./...
+
+      - name: Look for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Build static programs
+        run: |
+          for arch in amd64 arm64; do
+              CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$RUNNER_TEMP/echo-push-$arch" .
+              file "$RUNNER_TEMP/echo-push-$arch" | grep 'statically linked'
+          done
+
   android:
     name: Android build and tests
     runs-on: ubuntu-latest

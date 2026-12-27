@@ -61,7 +61,11 @@ for abi in "${@:-x86_64}"; do
     upper="$(printf '%s' "$triple" | tr '[:lower:]' '[:upper:]')"
     export "CARGO_TARGET_${upper}_LINKER=${target}26-clang"
     export CARGO_TARGET_DIR="$base/cargo"
-    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path "$root/linux-native/src/tor/Cargo.toml" --release --target "$target"
+    # rustup takes the version from rust-toolchain.toml only when Cargo starts in its folder.
+    (
+        cd "$root/linux-native/src/tor"
+        cargo build --locked --features arti-client/static-sqlite -j "$jobs" --release --target "$target"
+    )
     cmake -S "$root/android-native/native" -B "$dir/native" \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-26 -DANDROID_ABI="$abi" \

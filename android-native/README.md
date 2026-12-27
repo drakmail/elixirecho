@@ -2,7 +2,7 @@
 
 **Echo Test 0.2.0** — нативный клиент на Kotlin и Jetpack Compose для 64-битных устройств с Android 8 и новее. Работает с EchoLinux. Переписка доступна без аккаунта Google, отдельного Tor-приложения и сервера уведомлений.
 
-![Выбор режима, создание чата, список бесед и переписка на эмуляторе Android 14](../docs/android-preview.png)
+![Выбор режима, создание чата, список бесед и переписка на эмуляторе Android 14](docs/android-preview.png)
 
 ## Первый разговор
 
@@ -41,7 +41,7 @@
 - **Медиа.** Файлы до 20 МиБ, просмотр фото и голосовые сообщения. Echo шифрует вложение перед отправкой на Blossom. Содержимое исходного файла, включая EXIF, доступно получателю. Сохранённая вручную копия уже вне защиты базы Echo.
 - **Tor.** Arti работает внутри процесса Echo без локального прокси и не открывает для этого портов. Имена серверов уходят в Tor без системного DNS. К двум ретрансляторам `.onion` Echo подключается только через Tor. Если они не отвечают, отправка и синхронизация их не ждут. Если Tor недоступен, Echo ждёт и не переходит на прямое подключение.
 - **Фоновая работа.** После ухода с экрана Echo заканчивает звонок и примерно через две секунды закрывает соединения чата и Arti. Если уведомления включены, он может остаться на связи дольше, чтобы отправить сообщение или подписать новые чаты. Обычно это занимает до минуты, предел — десять минут. При следующем подключении запрашивает доступную историю за 30 дней. Срок хранения зависит от ретрансляторов.
-- **[Уведомления](../docs/android-notifications.md).** Включаются один раз в настройках и действуют для всех чатов, в том числе новых. Любой чат можно отключить. Серверы Echo выбирает из [подписанного списка](services/README.md#подписанный-список), который загружает через Tor. Пока адреса списка в сборке не заданы, поэтому для проверки через Google Play нужен [каталог пары серверов или одноразовый стенд](services/README.md). Сигнал «Есть обновления» не содержит текста и названия чата. Google может видеть IP телефона и время доставки, в том числе при выборе Tor в Echo.
+- **[Уведомления](docs/android-notifications.md).** Включаются один раз в настройках и действуют для всех чатов, в том числе новых. Любой чат можно отключить. Серверы Echo выбирает из [подписанного списка](services/README.md#подписанный-список), который загружает через Tor. Пока адреса списка в сборке не заданы, поэтому для проверки через Google Play нужен [каталог пары серверов или одноразовый стенд](services/README.md). Сигнал «Есть обновления» не содержит текста и названия чата. Google может видеть IP телефона и время доставки, в том числе при выборе Tor в Echo.
 - **Звонки.** Аудио и видео через WebRTC доступны при открытом приложении. Перед началом или ответом Echo запрашивает согласие на прямое соединение. Собеседники, серверы STUN и TURN могут увидеть IP. Если прямого пути нет, звонок идёт через [TURN-сервер Echo](services/turn/README.md). Он доступен и через TLS на порту 443, если остальные порты закрыты. У него есть лимиты трафика. Фонового вызова через push нет.
 
 ## Сборка APK
@@ -53,28 +53,28 @@
 ```sh
 sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;35.0.0" "ndk;29.0.14206865"
 rustup target add aarch64-linux-android x86_64-linux-android
-./android/gradlew -p android :app:assembleStaging
-android/tools/check-apk
+./android-native/gradlew -p android-native :app:assembleStaging
+android-native/tools/check-apk
 ```
 
 Сценарии проверки и подписи APK берут Build Tools 35.0.0. Если их нет, используется самая новая стабильная версия не ниже 35, и сценарий её называет. Другой каталог задаёт `ANDROID_BUILD_TOOLS`.
 
 Сборка по умолчанию использует TURN-сервер `https://turn.aiomi.cloud/v1/turn`. Другой адрес задаёт `-PechoTurnEndpoint=https://…` или переменная `ECHO_TURN_ENDPOINT`. Пустое значение тоже означает сервер по умолчанию. Собрать APK без TURN можно только явно, со значением `none`.
 
-[Сценарий нативной сборки](tools/native) запускается из Gradle. Он проверяет SHA-256 загруженного OpenSSL 3.5.10, собирает Arti с `Cargo.lock` из [src/tor](../src/tor), MLS++, libsecp256k1 и JNI для обеих архитектур. Для зависимостей Gradle включена [проверка SHA-256](gradle/verification-metadata.xml). Требуется исходное дерево проекта с `third_party`. Если NDK установлен отдельно, задайте `ANDROID_NDK_ROOT`. Число параллельных заданий компилятора регулирует `CMAKE_BUILD_PARALLEL_LEVEL`. При первой сборке нужны сеть и место для двух комплектов нативных библиотек.
+[Сценарий нативной сборки](tools/native) запускается из Gradle. Он проверяет SHA-256 загруженного OpenSSL 3.5.10, собирает Arti с `Cargo.lock` из [linux-native/src/tor](../linux-native/src/tor), MLS++, libsecp256k1 и JNI для обеих архитектур. Для зависимостей Gradle включена [проверка SHA-256](gradle/verification-metadata.xml). Требуется исходное дерево проекта с `linux-native/third_party`. Если NDK установлен отдельно, задайте `ANDROID_NDK_ROOT`. Число параллельных заданий компилятора регулирует `CMAKE_BUILD_PARALLEL_LEVEL`. При первой сборке нужны сеть и место для двух комплектов нативных библиотек.
 
-Файл `android/app/build/outputs/apk/staging/app-staging.apk` содержит `arm64-v8a` и `x86_64`. Вариант `staging` оптимизирован R8 и подписан локальным отладочным ключом. При обновлении на устройстве [ключ должен совпадать](https://developer.android.com/studio/publish/app-signing). Не удаляйте рабочий профиль ради смены подписи.
+Файл `android-native/app/build/outputs/apk/staging/app-staging.apk` содержит `arm64-v8a` и `x86_64`. Вариант `staging` оптимизирован R8 и подписан локальным отладочным ключом. При обновлении на устройстве [ключ должен совпадать](https://developer.android.com/studio/publish/app-signing). Не удаляйте рабочий профиль ради смены подписи.
 
 ## Подпись отдельной сборки
 
 Тестовый пакет `cloud.aiomi.echo.staging` и релизный пакет `cloud.aiomi.echo` устанавливаются рядом. У каждого своя база. Автоматического переноса между ними нет. Сохраните старую установку до проверки привязки и переноса нужных чатов.
 
 ```sh
-./android/gradlew -p android :app:assembleRelease
-android/tools/sign-release /path/to/owner.jks alias /path/to/Echo.apk
+./android-native/gradlew -p android-native :app:assembleRelease
+android-native/tools/sign-release /path/to/owner.jks alias /path/to/Echo.apk
 ```
 
-Gradle создаёт неподписанный `android/app/build/outputs/apk/release/app-release-unsigned.apk`. [Сценарий подписи](tools/sign-release) использует ключ владельца вне репозитория. Пароли запрашивает `apksigner`. В изолированной среде сборки можно передать их через `ECHO_STORE_PASS` и `ECHO_KEY_PASS`. Ожидаемый SHA-256 отпечаток релизного сертификата зафиксирован в [release-cert.sha256](release-cert.sha256) (при необходимости переопределяется через `ECHO_RELEASE_CERT_SHA256`). [Проверку APK](tools/check-apk) можно повторить командой `android/tools/check-apk --release /path/to/Echo.apk`.
+Gradle создаёт неподписанный `android-native/app/build/outputs/apk/release/app-release-unsigned.apk`. [Сценарий подписи](tools/sign-release) использует ключ владельца вне репозитория. Пароли запрашивает `apksigner`. В изолированной среде сборки можно передать их через `ECHO_STORE_PASS` и `ECHO_KEY_PASS`. Ожидаемый SHA-256 отпечаток релизного сертификата зафиксирован в [release-cert.sha256](release-cert.sha256) (при необходимости переопределяется через `ECHO_RELEASE_CERT_SHA256`). [Проверку APK](tools/check-apk) можно повторить командой `android-native/tools/check-apk --release /path/to/Echo.apk`.
 
 Релиз без [двух ключей и двух адресов списка серверов](services/README.md#создать-ключи) не подписывается. Так же проверяется адрес TURN: без него многие звонки между мобильными сетями не соединятся. Намеренные исключения указываются явно, перед остальными параметрами:
 
@@ -92,14 +92,14 @@ Gradle создаёт неподписанный `android/app/build/outputs/apk/
 3. **Заполните [push_remote.json](app/src/main/res/raw/push_remote.json):** два адреса на разных хостах и два открытых ключа, первым основной. Рядом с программой серверов лежат ещё два файла с теми же ключами, [их тоже нужно заполнить](services/README.md#создать-ключи). Проверьте и закоммитьте:
 
    ```sh
-   android/tools/check-push-remote < android/app/src/main/res/raw/push_remote.json
+   android-native/tools/check-push-remote < android-native/app/src/main/res/raw/push_remote.json
    ```
 
 4. **Подпишите и опубликуйте первые списки** [по их адресам](services/README.md#подписать-и-опубликовать). Если серверов ещё нет, подпишите пустые списки с `--empty`. Затем запустите Tor и выполните `echo-push list published`. Команда скачивает файлы **через Tor**, как приложение: некоторые хосты вместо файла показывают Tor проверку браузера.
 5. **Соберите релиз.** Для каждого следующего выпуска сначала увеличьте `versionCode` и `versionName` в [build.gradle.kts](app/build.gradle.kts).
 
    ```sh
-   cd android
+   cd android-native
    just release
    ```
 
@@ -115,9 +115,9 @@ Gradle создаёт неподписанный `android/app/build/outputs/apk/
 | Сеть | [Routes](app/src/main/java/org/echolinux/android/Routes.kt), [Relays](app/src/main/java/org/echolinux/android/Relays.kt), [Blobs](app/src/main/java/org/echolinux/android/Blobs.kt) |
 | Доставка и восстановление | [Delivery](app/src/main/java/org/echolinux/android/Delivery.kt), [Membership](app/src/main/java/org/echolinux/android/Membership.kt), [History](app/src/main/java/org/echolinux/android/History.kt) |
 | Локальные данные | [Vault](app/src/main/java/org/echolinux/android/Vault.kt), [Store](app/src/main/java/org/echolinux/android/Store.kt), Room, SQLCipher и [Android Keystore](https://developer.android.com/privacy-and-security/keystore) |
-| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [PushCatalog](app/src/main/java/org/echolinux/android/PushCatalog.kt), [адреса и ключи списка](app/src/main/res/raw/push_remote.json), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md), [инструкция для операторов](../docs/push-operators.md) |
+| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [PushCatalog](app/src/main/java/org/echolinux/android/PushCatalog.kt), [адреса и ключи списка](app/src/main/res/raw/push_remote.json), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md), [инструкция для операторов](docs/push-operators.md) |
 | WebRTC | [CallController](app/src/main/java/org/echolinux/android/CallController.kt), [RtcEngine](app/src/main/java/org/echolinux/android/RtcEngine.kt) |
 
 Изменения состояния MLS, истории и исходящей очереди сохраняются одной транзакцией до отправки в сеть. Каждое сообщение хранится в отдельной строке. При изменении профиля Echo записывает только изменившиеся данные и проверяет версию предыдущей транзакции. В приложении нет JavaScript, WebView или Qt. Qt применяется только в эталонном клиенте на компьютере для [тестов совместимости](TESTING.md).
 
-[Границы защиты](SECURITY.md) · [План и состояние работ](../docs/android-plan.md) · [Как повторить проверки](TESTING.md) · [Проверки на телефоне](TESTING.md#проверки-на-телефоне)
+[Границы защиты](SECURITY.md) · [План и состояние работ](docs/android-plan.md) · [Как повторить проверки](TESTING.md) · [Проверки на телефоне](TESTING.md#проверки-на-телефоне)

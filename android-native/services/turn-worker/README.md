@@ -14,15 +14,15 @@
    ```
 3. Задайте секреты и задеплойте Worker из этого каталога:
    ```sh
-   cd android/services/turn-worker
+   cd android-native/services/turn-worker
    wrangler secret put TURN_KEY_ID
    wrangler secret put TURN_KEY_API_TOKEN
    wrangler deploy
    ```
    Wrangler выведет URL вида `https://echo-turn.<ваш-поддомен>.workers.dev` (или привяжите свой домен, например `https://turn.aiomi.cloud/v1/turn`).
-4. Передайте URL при сборке Android (через `-PechoTurnEndpoint=...`, переменную `ECHO_TURN_ENDPOINT` или строку `echoTurnEndpoint=...` в `android/gradle.properties`):
+4. Передайте URL при сборке Android (через `-PechoTurnEndpoint=...`, переменную `ECHO_TURN_ENDPOINT` или строку `echoTurnEndpoint=...` в `android-native/gradle.properties`):
    ```sh
-   ./android/gradlew -p android :app:assembleRelease \
+   ./android-native/gradlew -p android-native :app:assembleRelease \
      -PechoTurnEndpoint=https://echo-turn.<ваш-поддомен>.workers.dev/v1/turn
    ```
 

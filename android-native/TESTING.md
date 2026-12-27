@@ -52,7 +52,7 @@
 | Трафик предыдущей сборки | В двух коротких захватах на виртуальных сетях Android 8 и 16 проверены 148 и 166 пакетов. В них не встретились открытые имена шести ретрансляторов и проверочного сервера в тексте или формате DNS. Проверка ограничена этими именами и интервалами. |
 | Уведомления | В [push-doze](services/push/emulator_test.go) на Android 14 и 16 работали изолированный ретранслятор, локальные Watcher и Gateway и настоящий Web Push через FCM. Для первого сообщения открытый клиент показал «Есть обновления». Тест убрал уведомление и проверил отсутствие процесса Echo, погашенный экран и глубокий Doze. Второе сообщение EchoLinux отправил на ту же подписку. Зафиксированы HTTP 201 от FCM во всех четырёх случаях и новое уведомление на каждом эмуляторе. Задержку фоновой доставки считали от начала отправки второго сообщения до появления уведомления. В тесте случайная задержка Gateway составляла 0–2 с. |
 | Оптимизированная сборка | Подписанный APK открыл экран профиля на Android 8, 14 и 16. На Android 8 при разрешении 720 × 1280 кнопка подключения видна без прокрутки. На Android 16 в варианте ARM64 проверены холодный запуск и подключение через встроенный Tor. После остановки процесса и открытия APK восстановил профиль и режим Tor. Импорт одноразового каталога, регистрация и отключение через интерфейс проверялись в предыдущей сборке. |
-| Серверы на Go, 27 декабря 2026 года | Сценарии `push`, `doze` и `push-doze` прошли на эмуляторе Android 15 (API 35, ARM64, образ с Google Play) с настоящим FCM. В глубоком Doze без процесса Echo уведомление пришло через 3,0 и 2,1 с. `smoke-test` с `app-staging.apk` прошёл целиком на двух таких эмуляторах. [Инструкция для операторов](../docs/push-operators.md) пройдена по шагам в чистых контейнерах: Docker и systemd на Debian 13, копия и восстановление, переезд, смена ключей и уход, связь через настоящий Tor. На телефоне и на настоящем сервере не проверялось. |
+| Серверы на Go, 27 декабря 2026 года | Сценарии `push`, `doze` и `push-doze` прошли на эмуляторе Android 15 (API 35, ARM64, образ с Google Play) с настоящим FCM. В глубоком Doze без процесса Echo уведомление пришло через 3,0 и 2,1 с. `smoke-test` с `app-staging.apk` прошёл целиком на двух таких эмуляторах. [Инструкция для операторов](docs/push-operators.md) пройдена по шагам в чистых контейнерах: Docker и systemd на Debian 13, копия и восстановление, переезд, смена ключей и уход, связь через настоящий Tor. На телефоне и на настоящем сервере не проверялось. |
 | Оптимизированный релиз, 26 декабря 2026 года | Два эмулятора Android 15 (API 35, ARM64), пакет `release` с одноразовым ключом, сценарий `smoke-test`. Прошли создание профиля, перезапуск, сообщения, аудио- и видеозвонки с картинкой в обе стороны, регистрация и уведомление через настоящий FCM при остановленном процессе, чат через Tor. До исправления **любой звонок завершал приложение аварийно**: R8 удалял класс `org.jni_zero.JniZero`, к которому обращается библиотека WebRTC. Теперь его метод сохраняет правило в [proguard-rules.pro](app/proguard-rules.pro). На телефоне не проверялось. |
 | Звонки за NAT, 26 декабря 2026 года | В начале звонка WebRTC иногда сообщал о завершении поиска адресов, ещё не найдя ни одного, и собеседнику уходило описание без внешних адресов и адресов TURN. Это не связано с R8. Между двумя эмуляторами за NAT соединились 3 звонка из 8, после исправления 8 из 8. Если WebRTC ошибся так, Echo теперь ждёт до 4,2 секунды. Случай закреплён в [RtcEngineTest](app/src/androidTest/java/org/echolinux/android/RtcEngineTest.kt) с локальным сервером STUN. Настоящие мобильные сети не проверялись. |
 | Подписанный список в оптимизированной сборке, 26 декабря 2026 года | Одноразовая сборка `staging` с тестовыми ключами и несуществующими адресами. Echo начал загрузку через Tor и сообщил о неудаче, не принял список с неверной подписью, а из списка с подписью запасного ключа выбрал пару и зарегистрировался в Google. Список для этого положили прямо в память приложения. Загрузка настоящего списка по HTTPS не проверялась. |
@@ -77,22 +77,22 @@
 Сначала подготовьте инструменты из [инструкции по сборке](README.md#сборка-apk). Дополнительно для JVM-тестов нужны Qt 6.10 Core, заголовки OpenSSL 3.5 и JDK. Для проверки звонков с компьютером потребуются Qt Multimedia и Network, pkg-config, libdatachannel, libopus и libvpx. Команды ниже запускаются из корня репозитория.
 
 ```sh
-android/tools/host
-android/tools/rtc-host
-./android/gradlew -p android :app:testDebugUnitTest :app:lintDebug \
+android-native/tools/host
+android-native/tools/rtc-host
+./android-native/gradlew -p android-native :app:testDebugUnitTest :app:lintDebug \
     :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleStaging :app:assembleRelease
-android/tools/check-apk
-python3 android/services/test_turn.py
-(cd android/services/push && go vet ./... && go test -race ./...)
+android-native/tools/check-apk
+python3 android-native/services/test_turn.py
+(cd android-native/services/push && go vet ./... && go test -race ./...)
 ```
 
 [Сценарий для эмулятора](tools/emulator-tests) принимает только явно указанный виртуальный Android с `ro.kernel.qemu=1`. Используйте отдельный AVD без личных данных. Укажите его реальный серийный номер. Для `rtc` требуется работающая виртуальная камера. При первом запуске Android дождитесь полной загрузки и разблокируйте экран.
 
 ```sh
 export ANDROID_SERIAL=emulator-5554
-android/tools/emulator-tests install
-android/tools/emulator-tests local
-android/tools/emulator-tests rtc
+android-native/tools/emulator-tests install
+android-native/tools/emulator-tests local
+android-native/tools/emulator-tests rtc
 ```
 
 ### Оптимизированная сборка
@@ -101,35 +101,35 @@ R8 удаляет и переименовывает классы, поэтому
 
 ```sh
 export ANDROID_SERIAL=emulator-5554
-android/tools/emulator-tests smoke emulator-5556 android/app/build/outputs/apk/staging/app-staging.apk
+android-native/tools/emulator-tests smoke emulator-5556 android-native/app/build/outputs/apk/staging/app-staging.apk
 ```
 
 Сценарий **удаляет приложение с данными** на обоих эмуляторах и ставит заново. Он создаёт профили и чат, сверяет коды, перезапускает приложение, проводит аудио- и видеозвонок, включает push через [стенд](services/README.md#одноразовый-стенд-на-ноутбуке) и ждёт уведомления при остановленном процессе, затем переходит в Tor. В конце ищет в журнале приложения сбои, ненайденные классы и ошибки JNI. Для подписанного релиза добавьте `--package cloud.aiomi.echo`. С параметром `--previous СТАРЫЙ.apk` сначала ставится прежняя сборка с той же подписью, а после первых сообщений поверх неё новая. Ретрансляторы, STUN, TURN и Google увидят IP компьютера.
 
-Если образ поддерживает ARM-трансляцию, можно повторить с `TEST_ABI=arm64-v8a android/tools/emulator-tests install`. В обычном запуске Android выбирает ABI сам. Для дополнительной проверки с сетью выполните нужные команды отдельно.
+Если образ поддерживает ARM-трансляцию, можно повторить с `TEST_ABI=arm64-v8a android-native/tools/emulator-tests install`. В обычном запуске Android выбирает ABI сам. Для дополнительной проверки с сетью выполните нужные команды отдельно.
 
 ```sh
-android/tools/emulator-tests tor
-android/tools/emulator-tests onion
-android/tools/emulator-tests push-doze
-android/tools/emulator-tests push
-android/tools/emulator-tests doze
+android-native/tools/emulator-tests tor
+android-native/tools/emulator-tests onion
+android-native/tools/emulator-tests push-doze
+android-native/tools/emulator-tests push
+android-native/tools/emulator-tests doze
 ```
 
-- `tor` использует реальную сеть Tor и WSS, не публикует переписку. Он загружает на Blossom один зашифрованный файл из случайных байтов. Для проверки собственного короткого захвата из Android Emulator есть `android/tools/check-tor-trace путь-к-файлу.pcap`. Не публикуйте захваты трафика.
+- `tor` использует реальную сеть Tor и WSS, не публикует переписку. Он загружает на Blossom один зашифрованный файл из случайных байтов. Для проверки собственного короткого захвата из Android Emulator есть `android-native/tools/check-tor-trace путь-к-файлу.pcap`. Не публикуйте захваты трафика.
 - `onion` публикует на настоящих ретрансляторах события и файлы придуманных собеседников. Часть переписки идёт напрямую, поэтому ретрансляторы и Blossom увидят IP компьютера.
 - Тесты push требуют чистого AVD с Google APIs, Android 13+ и свободным локальным портом 18125. У них одноразовые ключи и реальная регистрация в Google. Выбирайте сценарий отдельно. `push-doze` проверяет два уведомления по одной подписке. Первое приходит при работающем клиенте. После паузы для ограничения частоты второе событие создаётся уже при остановленном процессе и погашенном экране. `push` отдельно проверяет уведомление, отзыв и запрет регистрации по устаревшему профилю. `doze` проверяет сразу фоновую доставку. Эмуляция питания и режим сна восстанавливаются в конце. Остановка процесса через `am kill` отличается от принудительной остановки через настройки Android.
 - `push`, `doze`, `push-doze` и `smoke` сами собирают [серверы уведомлений](services/README.md), поэтому в `PATH` нужен Go. До 27 декабря 2026 года в них работали прежние серверы на Python.
-- Связь серверов через настоящий Tor проверяет отдельный тест. Нужна программа `tor` и интернет, тест создаёт временный onion-сервис: `cd android/services/push && ECHO_TOR=/path/to/tor go test -run TestRealTor -v -timeout 30m ./internal/tor`.
+- Связь серверов через настоящий Tor проверяет отдельный тест. Нужна программа `tor` и интернет, тест создаёт временный onion-сервис: `cd android-native/services/push && ECHO_TOR=/path/to/tor go test -run TestRealTor -v -timeout 30m ./internal/tor`.
 - Для `rtc` используется порт 18127. При вызове на старом Android два клиента в одном эмуляторе не могут одновременно записывать звук. Один из тестовых участников принимает медиа без захвата второго микрофона.
-- Отчёты Gradle находятся в `android/app/build/reports`. Логи инструментальных тестов сохраняются в `build/android-tests`. Обращайтесь с локальными диагностическими файлами как с приватными данными.
+- Отчёты Gradle находятся в `android-native/app/build/reports`. Логи инструментальных тестов сохраняются в `android-native/build/android-tests`. Обращайтесь с локальными диагностическими файлами как с приватными данными.
 
 ## Проверки на телефоне
 
 Физические устройства пока не использовались. Начните с тестового профиля EchoLinux и одного 64-битного телефона. Для проверки группового звонка понадобятся ещё участники. Установите `app-staging.apk` обычным способом. При установке через ADB выберите устройство явно.
 
 ```sh
-adb -s SERIAL install -r android/app/build/outputs/apk/staging/app-staging.apk
+adb -s SERIAL install -r android-native/app/build/outputs/apk/staging/app-staging.apk
 ```
 
 | Порядок | Действие | Ожидаемый результат |

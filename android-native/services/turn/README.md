@@ -15,7 +15,7 @@
 Нужны Ansible, вход на сервер по SSH-ключу и записи A без проксирования для `turn_host` и `turns_host`. Адрес, имя и ключ хоста записаны в [inventory.yml](ansible/inventory.yml) и [known_hosts](ansible/known_hosts).
 
 ```sh
-cd android/services/turn/ansible
+cd android-native/services/turn/ansible
 ansible-playbook playbook.yml --check --diff   # что изменится; работает после первой установки
 ansible-playbook playbook.yml
 ```
@@ -61,5 +61,5 @@ nginx не ведёт журнал обращений, имя пользоват
 
 ```sh
 ssh root@turn.aiomi.cloud 'systemctl is-active coturn echo-turn-issuer nginx nftables; nft list counters table inet echo_turn; cat /var/lib/echo-turn-guard/traffic.json'
-python3 -m unittest discover -s android/services -p test_turn.py
+python3 -m unittest discover -s android-native/services -p test_turn.py
 ```

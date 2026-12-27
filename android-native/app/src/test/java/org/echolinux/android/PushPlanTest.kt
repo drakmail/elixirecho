@@ -68,7 +68,7 @@ class PushPlanTest {
         assertTrue(runCatching { pair(modified, Node("Beta", true)) }.isFailure)
     }
 
-    /** The operator's tools must accept the same names, see test_push.py. */
+    /** The operator's tools must accept the same names, see goodNames in services/push. */
     @Test
     fun operatorNameMustBeClean() {
         val watcher = Node("Alpha")
@@ -205,7 +205,7 @@ class PushPlanTest {
         assertEquals(again.s("box"), restored.lease().o("live").s("box"))
         assertFalse(restored.lease().has("ask"))
 
-        // A drop names the last confirmed lease. The same vector is in test_push.py.
+        // A drop names the last confirmed lease, like dropWith in the tests of services/push.
         restored.close(restored.chats.single())
         val drop = restored.next(w, newSub, start)
         assertEquals("drop", drop.s("op"))

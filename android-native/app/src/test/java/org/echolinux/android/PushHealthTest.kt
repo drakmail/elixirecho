@@ -18,8 +18,8 @@ class PushHealthTest {
     private class Request(val time: Long, val command: Obj)
 
     /**
-     * Watchers, Gateways, relays and Google. The answers follow services/watcher.py, which
-     * test_push.py checks with the same pauses.
+     * Watchers, Gateways, relays and Google. The answers follow services/push/internal/watcher,
+     * where TestDailyChecksOfThePhone has the same pauses.
      */
     private inner class World(watchers: Int, gateways: Int) {
         val watchers = List(watchers) { Node("Watcher $it") }

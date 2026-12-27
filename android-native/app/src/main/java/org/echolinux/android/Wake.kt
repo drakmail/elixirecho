@@ -6,9 +6,9 @@ import javax.crypto.spec.SecretKeySpec
 
 // A secret of the chat that marks its messages, so that a Watcher can wake
 // phones for them at once and hold back what strangers send to the same label.
-// See nostr.cpp and services/watcher.py. The mark hides in the one-time key of
-// the event, relays do not see it. The secret itself travels as an extra field
-// of an ordinary message, which other clients ignore.
+// See nostr.cpp and services/push/internal/watcher. The mark hides in the
+// one-time key of the event, relays do not see it. The secret itself travels as
+// an extra field of an ordinary message, which other clients ignore.
 //
 // Receipts, reactions and settings carry another mark, "quiet". They wake nobody.
 //
@@ -31,7 +31,7 @@ internal fun Obj.wakeKey(): ByteArray? = optJSONObject("wake")?.s("k")?.ifEmpty 
 internal fun Obj.mark(kind: String): Mark? =
     if (kind.isEmpty()) null else wakeKey()?.let { Mark(it, kind == QUIET) }
 
-/** The same check as in services/watcher.py. */
+/** The same check as marked in services/push/internal/watcher. */
 internal fun Mark.fits(pubkey: String): Boolean {
     if (!pubkey.isHex(64)) return false
     val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(wake, "HmacSHA256")) }

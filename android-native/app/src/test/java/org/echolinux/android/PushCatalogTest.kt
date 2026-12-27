@@ -27,8 +27,8 @@ private const val HOUR = 3600000L
 private const val DAY = 24 * HOUR
 
 /**
- * Everybody can calculate this key, test_catalog.py does the same. The check of a release refuses
- * it, see tools/check-push-remote.
+ * Everybody can calculate this key, testKey in services/push/internal/lists does the same. The
+ * check of a release refuses it, see tools/check-push-remote.
  */
 internal class TestKey(name: String) {
     private val seed = "echo test catalog key, never ship: $name".toByteArray().sha()

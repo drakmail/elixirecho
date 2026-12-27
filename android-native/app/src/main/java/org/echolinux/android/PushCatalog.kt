@@ -61,8 +61,8 @@ internal data class CatalogStamp(val key: Int, val version: Long) : Comparable<C
 }
 
 /**
- * A list of servers made by services/catalog.py. Nobody trusts the hosts that publish it, so all
- * depends on the signature. It covers the version and the exact bytes of the list.
+ * A list of servers, signed with the program in services/push. Nobody trusts the hosts that publish
+ * it, so all depends on the signature. It covers the version and the exact bytes of the list.
  */
 internal class SignedCatalog
 private constructor(val file: ByteArray, val stamp: CatalogStamp, val servers: Servers) {

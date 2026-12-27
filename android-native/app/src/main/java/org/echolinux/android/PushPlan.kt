@@ -200,7 +200,7 @@ internal class Servers(private val watchers: List<Obj>, private val gateways: Li
         return (replace(pair, failed) ?: replace(pair))?.put("ours", true)
     }
 
-    /** The only spelling that a signed list may have, the same as in services/catalog.py. */
+    /** The only spelling that a signed list may have, the same as in services/push. */
     fun canonical(): String {
         fun quoted(text: String) = '"' + text.replace("\\", "\\\\").replace("\"", "\\\"") + '"'
         fun list(nodes: List<Obj>, vararg fields: String) =

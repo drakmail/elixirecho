@@ -8,8 +8,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Run only with the disposable operator pair in services/chain_test.py. No server secrets or Google
- * endpoints cross the test-control socket.
+ * Run only with the disposable operator pair in services/push/emulator_test.go. No server secrets or
+ * Google endpoints cross the test-control socket.
  */
 class PushChainTest {
     @Test

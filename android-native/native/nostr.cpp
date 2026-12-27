@@ -96,7 +96,7 @@ public:
 };
 
 // Choose the one-time key so that members and their Watchers recognise the
-// event. For everyone else it is an ordinary random key. See watcher.py.
+// event. For everyone else it is an ordinary random key. See services/push.
 void mark(const secp256k1_context *ctx, Ephemeral &sk, const Bytes &wake, bool quiet) {
     check(wake.size() == 32);
     Hmac hmac(wake, quiet ? "echo/quiet/v1|" : "echo/wake/v1|");

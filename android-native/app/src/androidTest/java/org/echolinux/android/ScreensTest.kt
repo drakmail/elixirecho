@@ -419,7 +419,7 @@ class ScreensTest {
         forgetCatalog()
         val ctx = compose.activity.application
         try {
-            // Made by services/catalog.py, see backup-2-empty.signed.
+            // The same as backup-2-empty.signed, which services/push/internal/lists checks.
             val file =
                 "echo-push-catalog 1\nversion 2\nkey ${source.keys[1]}\nsignature " +
                     "x5aZ4OdcA0FoDGCVI9cI5nghFwn9ejNkW91AIcOwpgzxOKVemTyDXm9BzlQJgtMx" +

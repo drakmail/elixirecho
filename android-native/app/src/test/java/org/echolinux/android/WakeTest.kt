@@ -267,7 +267,8 @@ class WakeTest {
 
     @Test
     fun markMatchesTheVectorOfTheWatcher() {
-        // The same values are in services/test_push.py.
+        // The same values are in services/push/internal/watcher/watcher_test.go, in
+        // TestMarksAreHiddenAndBelongToOneChat and TestReceiptsOfMembersDoNotWake.
         val event = obj("pubkey" to "9d0ed57ff38d06ee9b7c85888387601bc599d14340258f4585285dfcdaee668f")
         assertTrue(marked(ByteArray(32) { 7 }, event))
         val quiet = obj("pubkey" to "7bf55268f9048f6b8af0873f784a775374ac9bdaa98c85bd176e001eac1d97f5")

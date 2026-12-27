@@ -16,7 +16,7 @@ extension Engine {
     func publish(_ tag: String, _ content: String, ephemeral: Bool = false, chat: String = "", message: String = "")
         throws
     {
-        var item: J = ["token": newID(), "chat": chat, "message": message, "at": now, "tag": tag]
+        var item: J = ["token": newID(), "net": network, "chat": chat, "message": message, "at": now, "tag": tag]
         if content.utf8.count > 100000 && !ephemeral {
             try require(content.utf8.count <= 4 * 1_048_576, "Event too large")
             item["upload"] = content
@@ -69,8 +69,16 @@ extension Engine {
         return changed
     }
 
+    func activeJob(_ job: J) -> Bool {
+        guard job.echoNetwork == network && !inactiveTags.contains(job.s("tag")) else { return false }
+        // Older persisted events may only carry the tag inside the signed event.
+        let tags = job.j("event")["tags"] as? [[String]] ?? []
+        return !tags.contains { $0.count >= 2 && $0[0] == "h" && inactiveTags.contains($0[1]) }
+    }
+
     func acknowledge(_ id: String, _ accepted: Bool, _ relay: Int) {
-        guard let item = pending.first(where: { $0.j("event").s("id") == id && !id.isEmpty }) else { return }
+        guard let item = pending.first(where: { activeJob($0) && $0.j("event").s("id") == id && !id.isEmpty })
+        else { return }
         let token = item.s("token")
         do {
             if !accepted {
@@ -94,19 +102,19 @@ extension Engine {
     /// Called only after a commit, on reconnect, or by the timer. Retries
     /// always reuse the original signed wire event, including after restart.
     func pump(opened: Int? = nil) {
-        guard ready && !stopped else { return }
+        guard ready && !stopped, let route = routeForNetwork else { return }
         let time = now
         let tokens = Set((pending + inbox).map { $0.s("token") })
         retry = retry.filter { tokens.contains($0.key) }
         var waiting = Set<String>()
         var budget = 64
-        for item in pending where !expired(item, time) {
+        for item in pending where activeJob(item) && !expired(item, time) {
             let token = item.s("token")
             let tag = item.s("tag")
             if waiting.contains(tag) { continue }
             if item["upload"] != nil {
                 waiting.insert(tag)
-                if (retry[token]?.next ?? 0) <= time { uploadEvent(item) }
+                if (retry[token]?.next ?? 0) <= time { uploadEvent(item, via: route) }
                 continue
             }
             guard !connected.isEmpty, budget > 0 else { continue }
@@ -119,14 +127,16 @@ extension Engine {
         }
     }
 
-    private func uploadEvent(_ job: J) {
+    private func uploadEvent(_ job: J, via route: NetworkRoute) {
         let token = job.s("token")
         guard inFlight.count < 4, inFlight.insert(token).inserted else { return }
         transferTask({
-            try await Media.upload(bytes(job.s("upload")), ["name": "event"])
+            try await Media.upload(bytes(job.s("upload")), ["name": "event"], via: route)
         }) { [self] result in
             inFlight.remove(token)
-            guard !stopped, let i = pending.firstIndex(where: { $0.s("token") == token }) else { return }
+            guard !stopped, activeJob(job), let i = pending.firstIndex(where: { $0.s("token") == token }) else {
+                return
+            }
             do {
                 let meta = try result.get()
                 let event = try Nostr.sign(445, [["h", job.s("tag")]], "~blob " + json(meta).string)
@@ -143,6 +153,7 @@ extension Engine {
     }
 
     private func deferJob(_ token: String, _ error: Error) {
+        if error is CancellationError { return }
         retry[token, default: Retry()].schedule(now)
         if retry[token]?.attempts == 1 { report(error) }
     }
@@ -158,7 +169,10 @@ extension Engine {
             do {
                 try transaction {
                     for packet in batch where packet.i("kind") != 21445 {
-                        inbox.append(packet.only("id", "tag", "content", "created_at").plus(["token": newID()]))
+                        inbox.append(
+                            packet.only("id", "tag", "content", "created_at").plus([
+                                "token": newID(), "net": network,
+                            ]))
                     }
                 }
                 received = []
@@ -171,12 +185,12 @@ extension Engine {
         }
         var budget = 12
         let time = now
-        for job in inbox where (retry[job.s("token")]?.next ?? 0) <= time {
+        for job in inbox where activeJob(job) && (retry[job.s("token")]?.next ?? 0) <= time {
             let content = job.s("content")
             if job["archive"] == nil && !subscriptions.contains(job.s("tag")) {
                 discard(job)
             } else if content.hasPrefix("~blob ") || job["archive"] != nil {
-                downloadEvent(job)
+                if let route = routeForNetwork { downloadEvent(job, via: route) }
             } else if budget > 0 {
                 budget -= 1
                 process(job, content)
@@ -221,7 +235,7 @@ extension Engine {
             rejected.insert(job.s("id"))
         } catch { deferJob(job.s("token"), error) }
     }
-    private func downloadEvent(_ job: J) {
+    private func downloadEvent(_ job: J, via route: NetworkRoute) {
         let token = job.s("token")
         guard inFlight.count < 4, !inFlight.contains(token) else { return }
         let meta: J
@@ -241,9 +255,9 @@ extension Engine {
         guard blobTimes.count < 30 else { return }
         blobTimes.append(now)
         inFlight.insert(token)
-        transferTask({ try await Media.download(meta) }) { [self] result in
+        transferTask({ try await Media.download(meta, via: route) }) { [self] result in
             inFlight.remove(token)
-            guard !stopped, inbox.contains(where: { $0.s("token") == token }) else { return }
+            guard !stopped, activeJob(job), inbox.contains(where: { $0.s("token") == token }) else { return }
             do {
                 let data = try result.get()
                 if job["archive"] != nil {

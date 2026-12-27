@@ -38,20 +38,16 @@ extension Engine {
     static let hosts = [
         "nos.lol", "relay.primal.net", "nostr.mom", "relay.snort.social", "relay.nostr.net", "nostr.girino.org",
     ]
-    static let relays = hosts.map { "wss://" + $0 }
     func wake() {
-        for i in Self.hosts.indices where !connected.contains(i) && !connecting.contains(i) {
+        guard ready, !stopped,
+            !me.s("name").isEmpty || links.contains(where: onNetwork) || chats.contains(where: onNetwork)
+        else { return }
+        guard let route = routeForNetwork else { return bootstrapTor() }
+        for (i, host) in relayHosts.enumerated() where !connected.contains(i) && !connecting.contains(i) {
             connecting.insert(i)
-            var url = Self.relays[i]
-            #if TESTING
-                url = "ws://127.0.0.1:17777/" + Self.hosts[i]
-            #endif
-            do { try transport.connect(i, to: url) } catch {
+            do { try transport.connect(i, host: host, via: route) } catch {
                 connecting.remove(i)
                 report(error)
-            }
-            transport.queue.asyncAfter(deadline: .now() + 12) { [weak self] in
-                if let self, connecting.contains(i) { transport.close(i) }
             }
         }
     }
@@ -80,7 +76,7 @@ extension Engine {
             switch a[0] as? String {
             case "AUTH":
                 guard let challenge = a[1] as? String, challenge.count < 1024,
-                    let event = try? Nostr.sign(22242, [["relay", Self.relays[i]], ["challenge", challenge]], "")
+                    let event = try? Nostr.sign(22242, [["relay", relayURLs[i]], ["challenge", challenge]], "")
                 else { return }
                 send(i, ["AUTH", event])
             case "OK":
@@ -106,17 +102,36 @@ extension Engine {
         if let text = try? json(array).string { transport.send(i, text) }
     }
     func subscribe(_ only: Int? = nil) {
-        var tags = Array(peeks.keys)
-        for x in invites where x.d.s("status") == "pending" || now - x.d.i("created") < 604_800_000 {
+        // Also forbid an inactive tag if it appears in a second, active
+        // record (for example a re-imported group or a reused invitation).
+        inactiveTags = []
+        for x in invites + joins + Array(peeks.values) where !onNetwork(x) {
+            inactiveTags.formUnion(["join", "welcome", "hello"].map { x.secret.tag($0) })
+        }
+        for c in chats where !onNetwork(c) {
+            inactiveTags.formUnion([c.tag, c.ctl, c.d.j("rejoin").s("wt")])
+        }
+        for l in links where !onNetwork(l) {
+            inactiveTags.formUnion(["tagIn", "tagOut", "wtIn", "wtOut"].map { l.d.s($0) })
+        }
+        inactiveTags.remove("")
+        var tags = Array(peeks.filter { onNetwork($0.value) }.keys)
+        for x in invites
+        where onNetwork(x) && (x.d.s("status") == "pending" || now - x.d.i("created") < 604_800_000) {
             tags.append(x.secret.tag("join"))
         }
-        for x in joins where x.d.s("status") == "waiting" || (x.d.b("zw") && now - x.d.i("created") < 604_800_000) {
+        for x in joins
+        where onNetwork(x)
+            && (x.d.s("status") == "waiting" || (x.d.b("zw") && now - x.d.i("created") < 604_800_000))
+        {
             tags.append(x.secret.tag("welcome"))
             if x.d.s("status") == "waiting" { tags.append(x.secret.tag("hello")) }
         }
-        for c in chats where !c.closed && !c.d.b("blocked") { tags += [c.tag, c.ctl, c.d.j("rejoin").s("wt")] }
-        for l in links { tags += [l.d.s("tagIn"), l.d.s("wtIn")] }
-        tags = Set(tags.filter { !$0.isEmpty }).sorted()
+        for c in chats where onNetwork(c) && !c.closed && !c.d.b("blocked") {
+            tags += [c.tag, c.ctl, c.d.j("rejoin").s("wt")]
+        }
+        for l in links where onNetwork(l) { tags += [l.d.s("tagIn"), l.d.s("wtIn")] }
+        tags = Set(tags.filter { !$0.isEmpty }).subtracting(inactiveTags).sorted()
         if only == nil && subscriptions == tags { return }
         for i in only.map({ [$0] }) ?? Array(connected) {
             if only == nil {
@@ -133,6 +148,7 @@ extension Engine {
         subscriptions = tags
     }
     func route(_ tag: String, _ content: String) throws {
+        guard subscriptions.contains(tag) else { return }
         if let c = chats.first(where: { $0.tag == tag && !$0.closed && !$0.d.b("blocked") }) {
             try receive(c, content)
         } else if let c = chats.first(where: { $0.ctl == tag || $0.d.j("rejoin").s("wt") == tag }) {

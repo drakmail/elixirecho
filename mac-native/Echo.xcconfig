@@ -1,5 +1,9 @@
 PRODUCT_NAME = Echo
 PRODUCT_BUNDLE_IDENTIFIER = org.elixirecho.mac
+// Keep notification launches separate from the installed release.
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = org.elixirecho.mac.debug
+// Local signatures have no Team ID for library validation of Echo.debug.dylib.
+ENABLE_DEBUG_DYLIB[config=Debug] = NO
 MARKETING_VERSION = 0.3.0
 CURRENT_PROJECT_VERSION = 3
 SDKROOT = macosx
@@ -21,3 +25,7 @@ ALWAYS_SEARCH_USER_PATHS = NO
 CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
 SWIFT_OBJC_BRIDGING_HEADER = Echo/Crypto/Bridge.h
 HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/Vendor/common"
+
+OTHER_LDFLAGS = $(inherited) -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration
+
+#include? "Echo.local.xcconfig"

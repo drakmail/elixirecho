@@ -61,8 +61,10 @@ enum Reliability {
         try directMembership(dir.appendingPathComponent("membership"))
         try recovery(dir.appendingPathComponent("send"))
         try crash(dir.appendingPathComponent("interrupted"))
+        try historyIndex(dir.appendingPathComponent("index"))
         try await history(dir.appendingPathComponent("history"))
         try await delayed(dir)
+        try await networks(dir.appendingPathComponent("networks"))
     }
     static func interrupt(_ dir: URL) throws {
         // This process creates only a fresh temporary test profile.
@@ -174,12 +176,73 @@ enum Reliability {
         print("PASS: exclusive profile, rollback, negative ACK, retries, restart, late/duplicate ACK, expiry")
     }
 
+    static func historyIndex(_ dir: URL) throws {
+        let a = try engine(dir)
+        let c = Entry(["id": "chat", "kind": "group", "left": true])
+        try a.transaction {
+            a.chats.append(c)
+            for i in 0..<257 { c.put(["id": String(i), "ts": 10, "text": "entry \(i)"]) }
+            c.put(["id": "late", "ts": 1, "from": "peer", "uid": "other:1", "text": "late"])
+            c.put(["id": "system", "ts": 11, "kind": "system"])
+        }
+        a.store!.failCommit = true
+        mustFail {
+            try a.transaction {
+                c.history.remove("late")
+                c.put(["id": "rollback", "ts": 2])
+            }
+        }
+        a.store!.failCommit = false
+        try a.transaction {
+            for i in 128..<256 { c.history.remove(String(i)) }
+            c.put(["id": "new", "ts": 10, "text": "after rollback"])
+        }
+        let order = ["late"] + (0..<128).map(String.init) + ["256", "new", "system"]
+        precondition(c.history.order == order)
+        a.stop()
+
+        let b = try engine(dir)
+        let h = try b.find("chat").history
+        precondition(b.store!.messageReads == 0 && h.order == order && h.latest == "new")
+        precondition(h.unread == ["late"] && h.key("other:1") == "late")
+        // Simulate a pre-index SQLite profile, including a stale page from a newer client.
+        let db = b.store!
+        var root = try db.required("state", "root")
+        root["historyIndex"] = nil
+        try db.transaction {
+            try db.put("state", "root", root)
+            try db.put("historyIndex/chat", "0", ["obsolete": true])
+        }
+        b.stop()
+        let upgraded = try engine(dir)
+        precondition(upgraded.store!.messageReads == order.count)
+        try require(try upgraded.find("chat").history.order == order)
+        upgraded.stop()
+
+        let cached = try engine(dir)
+        precondition(cached.store!.messageReads == 0)
+        try cached.store!.delete("historyIndex/chat", "1")
+        cached.stop()
+        let rebuilt = try engine(dir)
+        precondition(rebuilt.store!.messageReads == order.count)
+        try require(try rebuilt.find("chat").history.order == order)
+        rebuilt.stop()
+        let intact = try engine(dir)
+        precondition(intact.store!.messageReads == 0)
+        try intact.store!.delete("messages/chat")
+        intact.stop()
+        mustFail { _ = try engine(dir) }
+        print("PASS: persisted history index, rollback, deletion, upgrade, rebuild, missing messages")
+    }
+
     static func history(_ dir: URL) async throws {
         let old = Vault(directory: dir, deviceKey: { key })
         let count = ProcessInfo.processInfo.environment["ECHO_LARGE_TEST"] == "1" ? 100_000 : 1000
-        let rows: [J] = (0..<count).map { i in
+        var rows: [J] = (0..<count).map { i in
             ["id": String(i), "text": i == 7 ? "Секретный маяк" : "hello \(i)", "ts": i, "from": "me"]
         }
+        rows[7]["uid"] = "author:7"
+        rows[count - 1]["re"] = ["k": "author", "i": "7"]
         let chat: J = ["id": "archive", "name": "History", "kind": "group", "messages": rows, "left": true]
         try old.set("swift-v1", value: json(["me": ["name": "Old"], "convs": [chat]] as J).string)
         let started = now
@@ -188,19 +251,30 @@ enum Reliability {
         precondition(c.history.count == count)
         let result = try await object(bytes(a.command("search", ["text": "МАЯК"])))
         precondition(result.rows(c.id).first?.s("key") == "7")
-        _ = try await a.command("history", ["id": c.id, "key": "7"])
+        let reply = try c.history.get(String(count - 1))!
+        let quote = a.messageView(reply, c).j("quote")
+        precondition(quote.s("text") == "Секретный маяк" && quote.s("id") == "author:7")
+        _ = try await a.command("history", ["id": c.id, "key": quote.s("id")])
         precondition(a.windowAnchor == "0")
         _ = try await a.command("history", ["id": c.id, "key": "79", "direction": "newer"])
         precondition(a.windowAnchor == "79")
         _ = try await a.command("history", ["id": c.id, "key": "79", "direction": "older"])
         precondition(a.windowAnchor == "0")
         let changes = a.store!.changes
-        try a.transaction { c.put(["id": "7", "text": "edited", "ts": 7, "from": "me"]) }
-        precondition(a.store!.changes - changes <= 3)
+        try a.transaction { c.put(["id": "7", "uid": "author:7", "text": "edited", "ts": 7, "from": "me"]) }
+        precondition(a.messageView(reply, c).j("quote").s("text") == "edited")
+        // One message, one index page, the chat and the profile root.
+        precondition(a.store!.changes - changes == 4)
         a.stop()
         let migrated = now
         let b = try engine(dir)
         let loaded = now
+        precondition(b.store!.messageReads == 0)
+        let pageStart = now
+        _ = try await b.command("history", ["id": c.id])
+        let pageTime = now - pageStart
+        // The last message quotes an original outside the page.
+        precondition(b.store!.messageReads == b.windowSize + 1)
         try require(try b.find("archive").history.get("7")?.s("text") == "edited")
         let gone = try await object(bytes(b.command("search", ["text": "маяк"])))
         precondition(gone.isEmpty)
@@ -214,7 +288,7 @@ enum Reliability {
         try FileManager.default.removeItem(at: path)
         mustFail { _ = try engine(dir) }
         print(
-            "PASS: \(count) legacy rows, search, paging, incremental write, corruption. Migration \(migrated-started) ms, reopen \(loaded-migrated) ms"
+            "PASS: \(count) legacy rows, search, paging, incremental write, corruption. Migration \(migrated-started) ms, reopen \(loaded-migrated) ms, latest page \(pageTime) ms"
         )
     }
 
@@ -251,7 +325,7 @@ enum Reliability {
         a.transport.queue.sync {
             precondition(a.inFlight.isEmpty && a.inbox.count == 1 && !a.seen.contains(id) && !a.retry.isEmpty)
         }
-        let task = Task { try await Media.download(meta) }
+        let task = Task { try await Media.download(meta, via: .direct) }
         try await Task.sleep(for: .milliseconds(50))
         task.cancel()
         do {

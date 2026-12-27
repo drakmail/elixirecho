@@ -1,36 +1,6 @@
 import CryptoKit
 import Foundation
 
-final class Peer {
-    private let lock = NSLock()
-    private var latest = EchoState()
-    private(set) var engine: Engine!
-    var state: EchoState { lock.withLock { latest } }
-    init(directory: URL, key: SymmetricKey) {
-        let root = URL(filePath: FileManager.default.currentDirectoryPath + "/Resources")
-        engine = Engine(root: root, vault: Vault(directory: directory, deviceKey: { key })) {
-            [weak self] type, value in
-            if type == "state" {
-                do {
-                    var new = try JSONDecoder().decode(EchoState.self, from: Data(value.utf8))
-                    self?.lock.withLock {
-                        new.merge(self?.latest ?? EchoState())
-                        self?.latest = new
-                    }
-                } catch { fatalError(String(describing: error)) }
-            } else if type != "incoming" && type != "progress" {
-                fatalError("Unexpected protocol event (\(type)): \(value)")
-            }
-        }
-    }
-    func wait(_ label: String, _ test: (EchoState) -> Bool) async throws {
-        for _ in 0..<400 {
-            if test(state) { return }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        throw EchoError("Timeout: " + label)
-    }
-}
 @main struct Integration {
     static func checkInvitations() async throws {
         let fm = FileManager.default
@@ -46,31 +16,76 @@ final class Peer {
         let b = second.engine.command
         _ = try await a("start", [:])
         _ = try await b("start", ["ru": true])
+        _ = try await a("profile", ["text": "Алиса"])
+        _ = try await b("profile", ["text": "Маша", "avatar": "☕"])
         try await first.wait("sender relay") { $0.online }
         try await second.wait("receiver relay") { $0.online }
-        _ = try await a("profile", ["text": "Алиса"])
-        _ = try await b("profile", ["text": "Маша"])
         let pending = try await a("invite", ["name": "Маша", "text": "Как дела?"])
         let url = first.state.chat(pending)!.link!
         let raw = try await b("peek", ["text": url])
         let preview = try JSONDecoder().decode(Invitation.self, from: Data(raw.utf8))
         precondition(preview.message == "Как дела?")
+        _ = try await a("profile", ["text": "Алиса", "avatar": "🦊"])
         let receiver = try await b("accept", ["text": url, "reply": "Отлично"])
         try await first.wait("native join") { $0.chat(pending)?.last?.text == "Отлично" }
         let chat = first.state.chat(pending)!
-        _ = try await a("send", ["id": chat.id, "key": chat.last!.key, "text": "Прекрасно"])
-        try await second.wait("quote") { $0.chat(receiver)?.last?.quote == "Отлично" }
+        precondition(chat.avatar == "☕")
+        try await second.wait("avatar changed after invite") { $0.chat(receiver)?.avatar == "🦊" }
+        let original = second.state.chat(receiver)!.last!
+        let multiline = "Прекрасно!\n\nДо встречи 👋"
+        _ = try await a("send", ["id": chat.id, "key": chat.last!.key, "text": multiline])
+        try await second.wait("quote") { $0.chat(receiver)?.last?.quote?.text == "Отлично" }
+        precondition(second.state.chat(receiver)?.last?.text == multiline)
+        let quote = second.state.chat(receiver)!.last!.quote!
+        precondition(quote.mine && quote.sender == "Маша" && quote.id == chat.last!.id)
+        precondition(first.state.chat(chat.id)?.last?.quote?.mine == false)
         let key = first.state.chat(pending)!.last!.key
-        _ = try await a("edit", ["id": chat.id, "key": key, "text": "Здорово!"])
-        try await second.wait("edit") { $0.chat(receiver)?.last?.text == "Здорово!" }
+        let edited = "Здорово!\nДо завтра!"
+        _ = try await a("edit", ["id": chat.id, "key": key, "text": edited])
+        try await second.wait("edit") { $0.chat(receiver)?.last?.text == edited }
         _ = try await a("erase", ["id": chat.id, "key": key, "on": true])
         try await second.wait("delete") { $0.chat(receiver)?.last?.deleted == true }
         _ = try await b(
             "schedule",
-            ["id": receiver, "text": "Пока!", "at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000])
+            [
+                "id": receiver, "text": "Пока!", "key": original.key,
+                "at": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000,
+            ])
+        precondition(second.state.chat(receiver)?.scheduled?.first?.quote?.id == quote.id)
         let sid = second.state.chat(receiver)!.scheduled!.first!.id
         _ = try await b("sendNow", ["id": receiver, "key": sid])
         try await first.wait("schedule") { $0.chat(pending)?.last?.text == "Пока!" }
+        precondition(first.state.chat(pending)?.last?.quote?.text == "Отлично")
+        let scheduled = first.state.chat(pending)!.last!
+        _ = try await a("poll", ["id": chat.id, "key": scheduled.key, "text": "Когда?", "options": ["А", "Б"]])
+        try await second.wait("poll reply") { $0.chat(receiver)?.last?.quote?.id == scheduled.id }
+        let poll = second.state.chat(receiver)!.last!
+        _ = try await b(
+            "sendFile",
+            [
+                "id": receiver, "key": poll.key, "text": "Вот", "bytes": Data("test".utf8).base64EncodedString(),
+                "file": ["name": "test.txt", "mime": "text/plain"],
+            ])
+        try await first.wait("file reply") { $0.chat(chat.id)?.last?.quote?.text == "Когда?" }
+        let file = first.state.chat(chat.id)!.last!
+        _ = try await a("send", ["id": chat.id, "key": file.key, "text": "Спасибо!"])
+        try await second.wait("quoted attachment") { $0.chat(receiver)?.last?.quote?.file?.name == "test.txt" }
+        let receivedQuote = second.state.chat(receiver)!.last!.quote!
+        precondition(receivedQuote.text == "Вот" && receivedQuote.id == file.id)
+        _ = try await a("erase", ["id": chat.id, "key": file.key, "on": false])
+        let missing = first.state.chat(chat.id)!.last!.quote!
+        precondition(missing.id == nil && missing.file == nil && missing.text.isEmpty)
+        let invited = try await a("group", ["text": "Поход", "members": [chat.id]])
+        let sent = first.state.chat(chat.id)!.last!
+        precondition(!sent.canAcceptInvitation && sent.invitation?.chatID == invited)
+        try await second.wait("recipient can accept") { $0.chat(receiver)?.last?.canAcceptInvitation == true }
+        let incoming = second.state.chat(receiver)!.last!
+        precondition(incoming.invitation?.title == "Поход")
+        let accepted = try await b("acceptShared", ["id": receiver, "key": incoming.key])
+        try await second.wait("joined from message") { $0.chat(accepted)?.group == true }
+        precondition(second.state.chat(receiver)?.last?.canAcceptInvitation == false)
+        print(
+            "PASS: reply metadata, scheduled replies, polls, attachments, missing originals and invitation actions")
         _ = try await a("strict", ["id": chat.id, "on": true])
         try await second.wait("strict request") { $0.chat(receiver)?.strict?.peer == true }
         _ = try await b("strict", ["id": receiver, "on": true])
@@ -91,15 +106,25 @@ final class Peer {
         precondition(newLink != groupLink && first.state.chat(group)!.approval == true)
         let join = try await b("accept", ["text": newLink, "reply": "Thank you"])
         try await first.wait("new request") { $0.chat(group)?.requests?.count == 1 }
+        _ = try await b("profile", ["text": "Маша", "avatar": "🐻"])
         let secondReq = first.state.chat(group)!.requests!.first!
         _ = try await a("review", ["id": group, "key": secondReq.id, "on": true])
         try await first.wait("approved") { $0.chat(group)?.last?.text == "Thank you" }
+        try await first.wait("avatar changed while awaiting approval") {
+            $0.chat(group)?.people?.first(where: { !$0.me })?.avatar == "🐻"
+        }
         let groupID = second.state.chat(join)!.id
+        let person = first.state.chat(group)!.people!.first { !$0.me }!
+        let greeting = first.state.chat(group)!.last!
+        precondition(greeting.senderID == person.id)
+        _ = try await a("send", ["id": group, "key": greeting.key, "text": "Welcome!"])
+        try await second.wait("group quote") { $0.chat(groupID)?.last?.quote?.senderID == person.id }
+        let myGreeting = second.state.chat(groupID)!.last!.quote!
+        precondition(myGreeting.mine && myGreeting.text == "Thank you")
         _ = try await a("post", ["id": group, "type": "news", "text": "Greetings"])
         try await second.wait("received post") { $0.posts.first?.text == "Greetings" }
         _ = try await b("replyPost", ["id": groupID, "key": second.state.posts.first!.id, "text": "Reply"])
         try await first.wait("post reply") { $0.posts.first?.replies.first?.text == "Reply" }
-        let person = first.state.chat(group)!.people!.first { !$0.me }!
         _ = try await a("remove", ["id": group, "key": person.id])
         try await second.wait("removal") { $0.chat(groupID)?.closed == true }
         print("PASS: ephemeral messaging, read receipt, group approval, denial, reset, post reply, removal")
@@ -114,7 +139,7 @@ final class Peer {
         defer { native.engine.stop() }
         let run = native.engine.command
         _ = try await run("start", [:])
-        _ = try await run("profile", ["text": "Mac"])
+        _ = try await run("profile", ["text": "Mac", "avatar": "☕"])
         let web = Process()
         web.executableURL = URL(filePath: "/usr/bin/env")
         web.arguments = [
@@ -159,8 +184,8 @@ final class Peer {
         let a = Peer(directory: dir, key: key)
         let run = a.engine.command
         _ = try await run("start", [:])
-        try await a.wait("relay") { $0.online }
         _ = try await run("profile", ["text": "Алиса", "avatar": "🦊"])
+        try await a.wait("relay") { $0.online }
         let invite = try await run("invite", ["name": "Béa", "text": "Привет 👋"])
         let peer = Process()
         peer.executableURL = URL(filePath: "/usr/bin/env")
@@ -175,7 +200,10 @@ final class Peer {
         defer { if peer.isRunning { peer.terminate() } }
         try await a.wait("peer") { $0.chat(invite)?.last?.text == "Hello from upstream" }
         let chat = a.state.chat(invite)!
+        precondition(chat.previewOnly == true && chat.messages.count == 1)
         _ = try await run("history", ["id": chat.id])
+        let opened = a.state.chat(chat.id)!
+        precondition(opened.previewOnly == false && opened.messages.last?.id == chat.messages.last?.id)
         _ = try await run("send", ["id": chat.id, "text": "Reply from macOS"])
         try await a.wait("safety code") { $0.chat(invite)?.last?.text == chat.code!.joined() }
         try await a.wait("reaction") {
@@ -191,8 +219,8 @@ final class Peer {
         try await a.wait("post") { $0.posts.first?.text == "First post" }
         let b = Peer(directory: dir.appendingPathComponent("linked"), key: key)
         _ = try await b.engine.command("start")
-        try await b.wait("linking relay") { $0.online }
         let offer = try await b.engine.command("startLink", ["text": "Laptop"])
+        try await b.wait("linking relay") { $0.online }
         let link = b.state.links.first!.link!
         _ = try await run("accept", ["text": link])
         try await b.wait("linked") { $0.links.first?.code != nil }

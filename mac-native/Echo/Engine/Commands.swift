@@ -1,11 +1,23 @@
 import Foundation
 
 extension Engine {
+    func replyFields(_ c: Entry, _ key: String) throws -> J {
+        guard !key.isEmpty else { return [:] }
+        guard let original = try c.history.get(key), !original.b("deleted"), original.s("kind").isEmpty else {
+            throw EchoError(tr("chat.deleted"))
+        }
+        return ["re": c.ref(original)]
+    }
     func execute(_ action: String, _ params: J, forwarded: J? = nil) throws -> String {
         let id = params.s("id")
         let key = params.s("key")
         let text = params.s("text")
         let on = params.b("on")
+        if !id.isEmpty, let entry = (chats + joins + invites + links).first(where: { $0.id == id }),
+            !["mute", "archive", "delete", "hue", "block", "verify", "cancelSchedule"].contains(action)
+        {
+            try checkNetwork(entry)
+        }
         switch action {
         case "wake": wake()
         case "profile":
@@ -14,7 +26,7 @@ extension Engine {
             me["avatar"] = params["avatar"] as? String
             me["photo"] = params["photo"] as? String
             me["profV"] = now
-            for c in chats where !c.closed && !c.d.b("blocked") { try announce(c) }
+            for c in chats where onNetwork(c) && !c.closed && !c.d.b("blocked") { try announce(c) }
         case "receipts": prefs["readReceipts"] = on
         case "invite": return try invite(params, group: id.isEmpty ? nil : find(id)).id
         case "accept": return try accept(InvitationURL.parse(text), params.s("reply"))
@@ -52,7 +64,7 @@ extension Engine {
             let ref = c.ref(m)
             switch action {
             case "acceptShared":
-                guard !m.j("inv").isEmpty else { throw EchoError("Invitation not found") }
+                guard m.s("from") == "peer", !m.j("inv").isEmpty else { throw EchoError("Invitation not found") }
                 let joined = try accept(m.j("inv"))
                 m["accepted"] = true
                 c.put(m)
@@ -98,9 +110,7 @@ extension Engine {
             case "strict": try sendPayload(c, ["t": "strict", "on": on, "ttl": c.d.j("strict").i("ttl", 300)])
             case "read": try read(c)
             case "send":
-                var fields: J = ["text": text]
-                if !m.isEmpty { fields["re"] = ref }
-                try sendPayload(c, fields)
+                try sendPayload(c, replyFields(c, key).plus(["text": text]))
             case "edit":
                 try require(m.s("from") == "me" && !m.b("deleted"))
                 try sendPayload(c, ["t": "edit", "to": ref, "text": text, "buttons": [[String]]()])
@@ -148,14 +158,19 @@ extension Engine {
             case "schedule":
                 let at = (params["at"] as? NSNumber)?.int64Value ?? 0
                 try require(at > now)
-                c.d["scheduled"] = c.d.rows("scheduled") + [["id": newID(), "at": at, "text": text]]
+                let item = try replyFields(c, key).plus(["id": newID(), "at": at, "text": text])
+                c.d["scheduled"] = c.d.rows("scheduled") + [item]
             case "sendNow", "cancelSchedule":
                 if action == "sendNow", let item = c.d.rows("scheduled").first(where: { $0.s("id") == key }) {
-                    try sendPayload(c, ["text": item.s("text")])
+                    try sendPayload(c, item.only("text", "re"))
                 }
                 c.d["scheduled"] = c.d.rows("scheduled").filter { $0.s("id") != key }
             case "poll":
-                try sendPayload(c, ["t": "poll", "q": text, "opts": params.strings("options"), "multi": on])
+                try sendPayload(
+                    c,
+                    replyFields(c, key).plus([
+                        "t": "poll", "q": text, "opts": params.strings("options"), "multi": on,
+                    ]))
             case "vote": try sendPayload(c, ["t": "vote", "to": ref, "c": params["choices"] as? [Int] ?? []])
             case "endPoll": try sendPayload(c, ["t": "poll-close", "to": ref])
             case "post": try sendPayload(c, ["t": "post", "text": text, "p": params.s("type"), "os": on])
@@ -191,6 +206,7 @@ extension Engine {
         for id in contacts {
             let direct = try find(id)
             try require(direct.d.s("kind") == "direct" && c.admin)
+            try checkNetwork(direct)
             let i = try invite(["name": direct.title], group: c)
             try sendPayload(direct, ["t": "group-invite", "inv": i.inv, "g": c.title])
         }
@@ -236,7 +252,7 @@ extension Engine {
         peeks = peeks.filter { $0.value.d.i("created") > time - 600000 }
         if old != peeks.count { dirty = true }
         for c in chats where !c.closed && !c.d.b("blocked") {
-            for x in c.d.rows("scheduled") where x.i("at") <= time {
+            for x in c.d.rows("scheduled") where onNetwork(c) && x.i("at") <= time {
                 _ = try execute("sendNow", ["id": c.id, "key": x.s("id")])
                 dirty = true
             }
@@ -257,9 +273,10 @@ extension Engine {
                     ? e.i("seen") < time - min(600, max(0, e.i("ttl"))) * 1000 : e.i("at") < time - 86_400_000
             }
             if !due.isEmpty {
-                try expire(c, due)
+                try expire(c, due, tell: onNetwork(c))
                 dirty = true
             }
+            guard onNetwork(c) else { continue }
             let last = c.d.rows("rekeys").last
             let oldEpoch = last.map { $0.s("epoch") != String(c.d.i("epoch")) } ?? false
             if oldEpoch
@@ -276,7 +293,7 @@ extension Engine {
                 dirty = true
             }
         }
-        for l in links where l.d.b("confirmed") && l.d.i("retryAfter") < time { try share(l) }
+        for l in links where onNetwork(l) && l.d.b("confirmed") && l.d.i("retryAfter") < time { try share(l) }
         return dirty
     }
 }

@@ -1,5 +1,8 @@
 {
   "ru": {
+    "network.paused": "Этот чат в другой сети. Переключите режим Tor в настройках.",
+    "network.required": "Для этого приглашения включите Tor в настройках.",
+    "network.starting": "Дождитесь подключения к Tor.",
     "system.contactJoined": "{name} открыл(а) сообщение. Теперь вы на связи.",
     "system.historyRestored": "История восстановлена с устройства «{device}».",
     "system.groupInviteArchived": "Приглашение в группу.",
@@ -49,6 +52,9 @@
     "Safety code changed": "Код безопасности изменился. Сверьте код ещё раз."
   },
   "en": {
+    "network.paused": "This chat is on the other network. Switch Tor mode in Settings.",
+    "network.required": "Turn on Tor in Settings to use this invitation.",
+    "network.starting": "Wait for Tor to connect.",
     "chat.deleted": "Message deleted",
     "system.contactJoined": "{name} opened your message: you're now in touch",
     "system.historyRestored": "Chat restored from {device}.",

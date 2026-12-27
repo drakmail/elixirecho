@@ -1,4 +1,6 @@
-# Криптографические исходники Echo
+# Статические зависимости Echo
+
+## Криптографические исходники
 
 Содержимое этого каталога компилируется статически. Краткие файлы в `Echo/Crypto` позволяют Xcode компилировать файлы C с одинаковыми именами из разных каталогов раздельно. Публичные функции для Swift объявлены в `Echo/Crypto/Bridge.h`. Случайные байты предоставляет системный `arc4random_buf`.
 
@@ -10,3 +12,19 @@
 | `secp` | [bitcoin-core/secp256k1 v0.7.1](https://github.com/bitcoin-core/secp256k1/tree/1a53f4961f337b4d166c25fce72ef0dc88806618) | Ядро, таблицы и необходимые заголовки для модулей extrakeys и schnorrsig. Используется для подписей Nostr по BIP340 |
 
 Уведомления об авторских правах сохранены в исходниках и в [лицензиях приложения](../Resources/Licenses). При обновлении сверяйте размеры буферов и интерфейсы C в `Crypto.swift`, `Bridge.h` и `Bridge.c`. Проверяйте обе архитектуры и совместимость с веб-клиентом через `Scripts/build.sh` и `Scripts/test.sh`.
+
+## TorKit
+
+В `TorKit.xcframework` находится статическая библиотека macOS для arm64 и x86_64. Обычная сборка использует эту библиотеку и сгенерированный `Echo/TorKit.swift`. Держите их в одной ревизии. Исходники обёртки, версии пакетов и генератор UniFFI находятся в [TorKit](../TorKit).
+
+Для обновления нужны Xcode, Python 3 и rustup с версией из `TorKit/rust-toolchain`. При первой сборке Cargo загружает зависимости. Запустите из корня репозитория.
+
+```sh
+(cd TorKit && rustup target add aarch64-apple-darwin x86_64-apple-darwin)
+./Scripts/torkit.sh
+(cd TorKit && MACOSX_DEPLOYMENT_TARGET=15.0 cargo test --locked)
+./Scripts/test.sh
+./Scripts/build.sh
+```
+
+`Scripts/torkit.sh` использует оба Cargo.lock, собирает обе архитектуры, генерирует Swift и C, упаковывает XCFramework и обновляет уведомления в `Resources/Licenses/TorKit.txt`. При заполненном кеше работает с `CARGO_NET_OFFLINE=true`. Обновляйте Arti, TLS, корни доверия и остальные зависимости вместе с выпуском клиента. Тесты Rust используют потоки в памяти. Для отдельной проверки с публичными серверами см. [описание теста Tor](../README.md#проверка).

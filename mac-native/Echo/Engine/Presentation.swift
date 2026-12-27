@@ -44,6 +44,25 @@ extension Engine {
         file["thumb"] = f["thumb"] as? String
         return file
     }
+    private func senderID(_ m: J, _ c: Entry) -> String {
+        let key = c.ref(m).s("k")
+        return c.members.first { $0.s("key") == key }?.s("person") ?? key
+    }
+    // Resolve only the original message, even when it is itself a reply or outside the current page.
+    private func quoteView(_ ref: J, _ c: Entry) -> J? {
+        guard !ref.isEmpty else { return nil }
+        guard let key = c.history.key(ref.uid), let original = try? c.history.get(key) else {
+            return ["text": "", "mine": false, "deleted": true]
+        }
+        var quote: J = [
+            "id": original.s("uid", key), "senderID": senderID(original, c), "mine": original.s("from") == "me",
+            "deleted": original.b("deleted"),
+            "text": original.j("file").isEmpty ? preview(original) : original.s("text"),
+        ]
+        quote["sender"] = original["sender"] as? String
+        quote["file"] = fileView(original.j("file"))
+        return quote
+    }
     func messageView(_ m: J, _ c: Entry?) -> J {
         var text = m.j("file").isEmpty && m.j("poll").isEmpty ? preview(m) : m.s("text")
         if m.s("kind") == "system" && !m.s("key").isEmpty { text = tr(m.s("key"), m.j("params")) }
@@ -59,14 +78,31 @@ extension Engine {
         if let buttons = m["buttons"] as? [[String]], !buttons.isEmpty {
             view["buttons"] = buttons.filter { $0.count == 2 }
         }
-        if let c, !m.j("re").isEmpty, let id = c.history.key(m.j("re").uid), let ref = try? c.history.get(id) {
-            view["quote"] = preview(ref)
+        if let c {
+            if !m.b("deleted") { view["quote"] = quoteView(m.j("re"), c) }
+            if c.d.s("kind") == "group" { view["senderID"] = senderID(m, c) }
+        }
+        if ["group-invite", "dm-invite"].contains(m.s("kind")), !m.j("inv").isEmpty {
+            let inv = m.j("inv")
+            let secret = inv.bin("s")
+            let sent = invites.first { $0.secret == secret }
+            let joined = joins.first { $0.secret == secret }
+            var invitation: J = [
+                "title": m.s("g", inv.s("n")).cleanName, "own": m.s("from") == "me" || sent != nil,
+            ]
+            invitation["chatID"] = sent?.d["groupConvId"] ?? sent?.d["convId"] ?? joined?.d["convId"]
+            view["invitation"] = invitation
         }
         let reactions = m.j("reactions")
         let person = c?.myPerson ?? ""
         view["reactions"] = reactions.keys.sorted().compactMap { e -> J? in
             let people = reactions.strings(e)
-            return people.isEmpty ? nil : ["emoji": e, "count": people.count, "mine": people.contains(person)]
+            return people.isEmpty
+                ? nil
+                : [
+                    "emoji": e, "count": people.count, "mine": people.contains(person),
+                    "people": Array(people.prefix(3)),
+                ]
         }
         let p = m.j("poll")
         if !p.isEmpty {
@@ -173,13 +209,18 @@ extension Engine {
         let latest = try c.history.latest.flatMap { try c.history.get($0) }
         var view: J = [
             "id": c.id, "kind": c.d.s("kind"), "title": c.title, "created": c.d.i("created"), "tag": c.tag,
-            "unread": c.d.i("unread"),
+            "unread": c.d.i("unread"), "net": c.d.echoNetwork,
             "muted": c.muted, "verified": c.d.b("verified"), "archived": c.d.b("archived"),
             "blocked": c.d.b("blocked"), "closed": c.closed,
             "admin": c.admin, "rename": !group || c.myPerson == c.creator, "people": people,
-            "code": c.d.strings("codeEmoji"), "scheduled": c.d.rows("scheduled"),
+            "code": c.d.strings("codeEmoji"),
+            "scheduled": c.d.rows("scheduled").map { item -> J in
+                var scheduled = item.only("id", "text", "at")
+                scheduled["quote"] = quoteView(item.j("re"), c)
+                return scheduled
+            },
             "messages": try page.compactMap { try c.history.get($0) }.map { messageView($0, c) },
-            "older": start > 0, "newer": start + size < order.count,
+            "previewOnly": !active, "older": start > 0, "newer": start + size < order.count,
         ]
         if let latest, latest.s("id") != page.last { view["summary"] = messageView(latest, c) }
         view["avatar"] = group ? picture(c.d.j("pic")) : people.first { !$0.b("me") }?["avatar"] as? String
@@ -195,7 +236,7 @@ extension Engine {
     private func pendingView(_ x: Entry, _ kind: String) -> J {
         let d = x.d
         var v: J = [
-            "id": x.id, "kind": kind,
+            "id": x.id, "kind": kind, "net": x.d.echoNetwork,
             "title": d.s("label", d.j("hello").j("g").s("name", d.s("inviterName", "Invitation"))), "unread": 0,
             "created": d.i("created"), "messages": d.rows("outbox").map { messageView($0, nil) },
             "status": d.s("status"),
@@ -223,7 +264,7 @@ extension Engine {
                 views.append(pendingView(x, "join"))
             }
         }
-        let devices = links.map { l -> J in
+        let devices = links.filter(onNetwork).map { l -> J in
             var x: J = [
                 "id": l.id, "role": l.d.s("role"), "label": l.d.s("label", l.d.s("myLabel", "Mac")),
                 "confirmed": l.d.b("confirmed"),
@@ -233,7 +274,7 @@ extension Engine {
             return x
         }
         var posts = [J]()
-        for c in chats where !c.d.b("blocked") {
+        for c in chats where onNetwork(c) && !c.d.b("blocked") {
             for p in c.posts where !p.b("hidden") && p.s("deleted").isEmpty && p.i("ts") > now - 2_592_000_000 {
                 var v: J = [
                     "id": p.s("id"), "chat": c.id, "name": p.s("name"), "mine": p.b("mine"), "ts": p.i("ts"),
@@ -251,10 +292,11 @@ extension Engine {
                 posts.append(v)
             }
         }
-        let relays = Self.relays.enumerated().map {
+        let relays = relayURLs.enumerated().map {
             ["url": $1, "state": connected.contains($0) ? "open" : connecting.contains($0) ? "connecting" : "idle"]
         }
         var ui: J = [
+            "tor": tor, "torStatus": torStatus.rawValue,
             "revision": historyRevision, "chats": views, "chatOrder": chats.map(\.id),
             "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
             "pass": vault.protected, "book": book,

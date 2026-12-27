@@ -15,33 +15,59 @@ struct Sidebar: View {
     }
     var archiveCount: Int { model.data.chats.filter { $0.archived == true }.count }
 
+    private func headerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        IconButton(glyph: Image(systemName: symbol), label: label, size: 36, action: action)
+            .font(.system(size: 18, weight: .medium))
+    }
+
+    private var title: some View {
+        let action = archived ? L("Back") : L("Profile and settings")
+        return HStack(spacing: 6) {
+            Button {
+                if archived { archived = false } else { model.panel = .settings }
+            } label: {
+                HStack(spacing: 6) {
+                    if archived {
+                        Image(systemName: "chevron.left").frame(width: 16, height: 32)
+                    } else {
+                        Avatar(name: model.data.name ?? "", value: model.data.avatar, size: 32)
+                    }
+                    Text(archived ? L("Archived") : L("Chats")).lineLimit(1).minimumScaleFactor(0.85)
+                }.font(.fig(18, 700)).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(action).accessibilityLabel(action)
+            if model.data.tor {
+                Button {
+                    model.panel = .settings
+                } label: {
+                    Text("Tor").font(.fig(12, 700)).foregroundStyle(p.primary)
+                        .padding(.horizontal, 7).padding(.vertical, 4).background(p.soft, in: Capsule())
+                }.buttonStyle(.plain).fixedSize().help(model.data.torDescription)
+            }
+        }
+        // Leave room for the three trailing actions even in the archive with Tor enabled.
+        .frame(maxWidth: 140, alignment: .leading).foregroundStyle(p.text)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if archived {
-                    IconButton("arrow-left", L("Back", "Назад")) { archived = false }
-                } else {
-                    Button {
-                        model.panel = .settings
-                    } label: {
-                        Avatar(name: model.data.name ?? "", value: model.data.avatar, size: 40)
-                    }.buttonStyle(.plain).help(L("Profile and settings", "Профиль и настройки"))
-                }
-                Text(archived ? L("Archived", "Архив") : L("Chats", "Чаты")).font(.fig(26, 700))
+            HStack(spacing: 0) {
                 Spacer()
                 if !model.data.chats.isEmpty {
-                    IconButton("search", L("Search", "Поиск")) { model.search.toggle() }
+                    headerButton("magnifyingglass", L("Search")) { model.search.toggle() }
                 }
-                IconButton("qr-code", L("Open an Echo link or QR code", "Открыть ссылку или QR-код Echo")) {
+                headerButton("qrcode", L("Open an Echo link or QR code")) {
                     model.panel = .open
                 }
-            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+                headerButton("square.and.pencil", L("New message")) {
+                    model.panel = .compose()
+                }.foregroundStyle(p.primary)
+            }.padding(.trailing, 10).windowHeader()
             if model.search {
                 HStack {
                     Icon("search", 18)
-                    TextField(L("Search chats and messages", "Поиск чатов и сообщений"), text: $query)
+                    TextField(L("Search chats and messages"), text: $query)
                         .textFieldStyle(.plain).focused($focused).onExitCommand { model.search = false }
-                    IconButton("x", L("Close", "Закрыть")) { model.search = false }
+                    IconButton("x", L("Close")) { model.search = false }
                 }.padding(.leading, 14).background(p.input, in: Capsule()).padding(.horizontal, 16).padding(
                     .bottom, 8
                 )
@@ -65,19 +91,18 @@ struct Sidebar: View {
                     if model.data.chats.isEmpty {
                         VStack(spacing: 12) {
                             Logo(size: 56)
-                            Text(L("Your first sealed message", "Первое личное сообщение")).font(.fig(20, 600))
+                            Text(L("Your first sealed message")).font(.fig(20, 600))
                             Hint(
                                 L(
-                                    "Pick someone and write: they get a link by text or email, read your message in their browser and reply.",
-                                    "Выберите собеседника и напишите сообщение. По ссылке из СМС или письма он сможет прочитать его и ответить в браузере."
+                                    "Pick someone and write: they get a link by text or email, read your message in their browser and reply."
                                 ))
-                            Button(L("Write to someone", "Написать сообщение")) { model.panel = .compose() }
+                            Button(L("Write to someone")) { model.panel = .compose() }
                                 .buttonStyle(Pill(fill: false, height: 52))
                         }.multilineTextAlignment(.center).padding(.horizontal, 24).padding(.top, 42)
                     }
                     ForEach(chats) { chat in ChatRow(chat: chat) }
                     if !archived && archiveCount > 0 && query.isEmpty {
-                        ActionRow("archive", L("Archived", "Архив") + " (\(archiveCount))") { archived = true }
+                        ActionRow("archive", L("Archived") + " (\(archiveCount))") { archived = true }
                     }
                     if !query.trimmed.isEmpty {
                         ForEach(model.data.chats) { chat in
@@ -95,26 +120,26 @@ struct Sidebar: View {
                     }
                 }.padding(.horizontal, 8).padding(.bottom, 8)
             }
-            if !model.data.chats.isEmpty {
-                Button {
-                    model.panel = .compose()
-                } label: {
-                    HStack(spacing: 8) {
-                        Icon("pencil")
-                        Text(L("Write", "Написать")).font(.fig(17, 600))
-                    }
-                    .foregroundStyle(p.onSoft).padding(.horizontal, 20).frame(height: 56)
-                    .background(p.soft, in: RoundedRectangle(cornerRadius: 18)).shadow(
-                        color: .black.opacity(0.14), radius: 6, y: 3)
-                }.buttonStyle(.plain).padding(16).frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            p["line"].frame(height: 1)
             HStack(spacing: 0) {
-                tab(.chats, "message-square", L("Chats", "Чаты"))
-                tab(.contacts, "users", L("Contacts", "Контакты"))
-                tab(.posts, "file-text", L("Posts", "Посты"))
-            }.frame(height: 66)
-        }.onChange(of: archiveCount) { _, n in if n == 0 { archived = false } }
+                tab(.chats, "message-square", L("Chats"))
+                tab(.contacts, "users", L("Contacts"))
+                tab(.posts, "file-text", L("Posts"))
+            }.frame(height: ChatLayout.bottomBarHeight)
+                .overlay(alignment: .top) { p["line"].frame(height: 1) }
+        }
+        .toolbar {
+            let item = ToolbarItem(placement: .navigation) { title }
+            #if compiler(>=6.2)
+                if #available(macOS 26, *) {
+                    item.sharedBackgroundVisibility(.hidden)
+                } else {
+                    item
+                }
+            #else
+                item
+            #endif
+        }
+        .onChange(of: archiveCount) { _, n in if n == 0 { archived = false } }
     }
     func tab(_ id: SectionID, _ icon: String, _ title: String) -> some View {
         let active = model.section == id
@@ -141,14 +166,14 @@ struct ChatRow: View {
     var active: Bool { model.selected == chat.id && model.section == .chats }
     var subtitle: String {
         if let match { return match.preview }
-        if chat.kind == "invite" { return L("Not opened yet", "Ещё не открыто") }
+        if chat.kind == "invite" { return L("Not opened yet") }
         if chat.kind == "join" {
             return chat.status == "waiting"
-                ? L("Waiting for confirmation", "Ждём подтверждения")
-                : L("Invitation declined", "Приглашение отклонено")
+                ? L("Waiting for confirmation")
+                : L("Invitation declined")
         }
-        if let draft = model.drafts[chat.id], !draft.isEmpty { return L("Draft · ", "Черновик · ") + draft }
-        return chat.last?.preview ?? L("Conversation opened", "Чат открыт")
+        if let draft = model.drafts[chat.id], !draft.isEmpty { return L("Draft · ") + draft }
+        return chat.last?.preview ?? L("Conversation opened")
     }
     var body: some View {
         Button {
@@ -159,6 +184,10 @@ struct ChatRow: View {
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
                         Text(chat.title).font(.fig(17, chat.unread > 0 ? 700 : 600)).lineLimit(1)
+                        if !model.data.onNetwork(chat) {
+                            Image(systemName: "pause.circle").foregroundStyle(p.muted)
+                                .help(L("Paused until you switch networks"))
+                        }
                         if chat.muted == true { Icon("bell-off", 15) }
                         Spacer(minLength: 4)
                         Text((match?.date ?? chat.date).inList).font(.fig(13, 500)).foregroundStyle(
@@ -189,44 +218,54 @@ struct ChatRow: View {
         }.buttonStyle(.plain).onHover { hover = $0 }
             .contextMenu {
                 if !chat.pending {
-                    Button(L("Details", "Сведения")) {
+                    Button(L("Details")) {
                         model.open(chat.id)
                         model.details = true
-                    }
-                    Button(chat.muted == true ? L("Unmute", "Включить звук") : L("Mute", "Без звука")) {
+                    }.disabled(!model.data.onNetwork(chat))
+                    Button(chat.muted == true ? L("Unmute") : L("Mute")) {
                         model.run("mute", ["id": chat.id, "on": chat.muted != true])
                     }
-                    Button(chat.archived == true ? L("Unarchive", "Вернуть из архива") : L("Archive", "В архив")) {
+                    Button(chat.archived == true ? L("Unarchive") : L("Archive")) {
                         model.run("archive", ["id": chat.id, "on": chat.archived != true])
                     }
                 }
-                if let url = chat.link { Button(L("Show link", "Показать ссылку")) { model.panel = .share(url) } }
-                Button(L("Delete chat", "Удалить чат"), role: .destructive) { model.deleting = chat.id }
+                if model.data.onNetwork(chat), let url = chat.link {
+                    Button(L("Show link")) { model.panel = .share(url) }
+                }
+                Button(L("Delete chat"), role: .destructive) { model.deleting = chat.id }
             }
     }
 }
 struct Ticks: View {
     let message: Message
+    var inBubble = false
+    var onPhoto = false
     @Environment(\.palette) var p
+    private var color: Color {
+        if message.failed { return p["danger"] }
+        if onPhoto { return .white }
+        if message.delivery == "r" { return p["tick-read"] }
+        return inBubble ? p.meta(true) : p.muted
+    }
     var body: some View {
         let waiting = ["sending", "retrying", "queued", "uploading"].contains(message.status)
         Icon(
             message.failed
                 ? "triangle-alert" : waiting ? "clock" : message.delivery != nil ? "check-check" : "check", 16
         )
-        .foregroundStyle(message.failed ? p["danger"] : message.delivery == "r" ? p["tick-read"] : p.muted)
+        .foregroundStyle(color)
     }
 }
 extension Date {
     var inList: String {
         if Calendar.current.isDateInToday(self) { return time }
-        if Calendar.current.isDateInYesterday(self) { return L("Yesterday", "Вчера") }
+        if Calendar.current.isDateInYesterday(self) { return L("Yesterday") }
         if timeIntervalSinceNow > -518400 { return formatted(.dateTime.weekday(.abbreviated)) }
         return formatted(.dateTime.day().month(.abbreviated))
     }
     var dayLabel: String {
-        if Calendar.current.isDateInToday(self) { return L("Today", "Сегодня") }
-        if Calendar.current.isDateInYesterday(self) { return L("Yesterday", "Вчера") }
+        if Calendar.current.isDateInToday(self) { return L("Today") }
+        if Calendar.current.isDateInYesterday(self) { return L("Yesterday") }
         return formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 }
@@ -240,12 +279,12 @@ struct ContactsView: View {
             LazyVStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Avatar(name: model.data.name ?? "", value: model.data.avatar, size: 40)
-                    Text(L("Contacts", "Контакты")).font(.fig(26, 700))
+                    Text(L("Contacts")).font(.fig(26, 700))
                 }.padding(.vertical, 10)
-                Field(L("Search contacts", "Найти контакт"), $query)
-                ActionRow("user-plus", L("New contact", "Новый контакт")) { model.panel = .compose() }
-                ActionRow("users", L("New group", "Новая группа")) { model.panel = .group }
-                ActionRow("qr-code", L("Open an Echo link or QR code", "Ссылка или QR-код Echo")) {
+                Field(L("Search contacts"), $query)
+                ActionRow("user-plus", L("New contact")) { model.panel = .compose() }
+                ActionRow("users", L("New group")) { model.panel = .group }
+                ActionRow("qr-code", L("Open an Echo link or QR code", context: "contacts")) {
                     model.panel = .open
                 }
                 ForEach(

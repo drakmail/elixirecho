@@ -8,6 +8,7 @@ struct WelcomeView: View {
     @State var invalid = false
 
     func submit() {
+        guard !model.changingNetwork else { return }
         guard !name.trimmed.isEmpty else {
             invalid = true
             return
@@ -18,44 +19,43 @@ struct WelcomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Logo().padding(.bottom, 16)
-                Text(L("Sealed messages, no account", "Личные сообщения без регистрации"))
+                Text(L("Sealed messages, no account"))
                     .font(.fig(32, 700)).padding(.bottom, 8)
                 Text(
                     L(
-                        "Write to anyone by text message or email: your message is encrypted, they read it in their browser and reply to you.",
-                        "Отправьте ссылку по СМС или почте. Получатель откроет зашифрованное сообщение в браузере и сможет сразу ответить."
+                        "Write to anyone by text message or email: your message is encrypted, they read it in their browser and reply to you."
                     )
                 )
                 .lineSpacing(4).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true).padding(
                     .bottom, 18)
                 HStack(spacing: 16) {
-                    perk("lock", L("End-to-end encrypted", "Сквозное шифрование"))
-                    perk("user-x", L("No account, no phone number", "Без номера телефона"))
-                    perk("package-x", L("Nothing to install", "Ответ из браузера"))
+                    perk("lock", L("End-to-end encrypted"))
+                    perk("user-x", L("No account, no phone number"))
+                    perk("package-x", L("Nothing to install"))
                 }.padding(.bottom, 20)
                 Card {
-                    Text(L("What do your contacts call you?", "Как вас зовут?")).font(.fig(17, 600))
-                    Field(L("Your first name", "Ваше имя"), $name).onSubmit(submit).onChange(of: name) { _, _ in
+                    Text(L("What do your contacts call you?")).font(.fig(17, 600))
+                    Field(L("Your first name"), $name).onSubmit(submit).onChange(of: name) { _, _ in
                         invalid = false
                     }
                     if invalid {
-                        Text(L("Enter your name", "Введите имя")).foregroundStyle(p["danger"]).font(.fig(14))
+                        Text(L("Enter your name")).foregroundStyle(p["danger"]).font(.fig(14))
                     }
-                    Text(L("An avatar? (optional)", "Аватар (по желанию)")).font(.fig(17, 600))
+                    Text(L("An avatar? (optional)")).font(.fig(17, 600))
                     AvatarPicker(selection: $avatar)
-                    Button(L("Let's go", "Начать"), action: submit).buttonStyle(Pill(height: 52)).disabled(
-                        model.busy > 0)
+                    Divider()
+                    TorControl(onboarding: true)
+                    Button(L("Let's go"), action: submit).buttonStyle(Pill(height: 52)).disabled(
+                        model.busy > 0 || model.changingNetwork)
                     Hint(
-                        L(
-                            "Your name stays on this device: only the people you chat with see it.",
-                            "Ваше имя хранится на этом Mac. Его видят только ваши собеседники."))
+                        L("Your name stays on this device: only the people you chat with see it."))
                 }
-                Text(L("Already using Echo on another device?", "Уже пользуетесь Echo на другом устройстве?"))
+                Text(L("Already using Echo on another device?"))
                     .padding(.top, 22).padding(.bottom, 14)
-                Button(L("Get my chats on this device", "Перенести мои чаты на этот Mac")) {
+                Button(L("Get my chats on this device")) {
                     model.panel = .pairing()
                 }
-                .buttonStyle(Pill(kind: .soft))
+                .buttonStyle(Pill(kind: .soft)).disabled(model.changingNetwork)
             }.frame(width: 592, alignment: .leading).padding(.top, 28).padding(.bottom, 32).frame(
                 maxWidth: .infinity)
         }
@@ -75,10 +75,10 @@ struct UnlockView: View {
     var body: some View {
         VStack(spacing: 22) {
             Logo()
-            Text(L("Unlock Echo", "Разблокировать Echo")).font(.fig(26, 700))
+            Text(L("Unlock Echo")).font(.fig(26, 700))
             Card {
-                Field(L("Passphrase", "Пароль"), $pass, secure: true).onSubmit(unlock)
-                Button(L("Unlock", "Открыть"), action: unlock).buttonStyle(Pill()).disabled(
+                Field(L("Passphrase"), $pass, secure: true).onSubmit(unlock)
+                Button(L("Unlock"), action: unlock).buttonStyle(Pill()).disabled(
                     pass.isEmpty || model.busy > 0)
             }
         }.frame(width: 440).frame(maxWidth: .infinity, maxHeight: .infinity)

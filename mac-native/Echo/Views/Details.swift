@@ -12,8 +12,8 @@ struct DetailsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    IconButton("arrow-left", L("Back", "Назад")) { model.details = false }
-                    Text(chat.group ? L("Group details", "О группе") : L("Chat details", "О чате")).font(
+                    IconButton("arrow-left", L("Back")) { model.details = false }
+                    Text(chat.group ? L("Group details") : L("Chat details")).font(
                         .fig(26, 700))
                 }
                 Card {
@@ -23,8 +23,8 @@ struct DetailsView: View {
                     }.frame(maxWidth: .infinity)
                     if chat.rename == true {
                         HStack {
-                            Field(L("Name", "Имя"), $name)
-                            Button(L("Rename", "Переименовать")) {
+                            Field(L("Name"), $name)
+                            Button(L("Rename")) {
                                 model.run("rename", ["id": chat.id, "text": String(name.trimmed.prefix(60))])
                             }
                             .buttonStyle(Pill(kind: .soft, fill: false)).disabled(
@@ -32,16 +32,15 @@ struct DetailsView: View {
                         }
                     }
                     if p.theme == "prairie" && p.accent == "auto" { hues }
-                    toggle(L("Mute notifications", "Без уведомлений"), "mute", chat.muted)
-                    toggle(L("Archive", "В архиве"), "archive", chat.archived)
+                    toggle(L("Mute notifications"), "mute", chat.muted)
+                    toggle(L("Archive", context: "toggle"), "archive", chat.archived)
                 }
                 if chat.group { members }
                 Card {
-                    Text(L("Safety code", "Код безопасности")).font(.fig(20, 600))
+                    Text(L("Safety code")).font(.fig(20, 600))
                     Hint(
                         L(
-                            "Compare these ten emoji in person or over a trusted call. They should match in the same order.",
-                            "Сверьте эти десять эмодзи при встрече или по доверенному каналу связи. Порядок должен совпадать."
+                            "Compare these ten emoji in person or over a trusted call. They should match in the same order."
                         ))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5)) {
                         ForEach(Array((chat.code ?? []).enumerated()), id: \.offset) { _, item in
@@ -49,10 +48,10 @@ struct DetailsView: View {
                         }
                     }.padding(8)
                     if chat.verified == true {
-                        Label(L("Verified", "Проверено"), systemImage: "checkmark.seal.fill").foregroundStyle(
+                        Label(L("Verified"), systemImage: "checkmark.seal.fill").foregroundStyle(
                             p.primary)
                     } else {
-                        Button(L("The codes match", "Коды совпадают")) {
+                        Button(L("The codes match")) {
                             model.run("verify", ["id": chat.id, "code": chat.code ?? []])
                         }.buttonStyle(Pill(kind: .soft))
                     }
@@ -60,27 +59,26 @@ struct DetailsView: View {
                 Card {
                     if !chat.group {
                         if chat.people?.contains(where: { $0.bot }) != true {
-                            toggle(L("Strict privacy", "Строгая приватность"), "strict", chat.strict?.me)
+                            toggle(L("Strict privacy"), "strict", chat.strict?.me)
                             Hint(
                                 L(
-                                    "Both people must agree. Messages are delivered only while online and disappear after reading.",
-                                    "Включается по согласию обоих. Сообщения доставляются только онлайн и исчезают после прочтения."
+                                    "Both people must agree. Messages are delivered only while online and disappear after reading."
                                 ))
                             if chat.strict?.peer == true {
-                                Hint(L("Your contact enabled this setting.", "Собеседник включил этот режим."))
+                                Hint(L("Your contact enabled this setting."))
                             }
                         }
-                        toggle(L("Block contact", "Заблокировать контакт"), "block", chat.blocked)
+                        toggle(L("Block contact"), "block", chat.blocked)
                     } else if chat.admin != true && chat.closed != true {
-                        Button(L("Leave group", "Выйти из группы")) { leave = true }.buttonStyle(
+                        Button(L("Leave group")) { leave = true }.buttonStyle(
                             Pill(kind: .danger)
                         )
-                        .alert(L("Leave this group?", "Выйти из группы?"), isPresented: $leave) {
-                            Button(L("Leave", "Выйти"), role: .destructive) { model.run("leave", ["id": chat.id]) }
-                            Button(L("Cancel", "Отмена"), role: .cancel) {}
+                        .alert(L("Leave this group?"), isPresented: $leave) {
+                            Button(L("Leave"), role: .destructive) { model.run("leave", ["id": chat.id]) }
+                            Button(L("Cancel"), role: .cancel) {}
                         }
                     }
-                    Button(L("Delete chat", "Удалить чат")) { model.deleting = chat.id }.buttonStyle(
+                    Button(L("Delete chat")) { model.deleting = chat.id }.buttonStyle(
                         Pill(kind: .danger))
                 }
             }.frame(maxWidth: 650).padding(20).frame(maxWidth: .infinity)
@@ -92,7 +90,7 @@ struct DetailsView: View {
     }
     var hues: some View {
         HStack {
-            Text(L("Chat colour", "Цвет чата"))
+            Text(L("Chat colour"))
             Spacer()
             ForEach(Palette.hues, id: \.self) { hue in
                 let color = Palette.table["hue-" + hue + (p.dark ? "-dark" : "-light")]?["primary"] ?? p.primary
@@ -107,53 +105,53 @@ struct DetailsView: View {
     }
     var members: some View {
         Card {
-            Text(L("Members", "Участники")).font(.fig(20, 600))
+            Text(L("Members")).font(.fig(20, 600))
             ForEach(chat.people ?? []) { person in
                 HStack {
                     Avatar(name: person.name, value: person.avatar, size: 40)
-                    Text(person.name + (person.me ? L(" (you)", " (вы)") : ""))
+                    Text(person.name + (person.me ? L(" (you)") : ""))
                     Spacer()
-                    if person.admin { Hint(L("Admin", "Администратор")) }
+                    if person.admin { Hint(L("Admin")) }
                     if chat.admin == true && !person.me {
-                        IconButton("user-minus", L("Remove", "Удалить")) { removing = person }
+                        IconButton("user-minus", L("Remove")) { removing = person }
                     }
                 }
             }
             if chat.admin == true {
-                Button(L("Add members", "Добавить участников")) { model.panel = .members(chat.id) }.buttonStyle(
+                Button(L("Add members")) { model.panel = .members(chat.id) }.buttonStyle(
                     Pill(kind: .soft))
                 if let link = chat.link {
-                    ActionRow("link", L("Invitation link", "Пригласительная ссылка")) { model.panel = .share(link) }
-                    toggle(L("Approve each newcomer", "Подтверждать вступление"), "approval", chat.approval)
+                    ActionRow("link", L("Invitation link")) { model.panel = .share(link) }
+                    toggle(L("Approve each newcomer"), "approval", chat.approval)
                     ForEach(chat.requests ?? []) { r in
                         HStack {
                             Text(r.name)
                             Spacer()
-                            Button(L("Accept", "Принять")) { review(r, true) }.buttonStyle(
+                            Button(L("Accept")) { review(r, true) }.buttonStyle(
                                 Pill(kind: .soft, fill: false, height: 36))
-                            Button(L("Decline", "Отклонить")) { review(r, false) }.buttonStyle(
+                            Button(L("Decline")) { review(r, false) }.buttonStyle(
                                 Pill(kind: .danger, fill: false, height: 36))
                         }
                     }
-                    Button(L("Revoke link", "Отозвать ссылку")) { confirming = true }.buttonStyle(
+                    Button(L("Revoke link")) { confirming = true }.buttonStyle(
                         Pill(kind: .danger)
                     )
-                    .alert(L("Revoke this invitation link?", "Отозвать ссылку?"), isPresented: $confirming) {
-                        Button(L("Revoke", "Отозвать"), role: .destructive) {
+                    .alert(L("Revoke this invitation link?"), isPresented: $confirming) {
+                        Button(L("Revoke"), role: .destructive) {
                             model.run("deleteLink", ["id": chat.id])
                         }
-                        Button(L("Cancel", "Отмена"), role: .cancel) {}
+                        Button(L("Cancel"), role: .cancel) {}
                     }
                 }
             }
         }.alert(
-            L("Remove member?", "Удалить участника?"),
+            L("Remove member?"),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing
         ) { person in
-            Button(L("Remove", "Удалить"), role: .destructive) {
+            Button(L("Remove"), role: .destructive) {
                 model.run("remove", ["id": chat.id, "key": person.id])
             }
-            Button(L("Cancel", "Отмена"), role: .cancel) {}
+            Button(L("Cancel"), role: .cancel) {}
         }
     }
     func review(_ r: JoinRequest, _ approve: Bool) {
@@ -168,22 +166,20 @@ struct PostsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text(L("Posts", "Посты")).font(.fig(26, 700))
+                    Text(L("Posts")).font(.fig(26, 700))
                     Spacer()
-                    Button(hasGroup ? L("New post", "Новый пост") : L("New group", "Новая группа")) {
+                    Button(hasGroup ? L("New post") : L("New group")) {
                         model.panel = hasGroup ? .post : .group
                     }.buttonStyle(Pill(kind: .soft, fill: false, height: 42))
                 }
                 if model.data.posts.isEmpty {
                     VStack(spacing: 14) {
                         Logo(size: 56)
-                        Text(L("Posts from your groups", "Публикации из ваших групп")).font(.fig(20, 600))
+                        Text(L("Posts from your groups")).font(.fig(20, 600))
                         Hint(
                             hasGroup
-                                ? L("Share something with your group.", "Поделитесь новостями с группой.")
-                                : L(
-                                    "Create or join a group to see posts here.",
-                                    "Создайте группу или вступите в неё, чтобы видеть здесь публикации."))
+                                ? L("Share something with your group.")
+                                : L("Create or join a group to see posts here."))
                     }.frame(maxWidth: .infinity).padding(.top, 50)
                 }
                 ForEach(model.data.posts) { post in
@@ -218,14 +214,14 @@ struct PostCard: View {
                     if !post.mine {
                         ForEach(["insightful", "funny", "touching", "useful", "aggressive", "dubious"], id: \.self)
                         { word in
-                            Button(postLabel(word)) {
+                            Button(L(word.capitalized)) {
                                 model.run("take", ["id": group.id, "key": post.id, "text": word])
                             }
                         }
                     }
-                    Button(L("Hide", "Скрыть")) { model.run("hidePost", args) }
+                    Button(L("Hide")) { model.run("hidePost", args) }
                     if post.mine || group.admin == true {
-                        Button(L("Delete", "Удалить"), role: .destructive) { model.run("deletePost", args) }
+                        Button(L("Delete"), role: .destructive) { model.run("deletePost", args) }
                     }
                 } label: {
                     Icon("ellipsis")
@@ -234,7 +230,7 @@ struct PostCard: View {
             if let file = post.file { FileView(file: file, id: group.id, key: post.id, post: true) }
             if !post.text.isEmpty { Text(post.text).textSelection(.enabled) }
             if post.status == "failed" || post.status == "retrying" {
-                Button(L("Retry", "Повторить")) { model.run("retryPost", args) }.buttonStyle(.link)
+                Button(L("Retry")) { model.run("retryPost", args) }.buttonStyle(.link)
             }
             ForEach(post.takes.indices, id: \.self) { i in Hint(post.takes[i]) }
             ForEach(post.replies) { comment in
@@ -244,8 +240,8 @@ struct PostCard: View {
                 }
             }
             HStack {
-                Field(L("Reply", "Ответить"), $reply).onSubmit(send)
-                IconButton("send-horizontal", L("Send", "Отправить"), action: send).disabled(reply.trimmed.isEmpty)
+                Field(L("Reply"), $reply).onSubmit(send)
+                IconButton("send-horizontal", L("Send"), action: send).disabled(reply.trimmed.isEmpty)
             }
         }
     }
@@ -263,29 +259,20 @@ struct PostForm: View {
     var groups: [Chat] { model.data.active.filter { $0.group } }
     var body: some View {
         Card {
-            Picker(L("Group", "Группа"), selection: $id) { ForEach(groups) { g in Text(g.title).tag(g.id) } }
+            Picker(L("Group"), selection: $id) { ForEach(groups) { g in Text(g.title).tag(g.id) } }
                 .onAppear { id = groups.first?.id ?? "" }
-            Picker(L("Category", "Категория"), selection: $type) {
+            Picker(L("Category"), selection: $type) {
                 ForEach(["news", "opinion", "humour", "question", "good", "help"], id: \.self) { item in
-                    Text(postLabel(item)).tag(item)
+                    Text(L(item.capitalized)).tag(item)
                 }
             }
-            Field(L("Write a post", "Текст публикации"), $text, lines: 5)
-            Toggle(L("Allow sharing", "Разрешить делиться"), isOn: $sharing).toggleStyle(.switch)
-            Button(L("Publish", "Опубликовать")) {
+            Field(L("Write a post"), $text, lines: 5)
+            Toggle(L("Allow sharing"), isOn: $sharing).toggleStyle(.switch)
+            Button(L("Publish")) {
                 model.run("post", ["id": id, "text": text.trimmed, "type": type, "on": sharing]) { _ in
                     model.panel = nil
                 }
             }.buttonStyle(Pill()).disabled(text.trimmed.isEmpty || id.isEmpty || model.busy > 0)
         }
     }
-}
-
-private func postLabel(_ item: String) -> String {
-    let labels = [
-        "news": "Новости", "opinion": "Мнение", "humour": "Юмор", "question": "Вопрос", "good": "Хорошие новости",
-        "help": "Помощь", "insightful": "Содержательно", "funny": "Забавно", "touching": "Трогательно",
-        "useful": "Полезно", "aggressive": "Агрессивно", "dubious": "Сомнительно",
-    ]
-    return L(item.capitalized, labels[item] ?? item)
 }

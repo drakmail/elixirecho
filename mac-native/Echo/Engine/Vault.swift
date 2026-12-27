@@ -49,8 +49,9 @@ final class Vault {
     }
 
     private static func keychainKey() throws -> SymmetricKey {
+        let bundleID = Bundle.main.bundleIdentifier ?? "org.elixirecho.mac"
         let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.elixirecho.mac.vault",
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: bundleID + ".vault",
             kSecAttrAccount as String: "EchoMac-v1", kSecAttrSynchronizable as String: false,
         ]
         var read = query

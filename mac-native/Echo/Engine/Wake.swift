@@ -64,22 +64,24 @@ enum Wake {
         }
         return req
     }
-    static func send(_ target: J, ttl: Int = 86400) {
-        #if !TESTING
-            guard let req = try? request(target, ttl) else { return }
-            let config = URLSessionConfiguration.ephemeral
-            config.httpCookieStorage = nil
-            config.urlCredentialStorage = nil
-            config.urlCache = nil
-            let session = URLSession(configuration: config, delegate: WakeDelegate(), delegateQueue: nil)
-            session.dataTask(with: req).resume()
-            session.finishTasksAndInvalidate()
-        #endif
-    }
 }
 extension Engine {
+    func sendWake(_ target: J, ttl: Int = 86400) {
+        #if !TESTING
+            guard !tor, !stopped, let req = try? Wake.request(target, ttl) else { return }
+            if wakeSession == nil {
+                let config = URLSessionConfiguration.ephemeral
+                config.httpCookieStorage = nil
+                config.urlCredentialStorage = nil
+                config.urlCache = nil
+                wakeSession = URLSession(configuration: config, delegate: WakeDelegate(), delegateQueue: nil)
+            }
+            wakeSession?.dataTask(with: req).resume()
+        #endif
+    }
     func notifyPeers(_ item: J) {
-        guard !item.s("message").isEmpty, let c = try? find(item.s("chat")), !c.d.j("strict").b("active"),
+        guard !tor, !item.s("message").isEmpty, let c = try? find(item.s("chat")), onNetwork(c),
+            !c.d.j("strict").b("active"),
             !c.closed, !c.d.b("blocked")
         else { return }
         for row in c.members where row.s("key") != c.mine {
@@ -88,7 +90,7 @@ extension Engine {
             let target = c.d.j("pushTargets").j(key)
             guard !target.isEmpty, (lastWake[slot] ?? 0) < now - 30000 else { continue }
             lastWake[slot] = now
-            Wake.send(target)
+            sendWake(target)
         }
     }
 }

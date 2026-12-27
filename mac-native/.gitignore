@@ -5,3 +5,7 @@ build/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+Echo.local.xcconfig
+
+TorKit/target/
+TorKit/bindgen/target/

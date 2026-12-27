@@ -50,11 +50,12 @@ extension Engine {
             ordered = Array(state.strings("seen").suffix(5000))
             seenCursor = ordered.count
         } else {
+            let useIndex = state.s("historyIndex") == History.indexVersion
             chats = try state.strings("chats").map { id in
                 let c = try Entry(db.required("chats", id))
                 try require(c.id == id, "Chat identity mismatch")
                 try c.restore()
-                try c.history.load(db, c, c.d.i("historyCount", -1))
+                try c.history.load(db, c, c.d.i("historyCount", -1), useIndex: useIndex)
                 c.d["historyCount"] = nil
                 c.dirty = false
                 return c
@@ -148,12 +149,13 @@ extension Engine {
         let root: J = [
             "me": me, "prefs": prefs, "chats": ids, "invites": invites.map(\.d),
             "joins": joins.map(\.d), "links": links.map(\.d), "addressBook": book,
-            "outbox": outIDs, "inbox": inIDs, "seenCursor": seenCursor,
+            "outbox": outIDs, "inbox": inIDs, "seenCursor": seenCursor, "historyIndex": History.indexVersion,
         ]
         try store.transaction {
             for id in savedChats.subtracting(current) {
                 try store.delete("chats", id)
                 try store.delete("messages/" + id)
+                try store.delete("historyIndex/" + id)
             }
             for c in chats where c.dirty || c.history.dirty {
                 c.history.attach(store, c.id)

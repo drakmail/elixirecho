@@ -1,10 +1,20 @@
 import CoreText
 import SwiftUI
 
-func L(_ english: String, _ russian: String) -> String {
-    let language = UserDefaults.standard.string(forKey: "language") ?? "system"
-    return language == "ru" || (language == "system" && Locale.preferredLanguages.first?.hasPrefix("ru") == true)
-        ? russian : english
+enum AppLanguage {
+    static var isRussian: Bool {
+        let language = UserDefaults.standard.string(forKey: "language") ?? "system"
+        if language != "system" { return language == "ru" }
+        guard let preferred = Locale.preferredLanguages.first else { return false }
+        return Locale.Language(identifier: preferred).languageCode == "ru"
+    }
+    static let russian = Bundle(url: Assets.root.appendingPathComponent("ru.lproj"))
+}
+
+func L(_ english: String, context: String? = nil) -> String {
+    guard AppLanguage.isRussian, let bundle = AppLanguage.russian else { return english }
+    let key = context.map { "\(english) (\($0))" } ?? english
+    return bundle.localizedString(forKey: key, value: english, table: nil)
 }
 
 enum Assets {
@@ -67,7 +77,7 @@ struct Palette {
 
     init(
         _ theme: String = "prairie", dark: Bool = false, accent: String = "auto", wall: String = "auto",
-        colored: Bool = true, size: CGFloat = 17
+        colored: Bool = true, size: CGFloat = 15
     ) {
         self.theme = theme
         self.dark = dark
@@ -95,6 +105,17 @@ struct Palette {
     var second: Color { self["surface-2"] }
     var mine: Color { colored ? self["bubble-mine"] : input }
     var onMine: Color { colored ? self["on-bubble-mine"] : text }
+    func meta(_ mine: Bool) -> Color {
+        self[mine && colored ? "bubble-mine-meta" : "bubble-theirs-meta"]
+    }
+    func nameColor(_ name: String) -> Color { self["name-\(hashColor(name) % 8 + 1)"] }
+    var reaction: Color {
+        theme == "prairie" && accent == "auto" ? Color(hex: dark ? "#327EB5" : "#247FCA") : primary
+    }
+    func link(_ mine: Bool) -> Color {
+        mine && theme == "terrasse" && accent == "auto" && colored
+            ? onMine : Color(hex: dark ? "#7BC4FF" : "#1478CC")
+    }
     var wallpaper: [String: Color] { Palette.table["wall-" + wall + "-" + mode] ?? [:] }
     func chat(_ chat: Chat) -> Palette {
         guard theme == "prairie", accent == "auto", !chat.pending else { return self }
@@ -102,6 +123,11 @@ struct Palette {
             chat.hue.flatMap { Self.hues.contains($0) ? $0 : nil } ?? Self.hues[hashColor(chat.tag ?? chat.id) % 6]
         var copy = self
         copy.apply("hue-" + hue)
+        if chat.hue == nil && !dark {
+            for key in ["bubble-mine", "on-bubble-mine", "bubble-mine-meta", "tick-read"] {
+                copy.colors[key] = colors[key]
+            }
+        }
         return copy
     }
 }
@@ -109,6 +135,21 @@ func hashColor(_ value: String) -> Int {
     value.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) & 0xffff_ffff }
 }
 extension EnvironmentValues { @Entry var palette = Palette() }
+
+enum ChatLayout {
+    static let headerHeight: CGFloat = 52
+    static let bottomBarHeight: CGFloat = 68
+    static let sideInset: CGFloat = 16
+}
+
+extension View {
+    func windowHeader() -> some View {
+        frame(maxWidth: .infinity, minHeight: ChatLayout.headerHeight)
+            // Keep the scroll view below the native toolbar's scroll edge effect.
+            .padding(.bottom, 4)
+            .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
+    }
+}
 
 struct Wallpaper: View {
     @Environment(\.palette) var palette
@@ -169,20 +210,23 @@ struct Icon: View {
             .frame(width: size, height: size).accessibilityHidden(true)
     }
 }
-struct IconButton: View {
-    let name, label: String
+struct IconButton<Glyph: View>: View {
+    let glyph: Glyph
+    let label: String
+    let size: CGFloat
     let action: () -> Void
     @State private var hover = false
-    init(_ name: String, _ label: String, action: @escaping () -> Void) {
-        self.name = name
-        self.label = label
-        self.action = action
-    }
     var body: some View {
         Button(action: action) {
-            Icon(name).frame(width: 44, height: 44).background(.primary.opacity(hover ? 0.07 : 0), in: Circle())
+            glyph.frame(width: size, height: size).background(.primary.opacity(hover ? 0.07 : 0), in: Circle())
                 .contentShape(Circle())
         }.buttonStyle(.plain).onHover { hover = $0 }.help(label).accessibilityLabel(label)
+    }
+}
+
+extension IconButton where Glyph == Icon {
+    init(_ name: String, _ label: String, action: @escaping () -> Void) {
+        self.init(glyph: Icon(name), label: label, size: 44, action: action)
     }
 }
 

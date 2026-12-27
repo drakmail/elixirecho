@@ -5,7 +5,7 @@
  objectVersion = 77;
  objects = {
   A00000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1630;}; buildConfigurationList = A00000000000000000000010; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en,ru,Base); mainGroup = A00000000000000000000002; preferredProjectObjectVersion = 77; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004,);};
-  A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005,A00000000000000000000006,A00000000000000000000007,A00000000000000000000003,); sourceTree = "<group>";};
+  A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005,A00000000000000000000006,A00000000000000000000007,A00000000000000000000017,A00000000000000000000003,); sourceTree = "<group>";};
   A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000008,); name = Products; sourceTree = "<group>";};
   A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000009,A0000000000000000000000A,A0000000000000000000000B,); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A00000000000000000000005,); name = Echo; packageProductDependencies = (); productName = Echo; productReference = A00000000000000000000008; productType = "com.apple.product-type.application";};
   A00000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = Echo; sourceTree = "<group>";};
@@ -13,10 +13,12 @@
   A00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Echo.icns; sourceTree = "<group>";};
   A00000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Echo.app; sourceTree = BUILT_PRODUCTS_DIR;};
   A00000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
-  A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+  A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000018,); runOnlyForDeploymentPostprocessing = 0;};
   A0000000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000C,A0000000000000000000000D,); runOnlyForDeploymentPostprocessing = 0;};
   A0000000000000000000000C = {isa = PBXBuildFile; fileRef = A00000000000000000000006;};
   A0000000000000000000000D = {isa = PBXBuildFile; fileRef = A00000000000000000000007;};
+  A00000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TorKit.xcframework; path = Vendor/TorKit.xcframework; sourceTree = SOURCE_ROOT;};
+  A00000000000000000000018 = {isa = PBXBuildFile; fileRef = A00000000000000000000017;};
   A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012,A00000000000000000000013,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
   A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000014,A00000000000000000000015,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
   A00000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; ONLY_ACTIVE_ARCH = YES;};};

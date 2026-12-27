@@ -12,6 +12,7 @@ extension Engine {
         }
     }
     func sendPayload(_ c: Entry, _ fields: J) throws {
+        try checkNetwork(c)
         guard var st = c.group, !c.closed, !c.d.b("blocked"),
             let sender = c.members.first(where: { $0.s("key") == c.mine })
         else { throw EchoError("Conversation unavailable") }

@@ -11,6 +11,10 @@ final class Engine: @unchecked Sendable {
     var peeks = [String: Entry]()
     var connected = Set<Int>(), connecting = Set<Int>(), failures = [Int: Int]()
     var subscriptions = [String]()
+    var inactiveTags = Set<String>()
+    var torSession: TorSession?
+    var torStatus = TorStatus.idle
+    var wakeSession: URLSession?
     var seenCursor = 0
     var seen = Set<String>(), ordered = [String]()
     var pending = [J](), inbox = [J]()
@@ -49,8 +53,9 @@ final class Engine: @unchecked Sendable {
         transport.queue.sync {
             stopped = true
             timer?.cancel()
-            transport.stop()
-            for task in transferTasks.values { task.cancel() }
+            resetNetwork()
+            transport.emit = nil
+            transport.canRead = nil
             store = nil
             vault.release()
         }
@@ -95,6 +100,12 @@ final class Engine: @unchecked Sendable {
                         continuation.resume(returning: "")
                         return
                     }
+                    if action == "tor" {
+                        guard let enabled = params["on"] as? Bool else { throw EchoError("Missing network mode") }
+                        try switchTor(enabled)
+                        continuation.resume(returning: "")
+                        return
+                    }
                     if action == "peek" {
                         try peek(params.s("text"), continuation)
                         return
@@ -117,6 +128,7 @@ final class Engine: @unchecked Sendable {
                         return
                     }
                     let result = try transaction { try execute(action, params) }
+                    if action == "profile" || action == "startLink" { wake() }
                     continuation.resume(returning: result)
                 } catch { continuation.resume(throwing: error) }
             }
@@ -165,7 +177,7 @@ final class Engine: @unchecked Sendable {
         let c = Entry(
             [
                 "id": newID(), "kind": "direct", "created": now, "tag": state.export("nostr-tag", 16).hex,
-                "relays": Self.relays,
+                "relays": relayURLs, "net": network,
             ].plus(fields))
         c.install(state)
         c.importMessages()
@@ -177,6 +189,7 @@ final class Engine: @unchecked Sendable {
         return c
     }
     func commit(_ c: Entry, _ add: [Package], _ remove: [Int] = []) throws -> B {
+        try checkNetwork(c)
         guard c.admin, var state = c.group, !c.closed else { throw EchoError("Administrator required") }
         let (packet, welcome) = try state.commit(add, remove: remove)
         try c.validateMembership(state)

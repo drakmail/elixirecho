@@ -25,6 +25,7 @@ extension Engine {
         return bytes(prefix) + r.bin("kp")
     }
     func request(_ c: Entry, _ fields: J, resend: Bool = false) throws {
+        try checkNetwork(c)
         guard let st = c.group else { return }
         var r = fields.plus(["leaf": st.index, "epoch": String(st.current.number)])
         if c.admin {

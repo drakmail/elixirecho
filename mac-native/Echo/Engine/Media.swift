@@ -43,7 +43,7 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         completion = nil
     }
     func run(
-        _ address: String, _ upload: B? = nil, _ hash: String = "", expected: Int = 65536,
+        _ route: NetworkRoute, _ address: String, _ upload: B? = nil, _ hash: String = "", expected: Int = 65536,
         progress: (@Sendable (Int) -> Void)? = nil
     ) async throws -> B {
         guard let url = URL(string: address), url.scheme == "https", url.port == nil, url.user == nil,
@@ -61,6 +61,37 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
             request.setValue(try "Nostr " + json(auth).b64, forHTTPHeaderField: "Authorization")
             request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             request.httpBody = upload
+        }
+        if case .tor(let session) = route {
+            guard let host = url.host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            else { throw EchoError("Invalid media server") }
+            let path =
+                (parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath)
+                + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
+            let operation = TorOperation()
+            let monitor = progress.map { report in
+                Task {
+                    var previous = 0
+                    while !Task.isCancelled {
+                        let value = Int(operation.progress())
+                        if value > previous {
+                            report(value)
+                            previous = value
+                        }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+            }
+            defer { monitor?.cancel() }
+            return try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                return try await session.request(
+                    host: host, path: path, upload: upload,
+                    authorization: request.value(forHTTPHeaderField: "Authorization") ?? "",
+                    limit: UInt32(expected), operation: operation)
+            } onCancel: {
+                operation.cancel()
+            }
         }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -98,7 +129,9 @@ enum Media {
             meta.s("x").utf8.count == 64 && meta.s("x").unhex.count == 32 && meta.bin("k").count == 32
                 && meta.bin("iv").count == 12 && (0...maxSize).contains(meta.i("size")), "Invalid attachment")
     }
-    static func upload(_ data: B, _ fields: J, progress: (@Sendable (Int) -> Void)? = nil) async throws -> J {
+    static func upload(_ data: B, _ fields: J, via route: NetworkRoute, progress: (@Sendable (Int) -> Void)? = nil)
+        async throws -> J
+    {
         try require(data.count <= maxSize, "Maximum file size is 20 MB")
         let key = randomBytes(32)
         let iv = randomBytes(12)
@@ -107,31 +140,36 @@ enum Media {
         var urls = [String]()
         for host in hosts {
             try Task.checkCancellation()
-            if let response = try? await object(Transfer().run(host + "/upload", cipher, hash, progress: progress)),
+            if let response = try? await object(
+                Transfer().run(route, host + "/upload", cipher, hash, progress: progress)),
                 response.s("sha256", hash) == hash
             {
                 urls.append(response.s("url", host + "/" + hash))
                 if cipher.count > 1_048_576 { break }
             }
         }
+        try Task.checkCancellation()
         try require(!urls.isEmpty, "Upload failed")
         return fields.only("w", "h", "thumb", "dur", "voice").plus([
             "x": hash, "k": key.b64, "iv": iv.b64, "size": data.count, "urls": urls,
             "name": fields.s("name", "file"), "mime": fields.s("mime", "application/octet-stream"),
         ])
     }
-    static func download(_ meta: J, progress: (@Sendable (Int) -> Void)? = nil) async throws -> B {
+    static func download(_ meta: J, via route: NetworkRoute, progress: (@Sendable (Int) -> Void)? = nil)
+        async throws -> B
+    {
         try validate(meta)
         var tried = Set<String>()
         for url in Array(meta.strings("urls").prefix(4)) + hosts.map({ $0 + "/" + meta.s("x") })
         where tried.insert(url).inserted {
             try Task.checkCancellation()
-            if let data = try? await Transfer().run(url, expected: meta.i("size") + 16, progress: progress),
+            if let data = try? await Transfer().run(route, url, expected: meta.i("size") + 16, progress: progress),
                 data.sha.hex == meta.s("x"), data.count == meta.i("size") + 16
             {
                 return try meta.bin("k").open(data, meta.bin("iv"))
             }
         }
+        try Task.checkCancellation()
         throw EchoError("Attachment unavailable or corrupted")
     }
 }
@@ -183,6 +221,9 @@ extension Engine {
                 return
             }
         }
+        try checkNetwork(c)
+        if forward { try checkNetwork(find(p.s("to"))) }
+        guard let route = routeForNetwork else { throw EchoError(tr("network.starting")) }
         func progressEvent(_ value: Int) { event("progress", chat + ":" + String(value)) }
         progressEvent(0)
         let progress: @Sendable (Int) -> Void = { [weak self] percent in
@@ -192,22 +233,25 @@ extension Engine {
             }
         }
         fileTasks[chat] = transferTask({
-            let data = upload ? p.bin("bytes") : try await Media.download(meta, progress: progress)
-            let info = upload || forward ? try await Media.upload(data, meta, progress: progress) : meta
+            let data = upload ? p.bin("bytes") : try await Media.download(meta, via: route, progress: progress)
+            let info = upload || forward ? try await Media.upload(data, meta, via: route, progress: progress) : meta
             return (data, info)
         }) { [self] outcome in
             fileTasks[chat] = nil
             progressEvent(-1)
             do {
                 let (data, info) = try outcome.get()
-                try require(!stopped && chats.contains { $0 === c })
+                try require(!stopped && onNetwork(c) && chats.contains { $0 === c })
                 if !upload {
                     let current =
                         try p.b("post") ? c.posts.first { $0.s("id") == p.s("key") } : c.history.get(p.s("key"))
                     try require(current?.j("file").s("x") == meta.s("x"), "Attachment no longer available")
                 }
                 if upload {
-                    try transaction { try sendPayload(c, ["t": "file", "file": info, "text": p.s("text")]) }
+                    try transaction {
+                        let reply = try replyFields(c, p.s("key"))
+                        try sendPayload(c, reply.plus(["t": "file", "file": info, "text": p.s("text")]))
+                    }
                 } else if forward {
                     try transaction { try execute(action, p, forwarded: info) }
                 }

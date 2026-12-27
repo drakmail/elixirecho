@@ -2,12 +2,18 @@ import Foundation
 
 enum InvitationURL {
     static let base = "https://elixirecho.org/app/#"
+    // Echo's invitation mask is append-only. Bits 3 and 4 are onion relays.
+    static let known = Array(Engine.hosts.prefix(3)) + Engine.onions + Engine.hosts.dropFirst(3)
     static func link(_ inv: J) -> String {
         if inv.i("gl") == 1 { return base + "i=" + ((try? json(inv).url64) ?? "") }
         var name = inv.s("n")
         while name.utf8.count > 24 { name.removeLast() }
-        // Bits 3 and 4 identify the two onion relays. Mac uses clearnet only.
-        let encoded = cat(u8(inv.i("v") == 2 ? 4 : 2), inv.bin("s"), inv.bin("f"), u8(0xe7), bytes(name))
+        let hosts = inv.strings("r").isEmpty ? Engine.hosts : inv.strings("r")
+        var mask = 0
+        for i in known.indices where hosts.contains(known[i]) { mask |= 1 << i }
+        let encoded = cat(
+            u8((inv.i("v") == 2 ? 4 : 2) + (inv.b("bot") ? 1 : 0)), inv.bin("s"), inv.bin("f"), u8(mask),
+            bytes(name))
         return base + "i=" + encoded.url64
     }
     static func parse(_ text: String) throws -> J {
@@ -18,7 +24,7 @@ enum InvitationURL {
         if fragment.hasPrefix("l=") {
             let offer = try object(b)
             try require(offer.i("v") == 1 && offer.bin("s").count == 16 && offer.bin("k").count == 65)
-            return offer.only("v", "k", "s", "d")
+            return offer.only("v", "k", "s", "d", "net")
         }
         try require(fragment.hasPrefix("i="), "Invalid Echo link")
         var inv = J()
@@ -26,10 +32,10 @@ enum InvitationURL {
             inv = try object(b).only("s", "n", "v", "f", "r", "bot", "gl")
         } else {
             try require(b.count >= 34 && (2...5).contains(b[0]), "Invalid invitation")
-            try require(b[33] == 0 || b[33] & 0xe7 != 0, "Tor required")
+            let hosts = known.indices.filter { b[33] & (1 << $0) != 0 }.map { known[$0] }
             inv = [
                 "v": b[0] >= 4 ? 2 : 1, "bot": b[0] % 2 == 1, "s": b[1..<17].url64, "f": b[17..<33].url64,
-                "n": B(b.dropFirst(34)).string.cleanName,
+                "n": B(b.dropFirst(34)).string.cleanName, "r": hosts.isEmpty ? Engine.hosts : hosts,
             ]
         }
         try validate(inv)
@@ -39,8 +45,6 @@ enum InvitationURL {
         try require(
             [1, 2].contains(inv.i("v")) && inv.bin("s").count == 16 && inv.bin("f").count == 16,
             "Invalid invitation")
-        try require(
-            inv.strings("r").isEmpty || !inv.strings("r").allSatisfy { $0.hasSuffix(".onion") }, "Tor required")
     }
 }
 extension Entry {
@@ -51,8 +55,22 @@ extension Entry {
     }
 }
 extension Engine {
+    private func checkInvitation(_ inv: J) throws {
+        if inv["k"] != nil {
+            if inv["net"] != nil { try require(inv.s("net") == network, tr("network.paused")) }
+            return
+        }
+        let hosts = inv.strings("r")
+        try require(tor || hosts.isEmpty || hosts.contains(where: Engine.hosts.contains), tr("network.required"))
+        let secret = inv.bin("s")
+        // Previewing an invitation already sends a rendezvous tag.
+        if let previous = joins.first(where: { $0.secret == secret }) ?? peeks[secret.tag("hello")] {
+            try checkNetwork(previous)
+        }
+    }
     func peek(_ text: String, _ result: CheckedContinuation<String, Error>) throws {
         let inv = try InvitationURL.parse(text)
+        try checkInvitation(inv)
         if inv["k"] != nil {
             result.resume(returning: try json(["device": inv.s("d", "Mac").cleanName]).string)
             return
@@ -60,13 +78,19 @@ extension Engine {
         try require(!invites.contains { $0.secret == inv.bin("s") }, "This is your own invitation")
         let secret = inv.bin("s")
         let tag = secret.tag("hello")
-        let p = peeks[tag] ?? Entry(["secret": secret.b64, "invite": inv, "fpr": inv.s("f"), "created": now])
+        let p =
+            peeks[tag]
+            ?? Entry(["net": network, "secret": secret.b64, "invite": inv, "fpr": inv.s("f"), "created": now])
         try require(p.d.s("fpr") == inv.s("f"))
         peeks[tag] = p
         subscribe()
         finishPeek(p, result, 20)
     }
     private func finishPeek(_ p: Entry, _ result: CheckedContinuation<String, Error>, _ left: Int) {
+        guard onNetwork(p) else {
+            result.resume(throwing: CancellationError())
+            return
+        }
         let hello = p.d.j("hello")
         if !hello.isEmpty || left == 0 || stopped {
             var preview: J = ["name": hello.s("n", p.inv.s("n")).cleanName, "bot": p.inv.b("bot")]
@@ -86,6 +110,7 @@ extension Engine {
         if h.i("t") >= p.d.j("hello").i("t") { p.d["hello"] = h.plus(["spk": pub.b64]) }
     }
     func invite(_ params: J, group: Entry? = nil, shared: Bool = false) throws -> Entry {
+        if let group { try checkNetwork(group) }
         let secret = randomBytes(16)
         let suite = group?.suite ?? Suite.pq
         let kp = try group == nil ? LocalPackage(suite, credential()) : nil
@@ -93,11 +118,11 @@ extension Engine {
             throw EchoError("Administrator required")
         }
         var inv: J = [
-            "v": suite == .pq ? 2 : 1, "n": me.s("name"), "s": secret.url64, "f": pub.fingerprint, "r": Self.hosts,
+            "v": suite == .pq ? 2 : 1, "n": me.s("name"), "s": secret.url64, "f": pub.fingerprint, "r": relayHosts,
         ]
         if shared { inv["gl"] = 1 }
         var record: J = [
-            "id": newID(), "created": now, "invite": inv, "secret": secret.b64,
+            "id": newID(), "net": network, "created": now, "invite": inv, "secret": secret.b64,
             "label": params.s("name", params.j("contact").s("name", tr("default.invitation"))), "status": "pending",
             "kind": group == nil ? "direct" : "group", "shared": shared,
         ]
@@ -140,6 +165,7 @@ extension Engine {
     }
     func accept(_ inv: J, _ reply: String = "") throws -> String {
         try require(!me.s("name").isEmpty, "Create your profile first")
+        try checkInvitation(inv)
         if inv["k"] != nil { return try acceptLink(inv) }
         try InvitationURL.validate(inv)
         let secret = inv.bin("s")
@@ -153,7 +179,8 @@ extension Engine {
         let suite: Suite = inv.i("v") == 2 ? .pq : .classic
         let local = try LocalPackage(suite, credential())
         let j = Entry([
-            "id": newID(), "created": now, "secret": secret.b64, "inviterName": inv.s("n").cleanName,
+            "id": newID(), "net": network, "created": now, "secret": secret.b64,
+            "inviterName": inv.s("n").cleanName,
             "fpr": inv.s("f"), "pq": suite == .pq, "bot": inv.b("bot"), "hello": h, "status": "waiting",
             "shared": inv.i("gl") == 1,
         ])
@@ -179,7 +206,7 @@ extension Engine {
             j.d["kpHash"] = local.message.sha.hex
             try publish(tag, secret.envelope("join", ["n": me.s("name"), "kp": local.message.b64]))
         }
-        if !h.j("w").isEmpty { afterCommit.append { Wake.send(h.j("w"), ttl: 604800) } }
+        if !tor && !h.j("w").isEmpty { afterCommit.append { [weak self] in self?.sendWake(h.j("w"), ttl: 604800) } }
         joins.append(j)
         peeks[helloTag] = nil
         return j.d.s("convId", j.id)
@@ -196,6 +223,7 @@ extension Engine {
                     "from": "peer", "sender": h.s("n").cleanName, "via": "link", "vk": pub.short,
                 ]))
         }
+        try announce(c)
         try sendQueued(j, c)
     }
     private func sendQueued(_ e: Entry, _ c: Entry) throws {
@@ -260,8 +288,8 @@ extension Engine {
                 tag,
                 i.secret.envelope(
                     "welcome", ["w": w.b64, "m": raw, "spk": st.own.key.b64, "sig": sig.b64, "kpHash": hash]))
-            try announce(c)
         }
+        try announce(c)
         if !i.d.b("shared") {
             i.d["status"] = "used"
             i.d["convId"] = c.id
@@ -299,7 +327,7 @@ extension Engine {
         try require(state.members[admin]?.key == pub)
         var data: J = ["peerName": meta.s("n").cleanName, "role": "invitee", "admin": admin]
         if !g.isEmpty {
-            try require(g.s("tag").unhex.count == 16)
+            try require(g.s("tag").unhex.count == 16 && !inactiveTags.contains(g.s("tag")))
             data = data.plus(["tag": g.s("tag"), "kind": "group", "name": g.s("name").cleanName, "role": "member"])
         } else {
             try require(state.members.count == 2 && admin == 0)

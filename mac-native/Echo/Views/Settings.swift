@@ -5,18 +5,18 @@ struct SettingsView: View {
     @Environment(Messenger.self) var model
     @Environment(\.palette) var p
     @AppStorage("language") var language = "system"
-    @AppStorage("notify") var notify = false
     @State var name = ""
     @State var avatar = ""
     @State var removing: Device?
+    @State private var showNotificationSettings = false
     var body: some View {
         Card {
             HStack {
                 Avatar(name: name, value: avatar.isEmpty ? nil : avatar, size: 64)
-                Field(L("Your name", "Ваше имя"), $name)
+                Field(L("Your name"), $name)
             }
             AvatarPicker(selection: $avatar)
-            Button(L("Save profile", "Сохранить профиль")) {
+            Button(L("Save profile")) {
                 model.run("profile", ["text": String(name.trimmed.prefix(40)), "avatar": avatar]) { _ in
                     model.panel = nil
                 }
@@ -26,96 +26,111 @@ struct SettingsView: View {
             avatar = model.data.avatar ?? ""
         }
         Card {
-            ActionRow("palette", L("Appearance", "Оформление")) { model.panel = .appearance }
-            Picker(L("Language", "Язык"), selection: $language) {
-                Text(L("System", "Системный")).tag("system")
-                Text("English").tag("en")
-                Text("Русский").tag("ru")
+            ActionRow("palette", L("Appearance")) { model.panel = .appearance }
+            Picker(L("Language"), selection: $language) {
+                Text(L("System", context: "language")).tag("system")
+                ForEach(["en", "ru"], id: \.self) { code in
+                    Text(Locale(identifier: code).localizedString(forLanguageCode: code)?.capitalized ?? code)
+                }
             }.pickerStyle(.menu)
             Toggle(
-                L("Read receipts", "Отчёты о прочтении"),
+                L("Read receipts"),
                 isOn: Binding(get: { model.data.receipts }, set: { model.run("receipts", ["on": $0]) })
             ).toggleStyle(.switch)
-            Toggle(L("Notifications", "Уведомления"), isOn: Binding(get: { notify }, set: request)).toggleStyle(
-                .switch)
-            Hint(
-                L(
-                    "Show a private notification while Echo is running in the background.",
-                    "Уведомления без текста сообщений, пока Echo работает в фоне."))
+            Toggle(
+                L("Notifications"),
+                isOn: Binding(get: { model.notifications.enabled }, set: setNotifications)
+            ).toggleStyle(.switch)
+                .disabled(model.notifications.requesting)
+                .task { await model.notifications.refresh() }
+                .alert(
+                    L("Notifications are off for Echo"),
+                    isPresented: $showNotificationSettings
+                ) {
+                    Button(L("Open System Settings…")) {
+                        model.notifications.openSettings(using: NSWorkspace.shared.open)
+                    }
+                    Button(L("Cancel"), role: .cancel) {}
+                } message: {
+                    Text(
+                        L("In System Settings, go to Notifications → Echo and turn on Allow Notifications.")
+                    )
+                }
+            if model.notifications.status == .denied {
+                Hint(L("Notifications are disabled in macOS."))
+            } else {
+                Hint(
+                    L("Show a private notification while Echo is running in the background."))
+            }
             ActionRow(
                 "key-round",
                 model.data.pass
-                    ? L("Change passphrase", "Изменить пароль") : L("Set a passphrase", "Установить пароль")
+                    ? L("Change passphrase") : L("Set a passphrase")
             ) { model.panel = .password }
         }
+        Card { TorControl() }
         Card {
-            Text(L("Linked devices", "Связанные устройства")).font(.fig(20, 600))
+            Text(L("Linked devices")).font(.fig(20, 600))
+            Hint(
+                L("Link devices separately on each network. Use the same mode on both devices."))
             ForEach(model.data.links) { device in
                 HStack {
                     Icon("laptop")
                     Button(device.label) { model.panel = .pairing(device.id) }.buttonStyle(.plain)
                     Spacer()
-                    Button(L("Remove", "Отвязать")) { removing = device }.buttonStyle(
+                    Button(L("Remove", context: "device")) { removing = device }.buttonStyle(
                         Pill(kind: .danger, fill: false, height: 36))
                 }
             }
-            Button(L("Link a device", "Связать устройства")) { model.panel = .pairing() }.buttonStyle(
+            Button(L("Link a device")) { model.panel = .pairing() }.buttonStyle(
                 Pill(kind: .soft))
-            Button(L("Enter a link from another device", "Ввести ссылку с другого устройства")) {
+            Button(L("Enter a link from another device")) {
                 model.panel = .open
             }.buttonStyle(Pill(kind: .link))
         }
         .alert(
-            L("Remove this device?", "Отвязать устройство?"),
+            L("Remove this device?"),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing
         ) { device in
-            Button(L("Remove", "Отвязать"), role: .destructive) { model.run("unlink", ["id": device.id]) }
-            Button(L("Cancel", "Отменить"), role: .cancel) {}
+            Button(L("Remove", context: "device"), role: .destructive) { model.run("unlink", ["id": device.id]) }
+            Button(L("Cancel", context: "action"), role: .cancel) {}
         }
         Card {
-            Text(L("Network", "Сеть")).font(.fig(20, 600))
+            Text(L("Network")).font(.fig(20, 600))
+            if model.data.tor { Hint(model.data.torDescription) }
             ForEach(model.data.relays, id: \.url) { relay in
                 HStack {
                     Circle().fill(relay.state == "open" ? Color.green : p.muted).frame(width: 9, height: 9)
-                    Text(relay.url.replacingOccurrences(of: "wss://", with: ""))
+                    Text(URL(string: relay.url)?.host ?? relay.url)
+                        .lineLimit(1).truncationMode(.middle).help(relay.url)
                     Spacer()
-                    Text(
-                        L(
-                            relay.state,
-                            relay.state == "open"
-                                ? "подключено" : relay.state == "connecting" ? "подключение" : "отключено")
-                    ).foregroundStyle(p.muted)
+                    Text(L(relay.state)).foregroundStyle(p.muted)
                 }.font(.fig(15))
             }
-            Button(L("Reconnect", "Переподключиться")) { model.run("wake") }.buttonStyle(Pill(kind: .soft))
+            Button(L("Reconnect")) { model.run("wake") }.buttonStyle(Pill(kind: .soft))
         }
         Card {
             Text("Echo · macOS 0.2").font(.fig(20, 600))
             Hint(
-                L(
-                    "Beta. This client has not been independently audited.",
-                    "Бета-версия. Клиент не проходил независимый аудит безопасности."))
-            Link("Echo · GPL-3.0", destination: URL(string: "https://github.com/leag1234/elixirecho")!)
-            Button(L("Licenses", "Лицензии")) {
+                L("Beta. This client has not been independently audited."))
+            if model.data.tor {
+                Text("https://github.com/leag1234/elixirecho").textSelection(.enabled)
+            } else {
+                Link("Echo · GPL-3.0", destination: URL(string: "https://github.com/leag1234/elixirecho")!)
+            }
+            Button(L("Licenses")) {
                 NSWorkspace.shared.open(Assets.root.appendingPathComponent("Licenses"))
             }.buttonStyle(.link)
         }
     }
-    func request(_ enabled: Bool) {
-        if !enabled {
-            notify = false
+    private func setNotifications(_ enabled: Bool) {
+        guard enabled else {
+            model.notifications.disable()
             return
         }
         Task {
             do {
-                notify = try await UNUserNotificationCenter.current().requestAuthorization(options: [
-                    .sound, .alert, .badge,
-                ])
-                if !notify {
-                    model.error = L(
-                        "Enable notifications for Echo in System Settings.",
-                        "Разрешите уведомления Echo в системных настройках.")
-                }
+                try await model.notifications.enable { showNotificationSettings = true }
             } catch { model.error = error.localizedDescription }
         }
     }
@@ -129,17 +144,14 @@ struct PasswordView: View {
     var body: some View {
         Card {
             Hint(
-                L(
-                    "You will need this passphrase each time Echo starts. There is no reset if you forget it.",
-                    "При каждом запуске Echo понадобится пароль. Если вы забудете его, восстановить доступ не получится."
-                ))
-            if model.data.pass { Field(L("Current passphrase", "Текущий пароль"), $old, secure: true) }
-            Field(L("New passphrase", "Новый пароль"), $new, secure: true)
-            Field(L("Repeat passphrase", "Повторите пароль"), $again, secure: true)
-            Button(L("Save", "Сохранить")) { change(new) }.buttonStyle(Pill()).disabled(
+                L("You will need this passphrase each time Echo starts. There is no reset if you forget it."))
+            if model.data.pass { Field(L("Current passphrase"), $old, secure: true) }
+            Field(L("New passphrase"), $new, secure: true)
+            Field(L("Repeat passphrase"), $again, secure: true)
+            Button(L("Save")) { change(new) }.buttonStyle(Pill()).disabled(
                 new.isEmpty || new != again || model.busy > 0)
             if model.data.pass {
-                Button(L("Remove passphrase", "Убрать пароль")) { change("") }.buttonStyle(Pill(kind: .danger))
+                Button(L("Remove passphrase")) { change("") }.buttonStyle(Pill(kind: .danger))
                     .disabled(old.isEmpty || model.busy > 0)
             }
         }
@@ -156,30 +168,30 @@ struct AppearanceView: View {
     @AppStorage("wall") var wall = "auto"
     @AppStorage("accent") var accent = "auto"
     @AppStorage("colored") var colored = true
-    @AppStorage("size") var size = 17.0
+    @AppStorage("size") var size = 15.0
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 10) {
-                sample(L("Good morning! 👋", "Доброе утро! 👋"), "09:18", true)
-                sample(L("Have you seen the time?", "Уже так поздно?"), "09:20", false)
-                sample(L("Time for a coffee ☕", "Пора выпить кофе ☕"), "09:22", true)
+                sample(L("Good morning! 👋"), "09:18", true)
+                sample(L("Have you seen the time?"), "09:20", false)
+                sample(L("Time for a coffee ☕"), "09:22", true)
             }.padding(14).frame(minHeight: 204).background(Wallpaper(tile: 260)).clipShape(
                 RoundedRectangle(cornerRadius: 28))
             Card {
-                Text(L("Theme", "Тема")).font(.fig(17, 600))
+                Text(L("Theme")).font(.fig(17, 600))
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
                     ForEach(Palette.themes, id: \.self) { item in themeChoice(item) }
                 }
-                Text(L("Light or dark", "Светлая или тёмная")).font(.fig(17, 600))
+                Text(L("Light or dark")).font(.fig(17, 600))
                 HStack(spacing: 0) {
-                    modeButton("system", "monitor", L("System", "Система"))
-                    modeButton("light", "sun", L("Light", "Светлая"))
-                    modeButton("dark", "moon", L("Dark", "Тёмная"))
+                    modeButton("system", "monitor", L("System"))
+                    modeButton("light", "sun", L("Light"))
+                    modeButton("dark", "moon", L("Dark"))
                 }.padding(4).background(p.input, in: Capsule())
             }
         }
         Card {
-            Text(L("Accent colour", "Цвет акцента")).font(.fig(17, 600))
+            Text(L("Accent colour")).font(.fig(17, 600))
             HStack(spacing: 9) {
                 ForEach(Palette.accents, id: \.self) { item in
                     let c = Palette(theme, dark: p.dark, accent: item)
@@ -196,8 +208,8 @@ struct AppearanceView: View {
                     }.buttonStyle(.plain).help(item.capitalized)
                 }
             }
-            Toggle(L("Coloured bubbles", "Цветные сообщения"), isOn: $colored).toggleStyle(.switch)
-            Text(L("Chat wallpaper", "Фон чата")).font(.fig(17, 600))
+            Toggle(L("Coloured bubbles"), isOn: $colored).toggleStyle(.switch)
+            Text(L("Chat wallpaper")).font(.fig(17, 600))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 8) {
                 ForEach(Palette.walls, id: \.self) { item in
                     Button {
@@ -217,20 +229,20 @@ struct AppearanceView: View {
                     }.buttonStyle(.plain)
                 }
             }
-            Text(L("Text size", "Размер текста")).font(.fig(17, 600))
+            Text(L("Text size")).font(.fig(17, 600))
             HStack {
-                Text("A").font(.fig(14))
-                Slider(value: $size, in: 15...22, step: 1)
-                Text("A").font(.fig(22))
+                Text("A").font(.system(size: 13))
+                Slider(value: $size, in: 13...22, step: 1)
+                Text("A").font(.system(size: 22))
             }
         }
     }
     func wallName(_ value: String) -> String {
         let labels = [
-            "auto": L("Auto", "Авто"), "prairie": L("Meadow", "Луг"), "lagon": L("Lagoon", "Лагуна"),
-            "abricot": L("Apricot", "Абрикос"), "lavande": L("Lavender", "Лаванда"), "aube": L("Dawn", "Рассвет"),
-            "ocean": L("Ocean", "Океан"), "sable": L("Sand", "Песок"), "menthe": L("Mint", "Мята"),
-            "none": L("None", "Нет"),
+            "auto": L("Auto"), "prairie": L("Meadow"), "lagon": L("Lagoon"),
+            "abricot": L("Apricot"), "lavande": L("Lavender"), "aube": L("Dawn"),
+            "ocean": L("Ocean"), "sable": L("Sand"), "menthe": L("Mint"),
+            "none": L("None"),
         ]
         return labels[value] ?? value
     }
@@ -249,9 +261,9 @@ struct AppearanceView: View {
     func themeChoice(_ value: String) -> some View {
         let c = Palette(value, dark: p.dark)
         let sub = [
-            "prairie": L("Each chat gets its own colour", "Свой цвет для каждого чата"),
-            "pop": L("Bright and cheerful", "Яркие краски"), "jardin": L("Calm greens", "Спокойный зелёный"),
-            "terrasse": L("Warm terracotta", "Тёплый терракотовый"),
+            "prairie": L("Each chat gets its own colour"),
+            "pop": L("Bright and cheerful"), "jardin": L("Calm greens"),
+            "terrasse": L("Warm terracotta"),
         ]
         return Button {
             theme = value
@@ -272,17 +284,86 @@ struct AppearanceView: View {
         }.buttonStyle(.plain)
     }
     func sample(_ text: String, _ time: String, _ mine: Bool) -> some View {
-        HStack(alignment: .lastTextBaseline, spacing: 10) {
-            Text(text).font(.fig(p.size))
-            Text(time).font(.fig(12))
-            if mine { Icon("check-check", 16) }
-        }.padding(.vertical, 10).padding(.horizontal, 14).foregroundStyle(mine ? p.onMine : p["on-bubble-theirs"])
-            .background(
-                mine ? p.mine : p["bubble-theirs"],
-                in: UnevenRoundedRectangle(
-                    topLeadingRadius: 22, bottomLeadingRadius: mine ? 22 : 6, bottomTrailingRadius: mine ? 6 : 22,
-                    topTrailingRadius: 22)
-            )
+        HStack(alignment: .bottom, spacing: 8) {
+            Text(text).font(.system(size: p.size))
+            HStack(spacing: 3) {
+                Text(time).font(.system(size: 12))
+                if mine { Icon("check-check", 16) }
+            }.foregroundStyle(p.meta(mine))
+        }.messageBubble(p, mine: mine)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+}
+
+struct TorControl: View {
+    @Environment(Messenger.self) var model
+    @State private var confirm = false
+    var onboarding = false
+    private var enabled: Bool { model.data.tor }
+
+    var body: some View {
+        Toggle(
+            isOn: Binding(
+                get: { enabled },
+                set: { on in
+                    if onboarding { model.setTor(on) } else { confirm = true }
+                })
+        ) {
+            Label(L("Use Tor"), systemImage: "shield")
+                .font(.fig(17, 600))
+        }
+        .toggleStyle(.switch)
+        .disabled(model.changingNetwork)
+        .alert(
+            enabled ? L("Turn off Tor?") : L("Turn on Tor?"),
+            isPresented: $confirm
+        ) {
+            Button(
+                enabled ? L("Turn off") : L("Turn on"),
+                role: enabled ? .destructive : nil
+            ) {
+                model.setTor(!enabled)
+            }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                enabled
+                    ? L(
+                        "Echo will connect directly. Relays can see your IP address. Tor chats will pause and active transfers will stop."
+                    )
+                    : L(
+                        "Direct chats will pause and active transfers will stop. Your network provider may see that you use Tor."
+                    ))
+        }
+        if onboarding {
+            Hint(
+                L("This applies to new chats and device linking. You can switch networks later in Settings."))
+        } else {
+            Hint(
+                L(
+                    "Chats stay on the network where you started them. You can read both histories. Only chats on the current network can send or receive messages."
+                ))
+            if enabled {
+                Hint(
+                    L(
+                        "Relay and file connections use Tor. If Tor is unavailable, messages wait. External apps use their own connections."
+                    ))
+            }
+        }
+    }
+}
+
+extension EchoState {
+    var torDescription: String {
+        switch torStatus {
+        case .failed:
+            return L("Tor unavailable. Retrying automatically.")
+        case .ready:
+            return online
+                ? L("Connected via Tor")
+                : L("Tor connected. Waiting for relays…")
+        default:
+            return L("Connecting to Tor…")
+        }
     }
 }

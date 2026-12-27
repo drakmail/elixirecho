@@ -8,26 +8,29 @@ enum Panel {
     case share(String)
     case pairing(String = "")
     case settings, appearance, password
-    case poll(String)
-    case schedule(String, String)
+    case poll(String, Binding<String?>)
+    case schedule(String, String, Binding<String?>)
     case forward(String, String)
     case members(String)
     case post
 }
 
 @MainActor @Observable final class Messenger {
+    let notifications = NotificationPreferences()
     var data = EchoState()
     var section = SectionID.chats
     var selected: String?
     var details = false
     var panel: Panel?
-    var targetMessage: String?
+    var targetMessage: String? { didSet { targetRevision &+= 1 } }
+    private(set) var targetRevision = 0
     var search = false
     var locked = false
     var loading = true
     var error: String?
     var deleting: String?
     var busy = 0
+    private(set) var changingNetwork = false
     var transfers = [String: Int]()
     var drafts: [String: String] = [:]
     private var started = false
@@ -58,7 +61,15 @@ enum Panel {
         }
         Task {
             defer { loading = false }
-            if let result = await perform("start", ["ru": L("en", "ru") == "ru"]) { locked = result == "locked" }
+            if let result = await perform("start", ["ru": AppLanguage.isRussian]) { locked = result == "locked" }
+        }
+    }
+    func setTor(_ on: Bool) {
+        guard !changingNetwork else { return }
+        changingNetwork = true
+        Task {
+            defer { changingNetwork = false }
+            _ = await perform("tor", ["on": on])
         }
     }
     func retry() {
@@ -70,6 +81,7 @@ enum Panel {
     private func update(_ new: EchoState) {
         var new = new
         new.merge(data)
+        if new.tor != data.tor { details = false }
         data = new
         if let selected, let id = new.mapped[selected] {
             self.selected = id
@@ -100,19 +112,33 @@ enum Panel {
         run("history", ["id": id ?? "", "key": message ?? ""])
         section = .chats
         panel = nil
-        if let id { run("read", ["id": id]) }
+    }
+    func jump(to message: String, in chat: Chat) {
+        targetMessage = message
+        if !chat.messages.contains(where: { $0.id == message }) {
+            run("history", ["id": chat.id, "key": message])
+        }
+    }
+    func showLatest(in id: String) {
+        guard let chat = current, chat.id == id else { return }
+        targetMessage = nil
+        if chat.newer == true { run("history", ["id": id]) }
     }
     func remove(_ id: String) {
         run("delete", ["id": id]) { _ in if self.selected == id { self.open() } }
     }
     private func notify(_ id: String) {
-        guard UserDefaults.standard.bool(forKey: "notify"), !NSApp.isActive else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "Echo"
-        content.body = L("New message", "Новое сообщение")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        guard !NSApp.isActive else { return }
+        Task {
+            await notifications.refresh()
+            guard notifications.enabled, !NSApp.isActive else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Echo"
+            content.body = L("New message")
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
     }
 }
 
@@ -128,22 +154,22 @@ enum Panel {
         }.defaultSize(width: 1220, height: 845).windowStyle(.hiddenTitleBar)
             .commands {
                 CommandGroup(replacing: .newItem) {
-                    Button(L("New message", "Новое сообщение")) { model.panel = .compose() }.keyboardShortcut("n")
+                    Button(L("New message")) { model.panel = .compose() }.keyboardShortcut("n")
                         .disabled(model.data.name == nil)
-                    Button(L("New group", "Новая группа")) { model.panel = .group }.keyboardShortcut(
+                    Button(L("New group")) { model.panel = .group }.keyboardShortcut(
                         "n", modifiers: [.command, .shift]
                     )
                     .disabled(model.data.name == nil)
-                    Button(L("Open Echo link", "Открыть ссылку Echo")) { model.panel = .open }.keyboardShortcut("o")
+                    Button(L("Open Echo link")) { model.panel = .open }.keyboardShortcut("o")
                         .disabled(model.data.name == nil)
-                    Button(L("Search messages", "Поиск сообщений")) {
+                    Button(L("Search messages")) {
                         model.panel = nil
                         model.search = true
                     }
                     .keyboardShortcut("f").disabled(model.data.name == nil)
                 }
                 CommandGroup(replacing: .appSettings) {
-                    Button(L("Profile and settings…", "Профиль и настройки…")) { model.panel = .settings }
+                    Button(L("Profile and settings…")) { model.panel = .settings }
                         .keyboardShortcut(",").disabled(model.data.name == nil)
                 }
             }
@@ -159,7 +185,7 @@ struct RootView: View {
     @AppStorage("accent") var accent = "auto"
     @AppStorage("language") var language = "system"
     @AppStorage("colored") var colored = true
-    @AppStorage("size") var size = 17.0
+    @AppStorage("size") var size = 15.0
     @State private var showOffline = false
     var body: some View {
         @Bindable var m = model
@@ -188,16 +214,24 @@ struct RootView: View {
                             VStack(spacing: 12) {
                                 Logo()
                                 Text(
-                                    L("Pick a chat, or write to someone.", "Выберите чат или напишите кому-нибудь.")
+                                    L("Pick a chat, or write to someone.")
                                 ).foregroundStyle(p.muted)
                             }
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if showOffline {
+                .ignoresSafeArea(.container, edges: .top)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .windowToolbarFullScreenVisibility(.visible)
+                if !model.data.online && (showOffline || model.data.tor) {
                     HStack {
-                        Icon("wifi-off", 17)
-                        Text(L("Offline. Check your connection.", "Нет подключения к сети."))
+                        if model.data.tor {
+                            Image(systemName: "shield")
+                            Text(model.data.torDescription)
+                        } else {
+                            Icon("wifi-off", 17)
+                            Text(L("Offline. Check your connection."))
+                        }
                     }
                     .font(.fig(15)).frame(maxWidth: .infinity, minHeight: 38).background(p["warning-bg"])
                     .foregroundStyle(p["on-warning"])
@@ -214,29 +248,32 @@ struct RootView: View {
             isPresented: Binding(
                 get: { model.error != nil && model.panel == nil }, set: { if !$0 { model.error = nil } })
         ) {
-            if model.data.name == nil { Button(L("Retry", "Повторить")) { model.retry() } }
+            if model.data.name == nil { Button(L("Retry")) { model.retry() } }
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.error ?? "")
         }
         .alert(
-            L("Delete this chat?", "Удалить чат?"),
+            L("Delete this chat?"),
             isPresented: Binding(get: { model.deleting != nil }, set: { if !$0 { model.deleting = nil } }),
             presenting: m.deleting
         ) { id in
-            Button(L("Delete", "Удалить"), role: .destructive) { model.remove(id) }
-            Button(L("Cancel", "Отмена"), role: .cancel) {}
+            Button(L("Delete"), role: .destructive) { model.remove(id) }
+            Button(L("Cancel"), role: .cancel) {}
         } message: { _ in
             Text(
-                L(
-                    "Messages and keys will be removed from this Mac.",
-                    "Сообщения и ключи будут удалены с этого Mac."))
+                L("Messages and keys will be removed from this Mac."))
         }
         .font(.fig()).foregroundStyle(p.text).tint(p.primary)
         .background(p.bg.ignoresSafeArea()).environment(\.palette, p)
         .onAppear { model.begin() }
-        .onChange(of: language) { _, _ in model.run("language", ["on": L("en", "ru") == "ru"]) }
-        .onChange(of: phase) { _, v in if v == .active && model.data.name != nil { model.run("wake") } }
+        .task { await model.notifications.start() }
+        .onChange(of: language) { _, _ in model.run("language", ["on": AppLanguage.isRussian]) }
+        .onChange(of: phase) { _, v in
+            guard v == .active else { return }
+            Task { await model.notifications.refresh() }
+            if model.data.name != nil { model.run("wake") }
+        }
         .task(id: model.data.online) {
             showOffline = false
             if !model.data.online {

@@ -5,7 +5,8 @@ extension Engine {
     private func linkEntry(_ role: String, _ s: B, _ label: String) -> Entry {
         let other = role == "old" ? "new" : "old"
         return Entry([
-            "id": newID(), "s": s.b64, "role": role, "myLabel": label, "created": now, "status": "waiting",
+            "id": newID(), "net": network, "s": s.b64, "role": role, "myLabel": label, "created": now,
+            "status": "waiting",
             "tagIn": s.tag("link/to-" + role), "tagOut": s.tag("link/to-" + other),
             "wtIn": s.tag("link/welcome-" + role), "wtOut": s.tag("link/welcome-" + other),
         ])
@@ -16,7 +17,10 @@ extension Engine {
         let l = linkEntry("new", s, label.isEmpty ? "Mac" : label)
         l.d["priv"] = sk.rawRepresentation.b64
         l.d["offer"] = try json(
-            ["v": 1, "s": s.url64, "k": sk.publicKey.x963Representation.url64, "d": l.d.s("myLabel")] as J
+            [
+                "v": 1, "net": network, "s": s.url64, "k": sk.publicKey.x963Representation.url64,
+                "d": l.d.s("myLabel"),
+            ] as J
         ).url64
         links.append(l)
         return l.id
@@ -50,15 +54,17 @@ extension Engine {
         return l.id
     }
     func linkSend(_ l: Entry, _ body: J, _ ephemeral: String? = nil) throws {
+        try checkNetwork(l)
         var envelope: J = ["b": try l.d.bin("key").envelope("link", body)]
         envelope["e"] = ephemeral
         try publish(l.d.s("tagOut"), json(envelope).string)
     }
     func share(_ l: Entry) throws {
-        guard l.d.b("confirmed"), !uploads.contains(l.id) else { return }
+        guard onNetwork(l), let route = routeForNetwork, l.d.b("confirmed"), !uploads.contains(l.id) else { return }
         var entries = [J]()
         var requests = [(Entry, J)]()
-        for c in chats where !c.closed && !c.d.b("blocked") && !l.d.strings("shared").contains(c.id) {
+        for c in chats where onNetwork(c) && !c.closed && !c.d.b("blocked") && !l.d.strings("shared").contains(c.id)
+        {
             guard let st = c.group, st.own.identityFields.s("o").isEmpty, let admin = st.members[c.d.i("admin")]
             else { continue }
             let keys = try st.suite.keys()
@@ -69,6 +75,7 @@ extension Engine {
             var e = c.d.only(
                 "tag", "name", "nameV", "kind", "pic", "peerName", "label", "role", "verified", "code", "relays",
                 "posts")
+            e["net"] = c.d.echoNetwork
             e["messages"] = try c.history.order.compactMap { try c.history.get($0) }.filter { $0.j("eph").isEmpty }
                 .map { $0.filter { $0.key != "evt" } }
             entries.append(
@@ -90,9 +97,9 @@ extension Engine {
         let jobs = requests
         afterCommit.append { [self] in
             guard uploads.insert(l.id).inserted else { return }
-            transferTask({ try await Media.upload(data, ["name": "archive"]) }) { [self] result in
+            transferTask({ try await Media.upload(data, ["name": "archive"], via: route) }) { [self] result in
                 uploads.remove(l.id)
-                guard !stopped, links.contains(where: { $0 === l }) else { return }
+                guard !stopped, onNetwork(l), links.contains(where: { $0 === l }) else { return }
                 do {
                     let meta = try result.get()
                     try transaction {
@@ -103,7 +110,7 @@ extension Engine {
                             l.d["shared"] = l.d.strings("shared") + [c.id]
                         }
                     }
-                } catch {
+                } catch is CancellationError { return } catch {
                     l.d["retryAfter"] = now + 60000
                     report(error)
                 }
@@ -157,7 +164,7 @@ extension Engine {
         }
         guard ["share", "book"].contains(type) else { return }
         try Media.validate(body.j("a"))
-        inbox.append(["token": newID(), "archive": body.j("a"), "type": type, "link": l.id])
+        inbox.append(["token": newID(), "net": network, "archive": body.j("a"), "type": type, "link": l.id])
     }
     func installArchive(_ l: Entry, _ type: String, _ archive: J) throws {
         if type == "book" {
@@ -176,7 +183,8 @@ extension Engine {
                 ["group", "direct"].contains(data.s("kind")), !chats.contains(where: { $0.tag == data.s("tag") }),
                 !pending.contains(where: { $0.s("groupId") == data.s("groupId") })
             else { continue }
-            pending.append(data)
+            guard ["tor", "clear"].contains(data.echoNetwork) else { continue }
+            pending.append(data.plus(["net": data.echoNetwork]))
         }
         l.d["pending"] = pending
         try deviceWelcomes(l)
@@ -196,7 +204,7 @@ extension Engine {
                 let fields = e.only(
                     "kind", "name", "tag", "pic", "nameV", "label", "peerName", "relays", "role", "posts",
                     "messages"
-                ).plus(["admin": body.i("a"), "viaLink": l.id])
+                ).plus(["admin": body.i("a"), "viaLink": l.id, "net": e.echoNetwork])
                 let c = conversation(state, fields)
                 c.system("system.historyRestored", ["device": l.d.s("label")])
                 pending.remove(at: i)
@@ -210,7 +218,7 @@ extension Engine {
     }
     func unlink(_ l: Entry) throws {
         for (id, target) in l.d.j("devices") {
-            guard let c = try? find(id), !c.closed, let pub = target as? String else { continue }
+            guard let c = try? find(id), onNetwork(c), !c.closed, let pub = target as? String else { continue }
             c.d["outbound"] = c.d.rows("outbound").filter { $0.s("key") != pub }
             if c.group?.members.values.contains(where: { $0.key.hex == pub }) == true {
                 try request(c, ["type": "device-remove", "target": pub])

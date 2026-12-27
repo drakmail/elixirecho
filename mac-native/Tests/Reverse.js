@@ -27,6 +27,9 @@ await wait(() =>
   c.convs.some((chat) => chat.messages.some((x) => x.text === "From Swift"))
 );
 const direct = c.convs[0];
+const mac = direct.people.find((p) => !p.me);
+await wait(() => direct.profiles?.[mac.person]?.a === "☕");
+if (mac.avatar !== "☕") throw Error("Missing Mac avatar after joining");
 await c.send(direct.id, "Web accepted");
 const g = await c.createGroupConv("From web");
 Deno.writeTextFileSync(dir + "/group", await c.groupLink(g.id));

@@ -11,6 +11,7 @@ final class Store {
     #if TESTING
         var failCommit = false
         var changes: Int { Int(sqlite3_total_changes(db)) }
+        private(set) var messageReads = 0
     #endif
 
     init(_ vault: Vault) throws {
@@ -98,8 +99,19 @@ final class Store {
     }
     func finishMigration() throws { try run("PRAGMA user_version=1") }
 
+    func count(_ bucket: String) throws -> Int {
+        var count = 0
+        try run("SELECT count(*) FROM records WHERE bucket=?", [bucket]) {
+            count = Int(sqlite3_column_int64($0, 0))
+        }
+        return count
+    }
+
     func put(_ bucket: String, _ id: String, _ value: J) throws {
-        let box = try AES.GCM.seal(json(value), using: key, authenticating: bytes("sqlite-v1/\(bucket)/\(id)"))
+        try putData(bucket, id, json(value))
+    }
+    func putData(_ bucket: String, _ id: String, _ data: Data) throws {
+        let box = try AES.GCM.seal(data, using: key, authenticating: bytes("sqlite-v1/\(bucket)/\(id)"))
         guard let blob = box.combined else { throw EchoError("Encryption failed") }
         try run(
             "INSERT INTO records VALUES (?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET data=excluded.data",
@@ -113,6 +125,9 @@ final class Store {
         }
     }
     func scan(_ bucket: String, _ id: String? = nil, _ visit: (String, J) throws -> Void) throws {
+        try scanData(bucket, id) { token, data in try visit(token, object(data)) }
+    }
+    func scanData(_ bucket: String, _ id: String? = nil, _ visit: (String, Data) throws -> Void) throws {
         let query = "SELECT id,data FROM records WHERE bucket=?" + (id == nil ? " ORDER BY rowid" : " AND id=?")
         try run(query, [bucket] + (id.map { [$0] } ?? [])) { stmt in
             guard let name = sqlite3_column_text(stmt, 0), let ptr = sqlite3_column_blob(stmt, 1)
@@ -122,7 +137,10 @@ final class Store {
             let clear = try AES.GCM.open(
                 AES.GCM.SealedBox(combined: blob), using: key,
                 authenticating: bytes("sqlite-v1/\(bucket)/\(token)"))
-            try visit(token, object(clear))
+            #if TESTING
+                if bucket.hasPrefix("messages/") { messageReads += 1 }
+            #endif
+            try visit(token, clear)
         }
     }
     func get(_ bucket: String, _ id: String) throws -> J? {

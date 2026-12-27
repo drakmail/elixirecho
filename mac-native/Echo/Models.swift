@@ -1,5 +1,7 @@
 import Foundation
 
+enum TorStatus: String, Decodable { case idle, starting, ready, failed }
+
 struct EchoState: Decodable {
     var name: String?
     var avatar: String?
@@ -18,11 +20,14 @@ struct EchoState: Decodable {
     var book: [Contact] = []
     var pass = false
     var receipts = true
+    var tor = false
+    var torStatus = TorStatus.idle
+    func onNetwork(_ chat: Chat) -> Bool { chat.net == (tor ? "tor" : "clear") }
     var relays: [Relay] = []
 
     func chat(_ id: String) -> Chat? { chats.first { $0.id == (mapped[id] ?? id) } }
     var online: Bool { relays.contains { $0.state == "open" } }
-    var active: [Chat] { chats.filter { !$0.pending && $0.closed != true && $0.blocked != true } }
+    var active: [Chat] { chats.filter { onNetwork($0) && !$0.pending && $0.closed != true && $0.blocked != true } }
 }
 struct Relay: Decodable { let url, state: String }
 struct Device: Decodable, Identifiable {
@@ -39,14 +44,14 @@ struct Invitation: Decodable {
     let bot: Bool?
 }
 struct Chat: Decodable, Identifiable {
-    let id, title, kind: String
+    let id, title, kind, net: String
     let created: Double
     let avatar, tag, hue, link, status: String?
     let unread: Int
     let muted, verified, archived, blocked, closed, admin, rename, approval: Bool?
     let people: [Person]?
     let messages: [Message]
-    let older, newer: Bool?
+    let previewOnly, older, newer: Bool?
     let summary: Message?
     let contact: Contact?
     let code: [String]?
@@ -71,12 +76,26 @@ struct Privacy: Decodable {
 struct Scheduled: Decodable, Identifiable {
     let id, text: String
     let at: Double
+    let quote: MessageQuote?
+}
+struct MessageQuote: Decodable {
+    let id, sender, senderID: String?
+    let mine, deleted: Bool
+    let text: String
+    let file: Attachment?
+}
+struct ChatInvitation: Decodable {
+    let title: String
+    let own: Bool
+    let chatID: String?
 }
 struct Message: Decodable, Identifiable {
     let id, key, text: String
     let ts: Double
     let mine, edited, deleted, forwarded, forwardable, accepted: Bool
-    let status, delivery, kind, sender, quote: String?
+    let status, delivery, kind, sender, senderID: String?
+    let quote: MessageQuote?
+    let invitation: ChatInvitation?
     let file: Attachment?
     let buttons: [[String]]?
     let reactions: [Reaction]
@@ -85,6 +104,15 @@ struct Message: Decodable, Identifiable {
     var system: Bool { kind == "system" }
     var preview: String { poll?.question ?? file?.name ?? text }
     var failed: Bool { status == "failed" || status == "undelivered" }
+    var canAcceptInvitation: Bool {
+        guard let invitation else { return false }
+        return !mine && !accepted && !deleted && !invitation.own && invitation.chatID == nil
+    }
+    var asQuote: MessageQuote {
+        MessageQuote(
+            id: id, sender: sender, senderID: senderID, mine: mine, deleted: deleted,
+            text: poll?.question ?? text, file: file)
+    }
 }
 struct Attachment: Decodable {
     let name: String
@@ -96,6 +124,7 @@ struct Reaction: Decodable {
     let emoji: String
     let count: Int
     let mine: Bool
+    let people: [String]
 }
 struct Poll: Decodable {
     let question: String

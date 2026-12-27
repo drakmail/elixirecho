@@ -57,6 +57,7 @@ func (w *Watcher) follow(ctx context.Context, dialer *http.Client, url string) {
 		w.followOnce(ctx, dialer, url)
 		w.mu.Lock()
 		delete(w.synced, url)
+		delete(w.refused, url)
 		w.mu.Unlock()
 		if !sleep(ctx, 4*time.Second+w.uniform(11*time.Second)) {
 			return
@@ -292,6 +293,7 @@ func (s *session) sync(ctx context.Context, now time.Time) error {
 		s.syncAt = now.Add(time.Second)
 		if again {
 			clear(s.refused)
+			s.countRefused()
 		} else if len(s.refused) > 0 {
 			// The relay is asked for new chats meanwhile, but not each second.
 			s.syncAt = now.Add(shortestPatience / 2)
@@ -428,6 +430,7 @@ func (s *session) restart(ctx context.Context) error {
 	s.topics, s.retired = nil, nil
 	clear(s.live)
 	clear(s.refused)
+	s.countRefused()
 	s.deadline, s.authDeadline, s.syncAt = time.Time{}, time.Time{}, time.Time{}
 	s.current = -1
 	return nil
@@ -473,6 +476,12 @@ func (s *session) closed(sub string, isPage bool, data []jsontext.Value) bool {
 	return true
 }
 
+func (s *session) countRefused() {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	s.w.refused[s.url] = len(s.refused)
+}
+
 // refuse remembers chats without a subscription and plans to ask for them again. The pause doubles
 // as long as the relay closes the new subscriptions soon.
 func (s *session) refuse(lost []label, now time.Time) {
@@ -481,6 +490,7 @@ func (s *session) refuse(lost []label, now time.Time) {
 			s.refused[l] = true
 		}
 	}
+	s.countRefused()
 	if len(s.refused) == 0 || now.Before(s.askAt) {
 		return // several blocks can end at once
 	}

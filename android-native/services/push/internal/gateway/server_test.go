@@ -322,3 +322,61 @@ func TestServerNeedsDifferentWatchers(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchersChangeWhileTheServerRuns(t *testing.T) {
+	simulated(t, 0, 10, func(x *world) {
+		one, two, three := newVisitor(x.t), newVisitor(x.t), newVisitor(x.t)
+		s := newSite(x.t, x.g, map[string]string{one.public.Token: "1", two.public.Token: "2"})
+		ask := func(v visitor) string { return s.ask("POST", "/v2/push", "{}", v.headers()) }
+		set := func(watchers map[string]string) {
+			x.t.Helper()
+			if err := s.server.Set(watchers); err != nil {
+				x.t.Fatal(err)
+			}
+		}
+		// The first one uses up its limit, and a change does not give it a new one.
+		for range 500 {
+			if got := ask(one); got != "400" {
+				x.t.Fatal(got)
+			}
+		}
+		if a, b := ask(one), ask(three); a != "429 5" || b != "401" {
+			x.t.Errorf("answers %s and %s", a, b)
+		}
+		set(map[string]string{one.public.Token: "1", three.public.Token: "3"})
+		if a, b, c := ask(one), ask(two), ask(three); a != "429 5" || b != "401" || c != "400" {
+			x.t.Errorf("answers %s, %s and %s after a change", a, b, c)
+		}
+		heard := s.server.Heard()
+		if len(heard) != 2 || !heard["3"].Equal(time.Now()) {
+			x.t.Errorf("heard %v", heard)
+		}
+		// Who has left loses the open connection too.
+		conn, err := s.pipes.Dial(x.t.Context(), "", "")
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		defer conn.Close()
+		go fmt.Fprintf(conn, "POST /v2/push HTTP/1.1\r\nHost: gateway\r\nAuthorization: Bearer %s\r\n"+
+			"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}", three.private.Token)
+		input := bufio.NewReader(conn)
+		if reply, err := http.ReadResponse(input, nil); err != nil || reply.StatusCode != 400 {
+			x.t.Fatalf("%v, %v", reply, err)
+		}
+		set(map[string]string{one.public.Token: "1"})
+		if _, err := input.ReadByte(); err == nil {
+			x.t.Error("the connection is still open")
+		}
+		// A mistake changes nothing.
+		if s.server.Set(map[string]string{"short": "1"}) == nil {
+			x.t.Error("a damaged access is accepted")
+		}
+		if got := ask(one); got != "429 5" {
+			x.t.Error(got)
+		}
+		set(nil)
+		if got := ask(one); got != "401" {
+			x.t.Errorf("somebody is still allowed: %s", got)
+		}
+	})
+}

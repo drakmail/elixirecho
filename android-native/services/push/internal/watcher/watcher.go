@@ -154,6 +154,8 @@ type Watcher struct {
 	renewing *limits.Bucket
 	asking   *limits.Bucket
 	synced   map[string]bool
+	refused  map[string]int // chats that a relay does not serve now
+	launch   func(*outbox)  // starts the worker of a Gateway while the Watcher runs
 	alive    int64
 	probes   chan struct{}
 
@@ -185,13 +187,11 @@ func New(keys *common.Keys, path string, gateways []string, options Options) (*W
 		renewals: newLine(maxRenewals), fresh: newLottery(maxFresh),
 		renewing: limits.NewBucket(30, time.Second/time.Duration(o.Probes)),
 		asking:   limits.NewBucket(30, time.Second/time.Duration(o.Probes)),
-		synced:   map[string]bool{}, probes: make(chan struct{}, 1), broken: make(chan error, 1),
+		synced:   map[string]bool{}, refused: map[string]int{},
+		probes: make(chan struct{}, 1), broken: make(chan error, 1),
 	}
-	for _, id := range gateways {
-		if !common.IsHex(id, 32) {
-			return nil, errors.New("the identifier of a Gateway is damaged")
-		}
-		w.outboxes[id] = newOutbox(id, true)
+	if err := w.Connect(gateways); err != nil {
+		return nil, err
 	}
 	if w.store, err = openStore(path); err != nil {
 		return nil, fmt.Errorf("cannot open the database: %w", err)
@@ -201,6 +201,42 @@ func New(keys *common.Keys, path string, gateways []string, options Options) (*W
 		return nil, fmt.Errorf("cannot read the database: %w", err)
 	}
 	return w, nil
+}
+
+// Connect replaces the set of known Gateways, also while the Watcher runs. Whatever concerns the other
+// ones goes on.
+//
+// Subscriptions for a Gateway that is gone stay until they end or their phones remove them. They only
+// send nothing. A mistake in the list then does no lasting harm: as soon as the Gateway is back, they
+// work again.
+func (w *Watcher) Connect(gateways []string) error {
+	wanted := map[string]bool{}
+	for _, id := range gateways {
+		if !common.IsHex(id, 32) {
+			return errors.New("the identifier of a Gateway is damaged")
+		}
+		wanted[id] = true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, o := range w.outboxes {
+		if o.known && !wanted[id] {
+			o.known = false
+			o.clear()
+		}
+	}
+	for id := range wanted {
+		o := w.outboxes[id]
+		if o == nil {
+			o = newOutbox(id)
+			w.outboxes[id] = o
+		}
+		o.known = true
+		if w.launch != nil {
+			w.launch(o)
+		}
+	}
+	return nil
 }
 
 func (w *Watcher) load() (err error) {
@@ -222,7 +258,7 @@ func (w *Watcher) load() (err error) {
 		}
 		gateway := w.outboxes[r.gateway.String]
 		if gateway == nil {
-			gateway = newOutbox(r.gateway.String, false)
+			gateway = newOutbox(r.gateway.String)
 			w.outboxes[gateway.id] = gateway
 		}
 		l := &lease{

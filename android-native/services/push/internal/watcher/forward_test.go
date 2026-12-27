@@ -42,11 +42,10 @@ func TestForwardGoesOnlyThroughTheProxy(t *testing.T) {
 	proxy, socks := testkit.NewTor(t, server.Listener.Addr().String())
 	host := "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion"
 	var warnings []string
-	forward, err := NewForward(map[string]Destination{
-		"one": {URL: "http://" + host + "/v2/push", Token: token},
-	}, socks, func(text string) { warnings = append(warnings, text) })
-	must(t, forward, err)
-	send := func(code string) error { return forward(t.Context(), "one", "envelope", code) }
+	links, err := NewLinks(socks, func(text string) { warnings = append(warnings, text) })
+	must(t, links, err)
+	links.Set(map[string]Destination{"one": {URL: "http://" + host + "/v2/push", Token: token}})
+	send := func(code string) error { return links.Forward(t.Context(), "one", "envelope", code) }
 
 	if err := send(""); err != nil {
 		t.Fatal(err)
@@ -107,11 +106,11 @@ func TestForwardHasNoFallback(t *testing.T) {
 	must(t, closed, err)
 	closed.Close()
 	// The server itself can be reached, but Tor cannot.
-	forward, err := NewForward(map[string]Destination{"one": {URL: server.URL, Token: "token"}},
-		"socks5://"+closed.Addr().String(), func(text string) { t.Error(text) })
-	must(t, forward, err)
+	links, err := NewLinks("socks5://"+closed.Addr().String(), func(text string) { t.Error(text) })
+	must(t, links, err)
+	links.Set(map[string]Destination{"one": {URL: server.URL, Token: "token"}})
 	var busy *limits.Busy
-	if err := forward(t.Context(), "one", "envelope", ""); err == nil || errors.As(err, &busy) {
+	if err := links.Forward(t.Context(), "one", "envelope", ""); err == nil || errors.As(err, &busy) {
 		t.Errorf("got %v", err)
 	}
 	if reached {
@@ -119,11 +118,11 @@ func TestForwardHasNoFallback(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if forward(ctx, "one", "envelope", "") == nil {
+	if links.Forward(ctx, "one", "envelope", "") == nil {
 		t.Error("a cancelled request has succeeded")
 	}
 	for _, wrong := range []string{"", "http://127.0.0.1:9050", "socks5://127.0.0.1", "127.0.0.1:9050", "socks4://127.0.0.1:1"} {
-		if _, err := NewForward(nil, wrong, nil); err == nil {
+		if _, err := NewLinks(wrong, nil); err == nil {
 			t.Errorf("%q is accepted", wrong)
 		}
 	}

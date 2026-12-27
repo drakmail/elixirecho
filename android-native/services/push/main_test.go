@@ -430,10 +430,11 @@ func (l *locked) String() string {
 func TestRolesDoNotKnowEachOther(t *testing.T) {
 	const module = "echo/push/"
 	allowed := map[string][]string{
-		"internal/watcher": {"internal/common", "internal/limits"},
+		"internal/watcher": {"internal/common", "internal/limits", "internal/tor"},
 		"internal/gateway": {"internal/common", "internal/limits"},
 		"internal/common":  nil,
 		"internal/limits":  nil,
+		"internal/tor":     {"internal/common"},
 	}
 	for name, others := range allowed {
 		found, err := build.ImportDir(name, 0)

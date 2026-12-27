@@ -23,10 +23,18 @@ func (w *Watcher) Run(ctx context.Context, relays []string, forward Forward) err
 	for _, url := range relays {
 		tasks.Go(func() { w.follow(ctx, dialer, url) })
 	}
+	// Each Gateway has a worker of its own. That of a Gateway which has left finds nothing to do.
 	w.mu.Lock()
-	for _, o := range w.outboxes {
-		if o.known {
+	w.launch = func(o *outbox) {
+		if !o.started {
+			o.started = true
 			tasks.Go(func() { w.sendSignals(ctx, o, forward) })
+		}
+	}
+	for _, o := range w.outboxes {
+		o.started = false
+		if o.known {
+			w.launch(o)
 		}
 	}
 	w.mu.Unlock()
@@ -46,6 +54,9 @@ func (w *Watcher) Run(ctx context.Context, relays []string, forward Forward) err
 	case err = <-w.broken:
 	}
 	cancel()
+	w.mu.Lock()
+	w.launch = nil
+	w.mu.Unlock()
 	tasks.Wait()
 	if err == nil {
 		select {

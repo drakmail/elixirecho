@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -88,10 +87,11 @@ func readWatcher(path string, a *arguments) (*watcherRole, error) {
 }
 
 func (r *watcherRole) run(ctx context.Context, _ io.Writer) error {
-	forward, err := watcher.NewForward(r.gateways, r.socks, warn)
+	links, err := watcher.NewLinks(r.socks, warn)
 	if err != nil {
 		return err
 	}
+	links.Set(r.gateways)
 	var ids []string
 	for id := range r.gateways {
 		ids = append(ids, id)
@@ -100,7 +100,7 @@ func (r *watcherRole) run(ctx context.Context, _ io.Writer) error {
 	if err != nil {
 		return err
 	}
-	err = w.Run(ctx, r.relays, forward)
+	err = w.Run(ctx, r.relays, links.Forward)
 	return errors.Join(err, w.Close())
 }
 
@@ -113,14 +113,12 @@ type gatewayRole struct {
 	google   http.RoundTripper // only for tests
 }
 
-var onionKey = regexp.MustCompile("^[A-Z2-7]{52}$")
-
 func readPublicAccess(path string) (*common.Access, error) {
 	access := &common.Access{}
 	if err := common.ReadFile(path, access); err != nil {
 		return nil, err
 	}
-	if !common.IsHex(access.Token, 64) || !onionKey.MatchString(access.Onion) {
+	if !common.IsHex(access.Token, 64) || !common.IsBase32Key(access.Onion) {
 		return nil, fmt.Errorf("%s is not the public file of an access", path)
 	}
 	return access, nil

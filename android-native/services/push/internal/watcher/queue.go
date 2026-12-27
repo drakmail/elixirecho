@@ -128,6 +128,7 @@ func (t *turns) remove(l *lease) {
 type outbox struct {
 	id      string
 	known   bool // false if only old subscriptions name it
+	started bool // it has a worker
 	heap    plan
 	ready   turns
 	paused  time.Duration
@@ -135,8 +136,8 @@ type outbox struct {
 	wake    chan struct{}
 }
 
-func newOutbox(id string, known bool) *outbox {
-	return &outbox{id: id, known: known, wake: make(chan struct{}, 1)}
+func newOutbox(id string) *outbox {
+	return &outbox{id: id, wake: make(chan struct{}, 1)}
 }
 
 func notify(changed chan struct{}) {
@@ -180,6 +181,19 @@ func (o *outbox) forget(l *lease) {
 		o.ready.remove(l)
 	}
 	l.state = idle
+}
+
+// clear forgets all signals, but not the subscriptions.
+func (o *outbox) clear() {
+	for _, l := range o.heap {
+		l.state = idle
+	}
+	for _, own := range o.ready.order {
+		for _, l := range own.leases {
+			l.state = idle
+		}
+	}
+	o.heap, o.ready = nil, turns{}
 }
 
 // probe asks the phone behind an envelope to confirm that it wants these signals.

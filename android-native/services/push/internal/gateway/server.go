@@ -29,6 +29,7 @@ const (
 // customer is a Watcher that may use this Gateway.
 type customer struct {
 	name          string
+	heard         time.Time // the last request
 	calls         *limits.Bucket
 	confirmations *limits.Bucket
 	connections   map[*connection]struct{}
@@ -49,9 +50,15 @@ func (c *connection) Close() error {
 	return c.Conn.Close()
 }
 
+// Acceptor takes the envelopes. The name says which Watcher has sent them. It returns *limits.Busy to
+// make the Watcher wait, and another error if the request is wrong.
+type Acceptor interface {
+	Accept(box string, code *string, watcher string) error
+}
+
 // Server accepts envelopes over HTTP on this computer. Only Tor or a proxy talks to it.
 type Server struct {
-	gateway *Gateway
+	gateway Acceptor
 	http    *http.Server
 	start   time.Time
 
@@ -64,26 +71,19 @@ type Server struct {
 type connectionKey struct{}
 
 // NewServer needs the hash of an access token for each Watcher and a name chosen by the operator.
-func NewServer(g *Gateway, watchers map[string]string) (*Server, error) {
+func NewServer(g Acceptor, watchers map[string]string) (*Server, error) {
 	if len(watchers) == 0 {
 		return nil, errors.New("the Gateway needs at least one Watcher")
 	}
+	s := NewClosedServer(g)
+	return s, s.Set(watchers)
+}
+
+// NewClosedServer refuses everybody until Set gives it Watchers.
+func NewClosedServer(g Acceptor) *Server {
 	s := &Server{
 		gateway: g, start: time.Now(),
 		customers: map[string]*customer{}, strangers: map[*connection]struct{}{},
-	}
-	names := map[string]bool{}
-	for token, name := range watchers {
-		if !common.IsHex(token, 64) || names[name] {
-			return nil, errors.New("the access of a Watcher is damaged or used twice")
-		}
-		names[name] = true
-		s.customers[token] = &customer{
-			name:          name,
-			calls:         limits.NewBucket(500, time.Second/40),
-			confirmations: limits.NewBucket(300, 80*time.Millisecond),
-			connections:   map[*connection]struct{}{},
-		}
 	}
 	s.http = &http.Server{
 		Handler:           s,
@@ -98,7 +98,56 @@ func NewServer(g *Gateway, watchers map[string]string) (*Server, error) {
 			return context.WithValue(ctx, connectionKey{}, c)
 		},
 	}
-	return s, nil
+	return s
+}
+
+// Set replaces the Watchers, also while the Server runs. Those that stay keep their connections and
+// their limits. The others lose both at once.
+func (s *Server) Set(watchers map[string]string) error {
+	names := map[string]bool{}
+	for token, name := range watchers {
+		if !common.IsHex(token, 64) || names[name] {
+			return errors.New("the access of a Watcher is damaged or used twice")
+		}
+		names[name] = true
+	}
+	var ended []*connection
+	s.mu.Lock()
+	for token, who := range s.customers {
+		if name, stays := watchers[token]; stays && name == who.name {
+			continue
+		}
+		delete(s.customers, token)
+		for c := range who.connections {
+			ended = append(ended, c)
+		}
+	}
+	for token, name := range watchers {
+		if s.customers[token] == nil {
+			s.customers[token] = &customer{
+				name:          name,
+				calls:         limits.NewBucket(500, time.Second/40),
+				confirmations: limits.NewBucket(300, 80*time.Millisecond),
+				connections:   map[*connection]struct{}{},
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range ended {
+		c.Close()
+	}
+	return nil
+}
+
+// Heard tells when each Watcher has sent its last request, and the zero time for a silent one.
+func (s *Server) Heard() map[string]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := map[string]time.Time{}
+	for _, who := range s.customers {
+		result[who.name] = who.heard
+	}
+	return result
 }
 
 // Serve answers until Shutdown.
@@ -173,6 +222,7 @@ func (s *Server) identify(r *http.Request) (*customer, bool) {
 	if who == nil {
 		return nil, false
 	}
+	who.heard = time.Now()
 	c, _ := r.Context().Value(connectionKey{}).(*connection)
 	if c != nil && !c.gone && c.owner != who {
 		if len(who.connections) >= maxOwn {

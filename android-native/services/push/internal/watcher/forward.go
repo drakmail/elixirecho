@@ -7,20 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/net/proxy"
-
 	"echo/push/internal/common"
 	"echo/push/internal/limits"
+	"echo/push/internal/tor"
 )
 
-// Destination is how to reach one Gateway. Only the operator chooses it.
+// Destination is how to reach one Gateway.
 type Destination struct {
 	URL   string
 	Token string
@@ -43,80 +41,114 @@ func GatewayURL(text string) error {
 	return nil
 }
 
-// NewForward sends envelopes through the SOCKS proxy of Tor, which also resolves the names. There
-// is no fallback and no redirect. A Gateway that answers with something unexpected is reported at
-// most once an hour, without any subscription data.
-func NewForward(gateways map[string]Destination, socks string, warn func(string)) (Forward, error) {
-	address, err := url.Parse(socks)
-	if err != nil || address.Scheme != "socks5" || address.Hostname() == "" || address.Port() == "" {
-		return nil, errors.New("the proxy must look like socks5://127.0.0.1:9050")
-	}
-	var login *proxy.Auth
-	if address.User != nil {
-		password, _ := address.User.Password()
-		login = &proxy.Auth{User: address.User.Username(), Password: password}
-	}
-	dialer, err := proxy.SOCKS5("tcp", address.Host, login, &net.Dialer{Timeout: 20 * time.Second})
+// Links has the way to each Gateway. The operator chooses them, or the signed list does, and they can
+// change at any time.
+type Links struct {
+	client *http.Client
+	warn   func(string)
+
+	mu       sync.Mutex
+	gateways map[string]*link
+}
+
+type link struct {
+	Destination
+	warned   time.Time
+	answered time.Time // the last answer that shows a working Gateway
+	refused  int       // the status of the last answer if it was another one
+	failures int       // requests in a row without any answer
+	askAt    time.Time // when to ask whether it still works
+}
+
+// NewLinks sends envelopes through the SOCKS proxy of Tor, which also resolves the names. There is no
+// fallback and no redirect. A Gateway that answers with something unexpected is reported at most once
+// an hour, without any subscription data.
+func NewLinks(socks string, warn func(string)) (*Links, error) {
+	transport, err := tor.Transport(socks)
 	if err != nil {
 		return nil, err
 	}
-	tor, ok := dialer.(proxy.ContextDialer)
-	if !ok {
-		return nil, errors.New("the proxy does not support timeouts")
-	}
-	client := &http.Client{
-		Timeout: 45 * time.Second,
-		// Without a setting for proxies the environment does not matter.
-		Transport: &http.Transport{
-			DialContext:            tor.DialContext,
-			TLSHandshakeTimeout:    30 * time.Second,
-			IdleConnTimeout:        15 * time.Second,
-			MaxIdleConnsPerHost:    20,
-			MaxConnsPerHost:        20,
-			MaxResponseHeaderBytes: 16384,
-			DisableCompression:     true,
+	return &Links{
+		client: &http.Client{
+			Timeout:       45 * time.Second,
+			Transport:     transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	var mu sync.Mutex
-	warned := map[string]time.Time{}
-	return func(ctx context.Context, id, box, code string) error {
-		gateway, found := gateways[id]
-		if !found {
-			return nil
-		}
-		body, err := json.Marshal(struct {
-			Box  string `json:"box"`
-			Code string `json:"code,omitzero"`
-		}{box, code})
-		if err != nil {
-			return err
-		}
-		request, err := http.NewRequestWithContext(ctx, "POST", gateway.URL, bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Authorization", "Bearer "+gateway.Token)
-		response, err := client.Do(request)
-		if err != nil {
-			return err
-		}
-		io.CopyN(io.Discard, response.Body, 4096)
-		response.Body.Close()
-		switch status := response.StatusCode; {
-		case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
-			return &limits.Busy{After: limits.RetryAfter(response.Header)}
-		case status >= 500:
-			return errors.New("the Gateway has failed")
-		case status != http.StatusAccepted:
-			mu.Lock()
-			defer mu.Unlock()
-			if last, found := warned[id]; !found || time.Since(last) >= time.Hour {
-				warned[id] = time.Now()
-				warn(fmt.Sprintf("Gateway %s answered HTTP %d", id, status))
-			}
-		}
-		return nil
+		warn: warn, gateways: map[string]*link{},
 	}, nil
+}
+
+// Set replaces the Gateways. What is known about the others stays.
+func (l *Links) Set(gateways map[string]Destination) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id := range l.gateways {
+		if _, found := gateways[id]; !found {
+			delete(l.gateways, id)
+		}
+	}
+	for id, destination := range gateways {
+		if old := l.gateways[id]; old == nil || old.Destination != destination {
+			l.gateways[id] = &link{Destination: destination}
+		}
+	}
+}
+
+func (l *Links) find(id string) *link {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.gateways[id]
+}
+
+// Forward hands an envelope to a Gateway, see the type Forward.
+func (l *Links) Forward(ctx context.Context, id, box, code string) error {
+	gateway := l.find(id)
+	if gateway == nil {
+		return nil
+	}
+	body, err := json.Marshal(struct {
+		Box  string `json:"box"`
+		Code string `json:"code,omitzero"`
+	}{box, code})
+	if err != nil {
+		return err
+	}
+	status, header, err := l.post(ctx, gateway, body)
+	if err != nil {
+		return err
+	}
+	switch {
+	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
+		return &limits.Busy{After: limits.RetryAfter(header)}
+	case status >= 500:
+		return errors.New("the Gateway has failed")
+	case status != http.StatusAccepted:
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if gateway.warned.IsZero() || time.Since(gateway.warned) >= time.Hour {
+			gateway.warned = time.Now()
+			l.warn(fmt.Sprintf("Gateway %s answered HTTP %d", id, status))
+		}
+	}
+	return nil
+}
+
+func (l *Links) post(ctx context.Context, gateway *link, body []byte) (int, http.Header, error) {
+	request, err := http.NewRequestWithContext(ctx, "POST", gateway.URL, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+gateway.Token)
+	response, err := l.client.Do(request)
+	if err != nil {
+		if ctx.Err() == nil {
+			l.note(gateway, 0)
+		}
+		return 0, nil, err
+	}
+	io.CopyN(io.Discard, response.Body, 4096)
+	response.Body.Close()
+	l.note(gateway, response.StatusCode)
+	return response.StatusCode, response.Header, nil
 }

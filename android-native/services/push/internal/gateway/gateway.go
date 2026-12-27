@@ -219,6 +219,13 @@ func (g *Gateway) Stats() Stats {
 	return g.stats
 }
 
+// Phones is how many phones have had a signal lately.
+func (g *Gateway) Phones() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.phones)
+}
+
 // ID is the identifier in the catalog.
 func (g *Gateway) ID() string { return g.id }
 

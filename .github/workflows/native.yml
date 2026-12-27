@@ -104,6 +104,12 @@ jobs:
               file "$RUNNER_TEMP/echo-push-$arch" | grep 'statically linked'
           done
 
+      - name: Build the image
+        run: |
+          docker build -t echo-push .
+          docker run --rm --read-only --cap-drop ALL echo-push version
+          docker run --rm --read-only --cap-drop ALL --entrypoint tor echo-push --version
+
   android:
     name: Android build and tests
     runs-on: ubuntu-latest

@@ -1,0 +1,142 @@
+# A tag like push-v1.2.3 builds the push servers and publishes them: the image to ghcr.io of the
+# owner of this repository, the programs to its releases. With a tag like push-v1.2.3-rc1 nobody
+# gets the new version by an update.
+name: Release push servers
+
+on:
+  push:
+    tags: ["push-v*"]
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build and attest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # Both are for the attestation.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: names
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#push-v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$ ]] || { echo "Wrong tag $TAG"; exit 1; }
+          image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/echo-push
+          {
+            echo "version=$version"
+            echo "image=$image"
+            echo "tags<<END"
+            echo "$image:$version"
+            [[ $version == *-* ]] || echo "$image:latest"
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+
+      # Only to install the packages of the image for arm64. Go builds for both without it.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the programs
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: android/services/push
+          target: program
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.names.outputs.version }}
+          provenance: false
+          outputs: type=local,dest=programs
+
+      - name: Collect the files of the release
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          VERSION: ${{ steps.names.outputs.version }}
+        run: |
+          mkdir release
+          for arch in amd64 arm64; do
+              file "programs/linux_$arch/echo-push" | grep 'statically linked'
+              install -m 755 "programs/linux_$arch/echo-push" "release/echo-push-linux-$arch"
+          done
+          test "$(release/echo-push-linux-amd64 version)" = "$VERSION"
+          cp android/services/push/echo-push.service release/
+          sed -e '/OWNER is a placeholder/d' -e "s|ghcr.io/OWNER/echo-push|$IMAGE|" \
+              android/services/push/compose.yaml > release/compose.yaml
+          grep -F "image: $IMAGE:latest" release/compose.yaml
+          if grep OWNER release/compose.yaml; then exit 1; fi
+          cd release
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and publish the image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: android/services/push
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.names.outputs.version }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ steps.names.outputs.tags }}
+          # GitHub attests the image below.
+          provenance: false
+          push: true
+
+      - name: Attest the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+
+      - name: Attest the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+  # Only this job may write to the repository, and it runs nothing that was built.
+  publish:
+    name: Publish the files
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          kind=()
+          [[ ${TAG#push-v} != *-* ]] || kind=(--prerelease)
+          # The release that GitHub shows as the latest one is the one of the apps.
+          gh release create "$TAG" release/* --verify-tag --latest=false "${kind[@]}" \
+              --title "Echo push servers ${TAG#push-v}" \
+              --notes "How to start or update a server: android/services/README.md"

@@ -30,7 +30,7 @@ CipherSuite cipher(Suite suite) {
 }
 
 MLSMessage decode(const QByteArray &value) {
-    require(!value.isEmpty() && value.size() <= 1024 * 1024);
+    require(!value.isEmpty() && value.size() <= 4 * 1024 * 1024);
     tls::istream stream(raw(value));
     MLSMessage result;
     stream >> result;

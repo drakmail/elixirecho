@@ -1434,14 +1434,14 @@ private slots:
         const auto epoch = chat.mls->epoch();
         const auto commit = rotate(a, room);
         // Adding many people at once makes a commit that relays only carry as
-        // a reference to an encrypted file.
+        // a reference to an encrypted file. Such a file may have up to 4 MB.
         auto admin = *a.chat(room.admin).mls;
         QList<QByteArray> packages;
-        for (qsizetype size = 0; size <= nostr::MaxEvent; size += packages.last().size())
+        for (qsizetype size = 0; size <= 1024 * 1024; size += packages.last().size())
             packages.append(
                 Identity::generate(admin.suite(), {{"n", QString::number(packages.size())}}).package);
         const auto large = admin.commit(packages).commit;
-        QVERIFY(large.size() > nostr::MaxEvent);
+        QVERIFY(large.size() > 1024 * 1024 && large.toBase64().size() < attachment::MaxEventBytes);
         const auto event = nostr::packet(chat.tag, "~blob {}");
         QVERIFY(b.incoming(event, large.toBase64()));
         QCOMPARE(chat.buffered.size(), 1);

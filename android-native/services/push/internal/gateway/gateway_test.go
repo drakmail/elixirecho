@@ -479,3 +479,101 @@ func TestWebPushVectorOfTheRFC(t *testing.T) {
 		t.Errorf("records of %d bytes", size)
 	}
 }
+
+var errNetwork = errors.New("the connection has ended")
+
+func TestASignalSurvivesErrorsOfTheNetwork(t *testing.T) {
+	simulated(t, 0, 10, func(x *world) {
+		x.google.answer(errNetwork, nil)
+		x.accept(x.box, "")
+		x.sent(1)
+		time.Sleep(5 * time.Second)
+		x.stats(Stats{Sent: 1})
+		x.sent(2)
+
+		// The same for a code, and a new address still gets its second chance.
+		x.google.answer(errNetwork, ErrGone, nil)
+		x.confirm(x.box)
+		time.Sleep(20 * time.Second)
+		x.stats(Stats{Sent: 2})
+		x.sent(5)
+		if last := x.google.requests()[4]; last.code != someCode {
+			x.t.Error("the code is lost")
+		}
+
+		// It is given up while the signal is still of use.
+		x.google.answer(errNetwork)
+		x.accept(x.box, "")
+		x.confirm(x.box)
+		time.Sleep(70 * time.Second)
+		x.stats(Stats{Sent: 2, Failed: 2})
+		x.sent(5 + 2*(1+len(repeats)))
+		time.Sleep(time.Hour)
+		x.sent(5 + 2*(1+len(repeats)))
+		x.g.mu.Lock()
+		defer x.g.mu.Unlock()
+		if len(x.g.jobs) > 0 || x.g.posting > 0 || len(x.g.codes) > 0 {
+			x.t.Error("something is still waiting")
+		}
+	})
+}
+
+// Google may have got every request although nobody heard its answer.
+func TestRepeatedSignalsStayWithinTheLimitsOfThePhone(t *testing.T) {
+	simulated(t, 0, 10, func(x *world) {
+		lost := true
+		x.g.deliver = func(ctx context.Context, sub *Subscription, code string) error {
+			x.google.deliver(ctx, sub, code)
+			if lost = !lost; lost {
+				return nil
+			}
+			return errNetwork // every other answer
+		}
+		for range 3600 {
+			x.accept(x.box, "")
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		if got := x.google.count(); got > 30+3600/60+1 || got < 3600/60 {
+			x.t.Errorf("%d signals in an hour", got)
+		}
+		codes := func() (n int) {
+			for _, r := range x.google.requests() {
+				if r.code != "" {
+					n++
+				}
+			}
+			return n
+		}
+		for range 60 {
+			x.confirm(x.box)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(time.Minute)
+		if got := codes(); got != 32 {
+			x.t.Errorf("%d codes", got)
+		}
+	})
+}
+
+func TestNothingIsLostWhileGoogleCannotBeReached(t *testing.T) {
+	simulated(t, 0, 1000, func(x *world) {
+		x.google.answer(errNetwork)
+		for i := range 200 {
+			x.accept(x.other(i), "")
+		}
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		// All at once at first, then one a minute.
+		if tries := x.google.count(); tries > maxPosts+throttled+20 {
+			x.t.Errorf("%d requests for nothing", tries)
+		}
+		failed := x.g.Stats().Failed
+		if failed > 10 {
+			x.t.Errorf("%d signals are lost", failed)
+		}
+		x.google.answer(nil)
+		time.Sleep(3 * time.Minute)
+		x.stats(Stats{Sent: 200 - failed, Failed: failed})
+	})
+}

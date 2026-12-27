@@ -33,10 +33,16 @@ const (
 	throttled = 5               // consecutive refusals before everything waits
 	busyPause = 15 * time.Second
 
+	longestSilence = time.Minute // between two attempts to reach Google at all
+
 	// Confirmations of one Watcher that wait for Google. Its own limits and the usual delays give
 	// less than that, so it matters only while Google refuses for a long time.
 	maxCodes = 4000
 )
+
+// The pauses after a request that got no answer. Google keeps a signal for 90 seconds, and later the
+// phone will have asked for another code.
+var repeats = []time.Duration{3 * time.Second, 10 * time.Second, 30 * time.Second}
 
 // One phone. All its chats share these limits, whatever the Watchers send.
 var (
@@ -60,7 +66,7 @@ type Subscription struct {
 }
 
 // Deliver sends a signal, or a code if there is one. It returns nil, ErrGone, ErrRefused, a
-// *limits.Busy or an error of the network.
+// *limits.Busy or an error of the network, after which nobody knows whether the signal has arrived.
 type Deliver func(ctx context.Context, sub *Subscription, code string) error
 
 type Stats struct {
@@ -90,9 +96,12 @@ type job struct {
 	code    string
 	watcher string
 	grant   fingerprint
-	phone   *phone // of a signal
-	attempt int
+	phone   *phone
+	attempt int // answers that asked to come again
+	lost    int // requests without an answer
 }
+
+func (j *job) isCode() bool { return j.code != "" }
 
 type jobs []*job
 
@@ -126,6 +135,7 @@ type Gateway struct {
 	jitter   time.Duration
 	capacity int // phones for each Watcher
 	posts    int
+	repeats  []time.Duration
 	start    time.Time
 	salt     [32]byte
 	uniform  func(low, high time.Duration) time.Duration
@@ -141,6 +151,7 @@ type Gateway struct {
 	refusals    list.List // the oldest first
 	lastCleanup time.Duration
 	throttled   int
+	silent      int // requests in a row without any answer
 	pause       time.Duration
 	stats       Stats
 
@@ -170,7 +181,7 @@ func prepare(
 	}
 	g := &Gateway{
 		box: box, id: keys.Public.ID, deliver: deliver, jitter: jitter, capacity: capacity,
-		posts: maxPosts, start: time.Now(), uniform: uniform,
+		posts: maxPosts, repeats: repeats, start: time.Now(), uniform: uniform,
 		phones: map[fingerprint]*phone{}, used: map[string]int{}, codes: map[string]int{},
 		gone: map[fingerprint]*list.Element{}, changed: make(chan struct{}, 1),
 	}
@@ -323,7 +334,7 @@ func (g *Gateway) Accept(box string, code *string, watcher string) error {
 		}
 		p.confirm = confirmRate.Spend(p.confirm, now)
 		g.codes[watcher]++
-		g.add(&job{at: now + delay, sub: sub, code: *code, watcher: watcher, grant: grant})
+		g.add(&job{at: now + delay, sub: sub, code: *code, watcher: watcher, grant: grant, phone: p})
 		return nil
 	}
 	if p.waiting {
@@ -410,7 +421,7 @@ func (g *Gateway) notify() {
 
 // done forgets a job after its last attempt.
 func (g *Gateway) done(j *job, now time.Duration) {
-	if j.phone != nil {
+	if !j.isCode() {
 		j.phone.free = now + gap
 		j.phone.waiting = false
 	} else if g.codes[j.watcher]--; g.codes[j.watcher] == 0 {
@@ -423,8 +434,13 @@ func (g *Gateway) due(ctx context.Context) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.clock()
-	// Few parallel requests. The others wait here, where waiting is not a timeout.
-	for len(g.jobs) > 0 && g.posting < g.posts {
+	// Few parallel requests. The others wait here, where waiting is not a timeout. While Google cannot
+	// be reached, a single one tries, and the others lose nothing.
+	posts := g.posts
+	if g.silent >= throttled {
+		posts = 1
+	}
+	for len(g.jobs) > 0 && g.posting < posts {
 		j := g.jobs[0]
 		if j.at > now {
 			return j.at - now
@@ -462,7 +478,7 @@ func (g *Gateway) post(ctx context.Context, j *job) {
 	expired := j.sub.Expires <= time.Now().Unix()
 	var err error
 	if !expired {
-		if j.phone != nil && j.attempt == 0 {
+		if !j.isCode() && j.attempt+j.lost == 0 {
 			g.mu.Lock()
 			j.phone.wake = wakeRate.Spend(j.phone.wake, g.clock())
 			g.mu.Unlock()
@@ -479,7 +495,6 @@ func (g *Gateway) post(ctx context.Context, j *job) {
 		return
 	}
 	if pause, again := g.answer(j, err, now); again {
-		j.attempt++
 		j.at = now + pause
 		g.add(j)
 		return
@@ -492,13 +507,14 @@ func (g *Gateway) answer(j *job, err error, now time.Duration) (pause time.Durat
 	var busy *limits.Busy
 	switch {
 	case err == nil:
-		g.throttled = 0
+		g.throttled, g.silent = 0, 0
 		g.stats.Sent++
 		return 0, false
 	case errors.Is(err, ErrGone):
-		g.throttled = 0
-		if j.phone == nil {
+		g.throttled, g.silent = 0, 0
+		if j.isCode() {
 			if j.attempt == 0 {
+				j.attempt++
 				return g.uniform(settle, 2*settle), true
 			}
 			break
@@ -508,21 +524,52 @@ func (g *Gateway) answer(j *job, err error, now time.Duration) (pause time.Durat
 			g.refuse(j.grant, now+left)
 		}
 	case errors.Is(err, ErrRefused):
-		g.throttled = 0
+		g.throttled, g.silent = 0, 0
 	case errors.As(err, &busy):
+		g.silent = 0
 		g.throttled++
 		if g.throttled >= throttled {
 			g.pause = now + busy.After
 		}
-		if j.phone == nil && busy.After > time.Minute {
+		if j.isCode() && busy.After > time.Minute {
 			break // by then the phone will have asked again
 		}
 		if j.attempt+1 < attempts {
-			return busy.After<<j.attempt + g.uniform(0, 5*time.Second), true
+			j.attempt++
+			return busy.After<<(j.attempt-1) + g.uniform(0, 5*time.Second), true
+		}
+	case len(g.repeats) > 0:
+		g.silent++
+		if g.silent >= throttled {
+			g.pause = max(g.pause, now+min(longestSilence, time.Duration(g.silent)*time.Second))
+		}
+		if at, again := g.repeat(j, now); again {
+			return at - now, true
 		}
 	}
 	g.stats.Failed++
 	return 0, false
+}
+
+// repeat finds the time for a request that got no answer. It may have reached the phone all the
+// same, so each repetition also counts for the limits of the phone.
+func (g *Gateway) repeat(j *job, now time.Duration) (at time.Duration, again bool) {
+	if j.lost >= len(g.repeats) {
+		return 0, false
+	}
+	at = now + g.repeats[j.lost] + g.uniform(0, g.repeats[j.lost]/2)
+	p := j.phone
+	if j.isCode() {
+		if confirmRate.Ready(p.confirm, now) > now {
+			return 0, false
+		}
+		p.confirm = confirmRate.Spend(p.confirm, now)
+	} else {
+		at = max(at, wakeRate.Ready(p.wake, now))
+		p.wake = wakeRate.Spend(p.wake, now)
+	}
+	j.lost++
+	return at, true
 }
 
 // Close gives requests in flight a chance, but does not wait for long delays.

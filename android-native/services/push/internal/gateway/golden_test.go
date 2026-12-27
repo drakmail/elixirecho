@@ -156,7 +156,8 @@ func TestGoldenStory(t *testing.T) {
 			t.Fatal(err)
 		}
 		g.uniform = func(low, _ time.Duration) time.Duration { return low }
-		g.posts = 1 // so that the order of simultaneous requests is certain
+		g.posts = 1     // so that the order of simultaneous requests is certain
+		g.repeats = nil // the Python version gives up after one error of the network
 		g.run()
 		defer g.Close()
 		boxes := map[[2]int]string{}

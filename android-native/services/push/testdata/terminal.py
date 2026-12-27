@@ -13,23 +13,31 @@ def main(texts, command):
     if child == 0:
         os.execvp(command[0], command)
     shown = b""
+
+    def more():
+        """At the end of the program some systems return nothing, and others an error."""
+        nonlocal shown
+        try:
+            text = os.read(screen, 1024)
+        except OSError:
+            text = b""
+        shown += text
+        return bool(text)
+
     for text in texts:
         prompt = len(shown)
-        while not shown[prompt:].endswith(b": "):
-            shown += os.read(screen, 1024)
+        ended = False
+        while not ended and not shown[prompt:].endswith(b": "):
+            ended = not more()
+        if ended:
+            break  # without a question
         # The program hides what comes now. Until then it would be on the screen.
         end = time.monotonic() + 10
         while termios.tcgetattr(screen)[3] & termios.ECHO and time.monotonic() < end:
             time.sleep(0.01)
         os.write(screen, text.encode())
-    while True:
-        try:
-            more = os.read(screen, 1024)
-        except OSError:
-            break
-        if not more:
-            break
-        shown += more
+    while more():
+        pass
     sys.stdout.buffer.write(shown.replace(b"\r\n", b"\n"))
     return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 

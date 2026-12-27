@@ -10,8 +10,7 @@ import (
 	_ "modernc.org/sqlite" // the driver, without CGO
 )
 
-// store keeps the subscriptions. The Python version has the same tables, so either can go on with
-// the file of the other. The envelopes stay on disk until a signal needs one.
+// store keeps the subscriptions. The envelopes stay on disk until a signal needs one.
 type store struct {
 	db         *sql.DB
 	conn       *sql.Conn

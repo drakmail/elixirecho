@@ -55,13 +55,13 @@ func IsHex(text string, length int) bool {
 	return true
 }
 
-// AppendQuoted writes a JSON string with as few escapes as possible, like NIP-01 and Python do.
+// AppendQuoted writes a JSON string with as few escapes as possible, like NIP-01 does.
 func AppendQuoted(to []byte, text string) ([]byte, error) {
 	return jsontext.AppendQuote(to, text)
 }
 
-// Lenient reads JSON like Python: the last of repeated names counts. Bad UTF-8 stays in the raw
-// values, and Text rejects it.
+// Lenient takes the last of repeated names, as the servers have always done, see golden.json. Bad UTF-8
+// stays in the raw values, and Text rejects it.
 var Lenient = json.JoinOptions(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 
 // Object reads the fields of a JSON object without looking at their values.

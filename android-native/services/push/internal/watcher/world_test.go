@@ -17,7 +17,7 @@ import (
 
 type fields = testkit.Fields
 
-// world is a pair of servers, a phone and a Watcher, like PushBase in test_push.py.
+// world is a pair of servers, a phone and a Watcher.
 type world struct {
 	*testkit.Servers
 	t       *testing.T

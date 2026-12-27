@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// The standard package has no options with several values, and the commands are those of push.py.
+// The standard package has no options with several values, and it does not look for options behind the
+// first other argument.
 
 type option struct {
 	values   int // how many follow the name

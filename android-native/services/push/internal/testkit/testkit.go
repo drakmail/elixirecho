@@ -48,7 +48,7 @@ func Bytes(size int) []byte {
 	return data
 }
 
-// Fake gives the same value as the function with this name in golden.py.
+// Fake gives the values that were used to record golden.json.
 func Fake(kind string, number, size int) []byte {
 	sum := sha256.Sum256([]byte(kind + strconv.Itoa(number)))
 	return sum[:size]

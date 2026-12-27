@@ -24,7 +24,7 @@ import (
 	"echo/push/internal/watcher"
 )
 
-// The names of the tests are those of test_push.py, see testdata/behaviour.tsv.
+// testdata/behaviour.tsv says what the tests prove.
 
 // TestMain lets the tests start the program itself.
 func TestMain(m *testing.M) {
@@ -228,7 +228,7 @@ func TestOperatorNameFollowsTheRulesOfTheClient(t *testing.T) {
 func TestCatalogRejectsOperatorNamesThatTheClientRejects(t *testing.T) {
 	s := testkit.NewServers(t)
 	folder := t.TempDir()
-	// The last name cannot be in a JSON text of Go, so it is written as Python does it.
+	// The last name cannot be in a JSON text of Go, so it is written with an escape.
 	escape := strings.NewReplacer("\xed\xa0\xbd", `\ud83d`)
 	for _, role := range []string{"watcher", "gateway"} {
 		for _, name := range badNames {
@@ -431,7 +431,7 @@ func (l *locked) String() string {
 	return l.buffer.String()
 }
 
-// The tests below have no counterpart in Python.
+// The tests below are not in testdata/behaviour.tsv.
 
 // The Watcher must not be able to read addresses, and the Gateway must not know chats.
 func TestRolesDoNotKnowEachOther(t *testing.T) {
@@ -647,8 +647,8 @@ func TestMistakesDoNotShowSecrets(t *testing.T) {
 	}
 }
 
-// Every test of the Python servers has a counterpart here, see testdata/behaviour.tsv.
-func TestEveryPythonTestIsPorted(t *testing.T) {
+// Nothing that the first version of the servers has proved gets lost, see testdata/behaviour.tsv.
+func TestEveryBehaviourHasItsTest(t *testing.T) {
 	text, err := os.ReadFile("testdata/behaviour.tsv")
 	if err != nil {
 		t.Fatal(err)
@@ -674,27 +674,7 @@ func TestEveryPythonTestIsPorted(t *testing.T) {
 			t.Errorf("there is no %s in %s", cells[2], cells[1])
 		}
 	}
-	for _, name := range []string{"test_push", "test_abuse"} {
-		text, err := os.ReadFile("../" + name + ".py")
-		if os.IsNotExist(err) {
-			t.Skip("the Python servers are gone")
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := regexp.MustCompile(`(?m)^    (?:async )?def (test_\w+)`).FindAllSubmatch(text, -1)
-		if len(found) == 0 {
-			t.Errorf("no tests in %s", name)
-		}
-		for _, match := range found {
-			full := name + "." + string(match[1])
-			if !listed[full] {
-				t.Errorf("%s is not ported", full)
-			}
-			delete(listed, full)
-		}
-	}
-	for name := range listed {
-		t.Errorf("%s does not exist", name)
+	if len(listed) != 67 {
+		t.Errorf("%d behaviours", len(listed))
 	}
 }

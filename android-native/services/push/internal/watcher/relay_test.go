@@ -445,12 +445,12 @@ func TestTopicBatchClosedKeepsWebsocketAndOtherBatchesAlive(t *testing.T) {
 	isDue(t, due(second), box)
 }
 
-// The tests below have no counterpart in Python.
+// The tests below are not in testdata/behaviour.tsv.
 
 func TestFramesOfARelayAreBounded(t *testing.T) {
 	x := newWorld(t)
 	accepts(t, x.watch, x.request(1))
-	// The largest frame that Python accepts, then one that ends the connection.
+	// The largest frame that a Watcher accepts, then one that ends the connection.
 	for _, c := range []struct {
 		size int
 		kept bool

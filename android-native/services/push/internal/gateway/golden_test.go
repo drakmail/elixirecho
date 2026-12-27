@@ -21,7 +21,7 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// The Python servers have recorded all of these, see golden.py.
+// The expected values are recorded, see the package golden.
 
 func goldenKeys(t *testing.T, file *golden.File) *common.Keys {
 	t.Helper()
@@ -38,7 +38,7 @@ func at(t *testing.T, seconds int64, test func(t *testing.T)) {
 	})
 }
 
-// halved is the way in which golden.py makes a private key from noise.
+// halved is the way in which the recorded private keys were made from noise.
 func halved(t *testing.T, noise string) *ecdh.PrivateKey {
 	t.Helper()
 	number, ok := new(big.Int).SetString(noise, 16)
@@ -157,7 +157,7 @@ func TestGoldenStory(t *testing.T) {
 		}
 		g.uniform = func(low, _ time.Duration) time.Duration { return low }
 		g.posts = 1     // so that the order of simultaneous requests is certain
-		g.repeats = nil // the Python version gives up after one error of the network
+		g.repeats = nil // the recorded Gateway gave up after one error of the network
 		g.run()
 		defer g.Close()
 		boxes := map[[2]int]string{}

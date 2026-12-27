@@ -1,4 +1,10 @@
-// Package golden reads what the Python servers do from testdata/golden.json, for tests only.
+// Package golden reads testdata/golden.json, for tests only.
+//
+// The first version of the servers was written in Python. In December 2026, just before it was
+// removed, it recorded golden.json: inputs and what it made of them. testdata/behaviour.tsv is the
+// table of its tests. Both are fixed vectors. They prove that the format has not moved since then, so
+// nobody generates them again, and there is no program for that any more. If a test with them fails,
+// the change breaks phones and servers in use.
 package golden
 
 import (
@@ -14,7 +20,7 @@ import (
 	"echo/push/internal/limits"
 )
 
-// Case is an input and what Python made of it. A nil output means that Python rejected it.
+// Case is an input and what was made of it. A nil output means that it was rejected.
 type Case struct {
 	In  jsontext.Value `json:"in"`
 	Out jsontext.Value `json:"out"`

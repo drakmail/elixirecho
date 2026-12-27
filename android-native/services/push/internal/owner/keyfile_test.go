@@ -10,24 +10,25 @@ import (
 	"time"
 )
 
-// The file is from lock_key in catalog.py. Everybody knows this key and its password.
-const pythonPassword = "пароль only for tests 👋"
+// Key files of the owner live for years, so their format never changes. The first version of the tool
+// has made this one. Everybody knows this key and its password.
+const fixedPassword = "пароль only for tests 👋"
 
-func TestKeysOfPythonOpen(t *testing.T) {
-	data, err := os.ReadFile("testdata/python-key.json")
+func TestAnOldKeyFileOpens(t *testing.T) {
+	data, err := os.ReadFile("testdata/fixed-key.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	seed := sha256.Sum256([]byte("echo test catalog key, never ship: primary"))
 	want := ed25519.NewKeyFromSeed(seed[:])
-	key, err := UnlockKey(data, []byte(pythonPassword))
+	key, err := UnlockKey(data, []byte(fixedPassword))
 	if err != nil || !key.Equal(want) {
 		t.Fatalf("another key, %v", err)
 	}
 	if public, err := PublicOf(data); err != nil || public != PublicKey(want) {
 		t.Errorf("another public key, %v", err)
 	}
-	if _, err := UnlockKey(data, []byte(pythonPassword+" ")); err == nil {
+	if _, err := UnlockKey(data, []byte(fixedPassword+" ")); err == nil {
 		t.Error("another password opens the file")
 	}
 	// The public part is protected too.
@@ -39,7 +40,7 @@ func TestKeysOfPythonOpen(t *testing.T) {
 		"no fields":  []byte(`{}`),
 		"short box":  []byte(`{"v":1,"public":"` + other + `","salt":"AAAA","box":"AAAA"}`),
 	} {
-		if _, err := UnlockKey(wrong, []byte(pythonPassword)); err == nil {
+		if _, err := UnlockKey(wrong, []byte(fixedPassword)); err == nil {
 			t.Errorf("a damaged file is accepted: %s", name)
 		}
 	}
@@ -52,7 +53,7 @@ func TestAKeyIsOnlyReadableWithItsPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Count(string(data), `"`) != 14 || !strings.HasPrefix(string(data), `{"v":1,"public":"`+PublicKey(key)+`","salt":"`) {
-		t.Errorf("another format than in Python: %s", data)
+		t.Errorf("another format: %s", data)
 	}
 	if again, err := UnlockKey(data, password); err != nil || !again.Equal(key) {
 		t.Errorf("another key, %v", err)
@@ -72,7 +73,7 @@ func TestAKeyIsOnlyReadableWithItsPassword(t *testing.T) {
 }
 
 func FuzzKeyFile(f *testing.F) {
-	data, err := os.ReadFile("testdata/python-key.json")
+	data, err := os.ReadFile("testdata/fixed-key.json")
 	if err != nil {
 		f.Fatal(err)
 	}

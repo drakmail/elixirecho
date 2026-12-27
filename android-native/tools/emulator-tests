@@ -44,6 +44,14 @@ start_local() {
     echo "No local server. See $work/server.log" >&2
     exit 1
 }
+# The real push servers, with a test in the place of the operator and of the relay.
+servers=(
+    env -C android/services/push ECHO_PUSH_CHAIN="$PWD/build/android-host/peer"
+    "$PWD/$work/servers" -test.run
+)
+build_servers() {
+    go -C android/services/push test -c -o "$PWD/$work/servers" .
+}
 finish_local() {
     wait "$pid"
     pid=
@@ -72,21 +80,18 @@ case "${1:-local}" in
     ;;
   push)
     adb_test shell pm grant "$package" android.permission.POST_NOTIFICATIONS
-    if [[ ${ECHO_PUSH_LAB:-python} == go ]]; then
-        go -C android/services/push test -c -o "$PWD/$work/chain" .
-        start_local 18125 env -C android/services/push ECHO_PUSH_CHAIN="$PWD/build/android-host/peer" \
-            "$PWD/$work/chain" -test.run '^TestAndroidChain$'
-    else
-        start_local 18125 python3 android/services/chain_test.py
-    fi
+    build_servers
+    start_local 18125 "${servers[@]}" '^TestAndroidChain$'
     instrument "$namespace.PushChainTest" -e pushChain 1
     finish_local
     ;;
   doze)
-    python3 android/services/doze_test.py
+    build_servers
+    "${servers[@]}" '^TestAndroidDoze$'
     ;;
   push-doze)
-    python3 android/services/doze_test.py --awake-first
+    build_servers
+    "${servers[@]}" '^TestAndroidPushDoze$'
     ;;
   smoke)
     python3 android/tools/smoke-test "$ANDROID_SERIAL" "${@:2}"
@@ -94,7 +99,6 @@ case "${1:-local}" in
   *)
     echo "Usage: $0 install|local|tor|onion|rtc|push|doze|push-doze" >&2
     echo "       $0 smoke emulator-NNNN path/to/minified.apk" >&2
-    echo "ECHO_PUSH_LAB=go runs push and smoke with the servers from android/services/push" >&2
     exit 2
     ;;
 esac

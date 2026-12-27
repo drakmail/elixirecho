@@ -211,7 +211,7 @@ func TestOnlyKnownWatchersReachTheGateway(t *testing.T) {
 	})
 }
 
-// The tests below have no counterpart in Python.
+// The tests below are not in testdata/behaviour.tsv.
 
 func TestStrangersAreRejectedBeforeTheirBody(t *testing.T) {
 	simulated(t, 0, 10, func(x *world) {

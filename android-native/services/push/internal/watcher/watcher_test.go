@@ -22,8 +22,8 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// The names of the tests are those of test_push.py, see testdata/behaviour.tsv. In synctest both
-// the clock and the date are simulated, so nothing here depends on the speed of the computer.
+// testdata/behaviour.tsv says what the tests prove. In synctest both the clock and the date are
+// simulated, so nothing here depends on the speed of the computer.
 
 func TestSignedLabelsHistoryReplayAndExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

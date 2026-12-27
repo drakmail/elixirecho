@@ -17,7 +17,7 @@ import (
 	"echo/push/internal/common"
 )
 
-// The files of keys are the same as those of catalog.py, in both directions.
+// The owner keeps the files of keys for years, so their format never changes.
 const (
 	Suffix      = ".catalog-key" // android/.gitignore has it
 	MinPassword = 12

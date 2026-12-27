@@ -22,7 +22,7 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// The Python servers have recorded all of these, see golden.py.
+// The expected values are recorded, see the package golden.
 
 func goldenWatcher(t *testing.T, file *golden.File, options Options) (*Watcher, *common.Keys, string) {
 	t.Helper()
@@ -137,7 +137,7 @@ func TestGoldenAuth(t *testing.T) {
 		if own.ID != id {
 			t.Error("the ID is not in the event")
 		}
-		// The same fields as in Python, and both signatures are good for the same check.
+		// The same fields as recorded, and both signatures are good for the same check.
 		for _, e := range []testkit.Event{in.Event, own} {
 			sum := sha256.Sum256(testkit.JSON(t, []any{
 				0, e.PubKey, file.Now, 22242,
@@ -303,7 +303,7 @@ func TestGoldenStory(t *testing.T) {
 						watch.deliverProbe(t.Context(), p, forward)
 					}
 				}
-				// Python sorts by the text of the entries.
+				// The recorded entries are sorted by their text.
 				slices.SortFunc(sent, func(a, b []any) int {
 					text := func(e []any) string {
 						if e[1] == nil {

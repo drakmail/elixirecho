@@ -17,8 +17,8 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// Known attacks and ordinary talks with both roles together, like test_abuse.py. The real workers
-// run here in simulated time. Only this test knows both roles.
+// Known attacks and ordinary talks with both roles together. The real workers run here in simulated
+// time. Only this test knows both roles.
 
 const quickLimit = 12 * time.Second // the random delay and two steps of the clock
 

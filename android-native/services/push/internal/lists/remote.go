@@ -22,8 +22,8 @@ type Remote struct {
 	Keys      []string `json:"keys"`
 }
 
-// Everybody can calculate the secret parts of these keys, see test_catalog.py. The check of a
-// release refuses the same ones.
+// Everybody can calculate the secret parts of these keys, see TestNobodyTrustsTheKeysOfTheTests. The
+// check of a release refuses the same ones.
 var testKeys = []string{
 	"gbFQ11tQeYHAdgVOimYGMcjBAV6bcmMT6gc2i3M9VRc",
 	"STxMpbO3cpuVfGpviz6i34a75OyQEyKxM-VCtrhs5kY",

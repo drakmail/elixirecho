@@ -1,4 +1,4 @@
-# Every test of the servers in Python, its counterpart in Go and what it proves. main_test.go checks that none is missing.
+# The first version of the servers was in Python. This is every test that it had, the test in Go that took its place and what both prove.
 # python	package	go	behaviour
 test_push.test_private_keys_never_in_catalog	.	TestPrivateKeysNeverInCatalog	Private files have the mode 0600, are never replaced, and only four public fields go to the catalog
 test_push.test_signed_labels_history_replay_and_expiry	internal/watcher	TestSignedLabelsHistoryReplayAndExpiry	Only a signed, live, fresh and new event of a wanted chat makes a signal; an expired subscription disappears
@@ -56,3 +56,14 @@ test_abuse.test_fake_registrations_leave_no_trace_and_cannot_starve_a_phone	inte
 test_abuse.test_renewals_do_not_wait_behind_new_requests	internal/watcher	TestRenewalsDoNotWaitBehindNewRequests	Renewals have their own line
 test_abuse.test_lottery_is_fair_to_everyone	internal/watcher	TestLotteryIsFairToEveryone	Under a flood every request has the same chance
 test_abuse.test_a_broken_gateway_does_not_hold_the_others	internal/watcher	TestABrokenGatewayDoesNotHoldTheOthers	In Go this also covers signals: each Gateway has its own workers
+test_catalog.test_key_is_encrypted_and_never_replaced	.	TestAKeyIsNeverReplacedOrShown	A key of the owner is encrypted, neither the key nor the password is shown, and one of its two files is enough to refuse
+test_catalog.test_key_needs_a_name_for_gitignore_and_a_good_password	.	TestAPasswordComesOnlyFromATerminal	The name of the file is one that git ignores; short and different passwords are refused and leave no file
+test_catalog.test_password_is_never_read_from_a_pipe	.	TestAPasswordComesOnlyFromATerminal	Without a terminal nothing is read
+test_catalog.test_sign_and_verify	.	TestTheOwnerSignsBothLists	Signing and checking with a key file, two public keys or the file of the app; a file is never replaced
+test_catalog.test_only_a_correct_list_is_signed	internal/owner	TestNoListGetsEmptyByMistake	An empty list needs an option; TestGoldenCatalogs and TestAListWithOneMistakeIsRefused have the wrong servers
+test_catalog.test_every_change_breaks_the_signature	internal/lists	TestAChangedFileIsRefused	Every byte of a signed list counts
+test_catalog.test_signed_list_has_one_spelling	internal/lists	TestPhonesAcceptOneSpelling	Another spelling of the same list is refused, also with a good signature
+test_catalog.test_samples_for_the_app_are_up_to_date	internal/lists	TestTheSamplesOfTheAppKeepTheirBytes	The files that the tests of the app open are signed again byte for byte
+test_catalog.test_release_needs_two_keys_and_two_addresses	.	TestAReleaseNeedsTwoKeysAndTwoAddresses	What check-push-remote refuses before a release
+test_catalog.test_release_without_the_list_needs_an_option	.	TestAReleaseWithoutTheListNeedsAnOption	A release without keys is never made by mistake
+test_catalog.test_release_refuses_the_keys_of_the_tests	.	TestNobodyTrustsTheKeysOfTheTests	Neither a release nor a server accepts the keys that everybody can calculate

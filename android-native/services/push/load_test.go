@@ -27,31 +27,25 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// TestLoad measures a Watcher of either language as a separate process. A relay, a proxy and a
-// Gateway on this computer replace the network, and nothing goes outside.
+// TestLoad measures a Watcher as a separate process. A relay, a proxy and a Gateway on this computer
+// replace the network, and nothing goes outside.
 //
 //	ECHO_LOAD=1 go test -run TestLoad -v -timeout 1h .
 //
-// With ECHO_LOAD=container the Go Watcher runs in a Linux container with 256 MB.
+// With ECHO_LOAD=container the Watcher runs in a Linux container with 256 MB.
 func TestLoad(t *testing.T) {
 	where := os.Getenv("ECHO_LOAD")
 	if where == "" {
 		t.Skip("set ECHO_LOAD=1 to measure")
 	}
-	languages := []string{"Go", "Python"}
-	if where == "container" {
-		languages = []string{"container"}
-	}
-	fmt.Println("| Watcher | subscriptions | events/s | commands/s | median, ms | 99 %, ms | max, ms | memory, MB | peak, MB | CPU, % |")
+	fmt.Println("| subscriptions | events/s | commands/s | median, ms | 99 %, ms | max, ms | memory, MB | peak, MB | CPU, % |")
 	for _, c := range []load{
 		{}, {subscriptions: 2000}, {subscriptions: 2000, events: 500},
 		{subscriptions: 2000, events: 1000, commands: 300},
 		{subscriptions: 50000}, {subscriptions: 50000, events: 500},
 	} {
-		for _, language := range languages {
-			t.Run(fmt.Sprintf("%s-%d-%d-%d", language, c.subscriptions, c.events, c.commands),
-				func(t *testing.T) { c.measure(t, language) })
-		}
+		t.Run(fmt.Sprintf("%d-%d-%d", c.subscriptions, c.events, c.commands),
+			func(t *testing.T) { c.measure(t, where == "container") })
 	}
 }
 
@@ -108,7 +102,7 @@ func (c *crowd) size() int {
 	return len(c.subs)
 }
 
-func (l load) measure(t *testing.T, language string) {
+func (l load) measure(t *testing.T, contained bool) {
 	s := newSetup(t)
 	keys, gateway := read[common.Keys](t, s.watcher), read[common.Keys](t, s.path("beta-g"))
 	now := time.Now()
@@ -144,7 +138,7 @@ func (l load) measure(t *testing.T, language string) {
 	defer server.Close()
 	_, socks := testkit.NewTor(t, listener.Addr().String())
 	relay := &crowd{}
-	child := startLoaded(t, language, s, testkit.Relay(t, relay.talk), socks)
+	child := startLoaded(t, contained, s, testkit.Relay(t, relay.talk), socks)
 	testkit.Eventually(t, "all chats at the relay", time.Minute, func() bool {
 		return relay.size() == chats+1
 	})
@@ -226,7 +220,7 @@ func (l load) measure(t *testing.T, language string) {
 		ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 		times = fmt.Sprintf("%.1f | %.1f | %.1f", ms(waits[n/2]), ms(waits[n*99/100]), ms(waits[n-1]))
 	}
-	fmt.Printf("| %s | %d | %d | %d | %s | %.0f | %.0f | %.0f |\n", language,
+	fmt.Printf("| %d | %d | %d | %s | %.0f | %.0f | %.0f |\n",
 		l.subscriptions, l.events, l.commands, times, after.memory, after.peak, cpu)
 	if child.container == "" {
 		if all, want := l.count(t, s.path("db")), l.subscriptions+len(commands); all != want {
@@ -314,7 +308,7 @@ type loaded struct {
 	once      sync.Once
 }
 
-func startLoaded(t *testing.T, language string, s *setup, relay, socks string) *loaded {
+func startLoaded(t *testing.T, contained bool, s *setup, relay, socks string) *loaded {
 	t.Helper()
 	address := "http://" + onion + "/v2/push"
 	l := &loaded{}
@@ -324,14 +318,7 @@ func startLoaded(t *testing.T, language string, s *setup, relay, socks string) *
 			"--gateway", filepath.Join(folder, "beta-g.public"), filepath.Join(folder, "alpha-at-beta"), address,
 		}
 	}
-	switch language {
-	case "Go":
-		l.command = program(t, flags(s.folder, s.path("db"), socks)...)
-		l.command.Env = append(l.command.Env, "ECHO_TEST_RELAY="+relay)
-	case "Python":
-		l.command = exec.Command(python(t), "testdata/mixed.py", "watcher", s.watcher, s.path("db"), relay,
-			socks, s.path("beta-g.public"), s.access, address)
-	case "container":
+	if contained {
 		binary := s.path("program")
 		build := exec.Command("go", "test", "-c", "-o", binary, ".")
 		build.Env = append(os.Environ(), "GOOS=linux", "CGO_ENABLED=0")
@@ -347,10 +334,11 @@ func startLoaded(t *testing.T, language string, s *setup, relay, socks string) *
 			"-v", s.folder + ":/data:ro", "-e", "ECHO_TEST_PROGRAM=1",
 			"-e", "ECHO_TEST_RELAY=" + outside(relay), "debian:bookworm-slim", "sh", "-c", script, "sh",
 		}, flags("/data", "/tmp/db", outside(socks)))...)
+	} else {
+		l.command = program(t, flags(s.folder, s.path("db"), socks)...)
+		l.command.Env = append(l.command.Env, "ECHO_TEST_RELAY="+relay)
 	}
-	if language != "Python" { // an interrupted asyncio.run is not quiet
-		l.command.Stdout, l.command.Stderr = os.Stderr, os.Stderr
-	}
+	l.command.Stdout, l.command.Stderr = os.Stderr, os.Stderr
 	if err := l.command.Start(); err != nil {
 		t.Fatal(err)
 	}

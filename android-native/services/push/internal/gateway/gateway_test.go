@@ -22,7 +22,7 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// The names of the tests are those of test_push.py, see testdata/behaviour.tsv.
+// testdata/behaviour.tsv says what the tests prove.
 
 func TestWebpushPlaintextIsConstant(t *testing.T) {
 	x := newWorld(t, 0, 10)
@@ -352,7 +352,7 @@ func TestServiceDistinguishesExpiredAndTemporaryFailures(t *testing.T) {
 	})
 }
 
-// The tests below have no counterpart in Python.
+// The tests below are not in testdata/behaviour.tsv.
 
 func TestVAPIDSignature(t *testing.T) {
 	s := testkit.NewServers(t)

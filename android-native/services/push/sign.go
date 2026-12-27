@@ -61,9 +61,10 @@ For the owner of the lists of servers:
   echo-push list show SOURCE
   echo-push list sign SOURCE KEY FOLDER [--servers-version N] [--phones-version N] [--hurry] [--empty]
   echo-push list published SOURCE [--socks socks5://127.0.0.1:9050]
-  echo-push list verify SIGNED [--key PUBLIC ...]
+  echo-push list verify SIGNED [--key PUBLIC ... | --app push_remote.json]
   echo-push check FOLDER [--relay wss://... ...] [--socks socks5://127.0.0.1:9050] [--port 8761]
-MESSAGE is a file with the text of an operator, or - to paste it.
+MESSAGE is a file with the text of an operator, or - to paste it. With --app a list gets the same
+checks as in the app.
 `
 
 func runList(ctx context.Context, out io.Writer, args []string) error {
@@ -121,7 +122,7 @@ func runList(ctx context.Context, out io.Writer, args []string) error {
 		return published(ctx, out, a)
 	case "verify":
 		a, err := parse(args, []string{"SIGNED"}, map[string]option{
-			"key": {values: 1, repeated: true}, "lists": {values: 1},
+			"key": {values: 1, repeated: true}, "app": {values: 1}, "lists": {values: 1},
 		})
 		if err != nil {
 			return err
@@ -485,12 +486,23 @@ func verifyList(out io.Writer, a *arguments) error {
 	if err != nil {
 		return err
 	}
-	remote, err := readRemote(a.one("lists"), serversRemote)
+	paths, app := a.all("key"), a.one("app")
+	if len(paths) > 0 && app != "" {
+		return usage("--key and --app do not go together")
+	}
+	place := a.one("lists")
+	if app != "" {
+		place = app
+	}
+	remote, err := readRemote(place, serversRemote)
 	if err != nil {
 		return err
 	}
 	keys := remote.Keys
-	if paths := a.all("key"); len(paths) > 0 {
+	if app != "" && len(keys) == 0 {
+		return fmt.Errorf("there are no keys in %s", app)
+	}
+	if len(paths) > 0 {
 		keys = nil
 		for _, path := range paths {
 			text, err := os.ReadFile(path)
@@ -501,7 +513,13 @@ func verifyList(out io.Writer, a *arguments) error {
 		}
 	}
 	if len(keys) == 0 {
-		return usage("--key is missing")
+		return usage("--key or --app is missing")
+	}
+	if app != "" {
+		// The app knows only its own list.
+		if _, err := lists.Phones.Stamp(file, keys); err != nil {
+			return err
+		}
 	}
 	list, stamp, err := lists.OpenServers(file, keys)
 	kind, text := lists.Servers, ""
@@ -518,10 +536,10 @@ func verifyList(out io.Writer, a *arguments) error {
 	if err != nil {
 		return err
 	}
-	place := strconv.Itoa(stamp.Key + 1)
+	key := strconv.Itoa(stamp.Key + 1)
 	if stamp.Key < 2 {
-		place = []string{"primary", "backup"}[stamp.Key]
+		key = []string{"primary", "backup"}[stamp.Key]
 	}
-	fmt.Fprintf(out, "The list for %s, signed with the %s key\nVersion %d\n%s\n", kind.Name, place, stamp.Version, text)
+	fmt.Fprintf(out, "The list for %s, signed with the %s key\nVersion %d\n%s\n", kind.Name, key, stamp.Version, text)
 	return nil
 }

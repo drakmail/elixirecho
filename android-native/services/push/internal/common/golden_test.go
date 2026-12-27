@@ -9,7 +9,7 @@ import (
 	"echo/push/internal/golden"
 )
 
-// The Python servers have recorded all of these, see golden.py.
+// The expected values are recorded, see the package golden.
 
 func TestGoldenEnvelopes(t *testing.T) {
 	file := golden.Load(t)

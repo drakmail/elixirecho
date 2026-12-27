@@ -34,7 +34,7 @@ func newKind(name, magic, context string, limit int) *Kind {
 }
 
 var (
-	// Phones is the list of PushCatalog.kt and catalog.py. The app refuses any change of its format.
+	// Phones is the list of PushCatalog.kt. The app refuses any change of its format.
 	Phones = newKind("phones", "echo-push-catalog", "echo/push/catalog/v1|", 65536)
 	// Servers also says how the servers reach each other. 64 servers of each kind fit even with the
 	// longest names.

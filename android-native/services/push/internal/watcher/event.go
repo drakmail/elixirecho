@@ -120,12 +120,12 @@ type event struct {
 	content string
 }
 
-// An integer as Python reads it
-var pythonNumber = regexp.MustCompile(`^\+?[0-9]+(_[0-9]+)*$`)
+// An integer may have a plus and underscores. The recorded answers in golden.json have them too.
+var looseNumber = regexp.MustCompile(`^\+?[0-9]+(_[0-9]+)*$`)
 
 func reached(text string, now int64) bool {
 	text = strings.TrimSpace(text)
-	if !pythonNumber.MatchString(text) {
+	if !looseNumber.MatchString(text) {
 		return false
 	}
 	text = strings.TrimLeft(strings.ReplaceAll(text, "_", ""), "+0")
@@ -312,7 +312,7 @@ func isMessage(content string) bool {
 	return at < len(head) && head[at] == 1
 }
 
-// decodeBase64 needs the exact padding, like Python, but does not check the unused bits.
+// decodeBase64 needs the exact padding, but does not check the unused bits.
 func decodeBase64(text string) ([]byte, bool) {
 	if strings.ContainsAny(text, "\r\n") {
 		return nil, false // the package would skip them

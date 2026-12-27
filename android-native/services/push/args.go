@@ -112,7 +112,7 @@ func parseWith(args, plain []string, options map[string]option, environment map[
 const prefix = "ECHO_PUSH_"
 
 var settings = []string{
-	"folder", "role", "operator", "contact", "host", "port", "jitter", "relay", "socks", "tor", "lists",
+	"folder", "role", "operator", "contact", "host", "port", "jitter", "relay", "socks", "tor", "lists", "command",
 }
 
 // readEnvironment refuses names that it does not know, or nobody would notice a slip of the pen.

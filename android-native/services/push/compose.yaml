@@ -1,7 +1,9 @@
 # A push server of Echo. Fill in the three lines below, then: docker compose up -d
 #
 # OWNER is a placeholder: here comes the owner of the repository on GitHub that publishes the image.
-name: echo-push # part of the name of the volume, so do not change it later
+# The name is a part of the name of the volume, so do not change it later. A second server on the same
+# computer has its own folder with a copy of this file, and another name here.
+name: echo-push
 
 services:
   server:
@@ -10,6 +12,7 @@ services:
       ECHO_PUSH_ROLE: "" # watcher, gateway or both
       ECHO_PUSH_OPERATOR: "" # your public name. It cannot be changed later
       ECHO_PUSH_CONTACT: "" # like mailto:me@example.org, for Google and for the owner of the list
+      ECHO_PUSH_COMMAND: docker compose exec server echo-push # for the advice in the log
     volumes:
       - data:/data
     restart: unless-stopped

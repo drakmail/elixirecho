@@ -52,6 +52,8 @@ var runOptions = map[string]option{
 	"relay": {values: 1, repeated: true}, "socks": {values: 1}, "tor": {values: 1},
 	"host": {values: 1}, "gateway": {values: 3, repeated: true}, "watcher": {values: 1, repeated: true},
 	"lists": {values: 1}, "role": {values: 1}, "operator": {values: 1},
+	// How the operator calls this program, for the advice at the first start.
+	"command": {values: 1, standard: "echo-push"},
 }
 
 // The system may have its own Tor on the usual port, so ours takes another one.

@@ -121,6 +121,32 @@ func TestTheFirstStartMakesTheKeys(t *testing.T) {
 		t.Error("the keys have changed")
 	}
 
+	// The operator can copy both commands of the advice as they are.
+	for _, one := range []struct{ folder, contact, command, join, status string }{
+		{"", "it's me, a@example.org", "", `echo-push join PATH --contact 'it'\''s me, a@example.org'`, "echo-push status PATH"},
+		{"", contact, "sudo echo-push", "sudo echo-push join PATH --contact " + contact, "sudo echo-push status PATH"},
+		{"PATH", contact, "docker compose exec server echo-push", "docker compose exec server echo-push join",
+			"docker compose exec server echo-push status"},
+	} {
+		empty := filepath.Join(t.TempDir(), "server")
+		place := func(text string) string { return strings.ReplaceAll(text, "PATH", empty) }
+		t.Setenv("ECHO_PUSH_FOLDER", place(one.folder))
+		t.Setenv("ECHO_PUSH_COMMAND", one.command)
+		a, err := parseServer([]string{empty, "--role", "watcher", "--operator", "Alpha", "--contact", one.contact}, runOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := firstStart(&out, empty, a); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"print it again: " + place(one.join) + "\n", "it is doing: " + place(one.status) + "\n"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%q is missing in\n%s", want, out.String())
+			}
+		}
+	}
+
 	// The keys are lost, but not the rest.
 	for _, name := range []string{watcherFile, gatewayFile} {
 		if err := os.Remove(f.file(name)); err != nil {

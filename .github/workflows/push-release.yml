@@ -139,4 +139,4 @@ jobs:
           # The release that GitHub shows as the latest one is the one of the apps.
           gh release create "$TAG" release/* --verify-tag --latest=false "${kind[@]}" \
               --title "Echo push servers ${TAG#push-v}" \
-              --notes "How to start or update a server: android/services/README.md"
+              --notes "How to start or update a server: docs/push-operators.md"

@@ -9,6 +9,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"echo/push/internal/common"
@@ -172,8 +174,35 @@ func firstStart(out io.Writer, path string, a *arguments) error {
 	if err := createFolder(path, kind, operator); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, welcome, path, operator, path, path)
+	join, status := advice(path, a)
+	fmt.Fprintf(out, welcome, path, operator, join, status)
 	return printRequests(out, path, lists.Join, a)
+}
+
+// advice returns two commands that the operator can type as they are. In a container they find the
+// folder and the settings in the environment. That of a service does not reach a terminal.
+func advice(path string, a *arguments) (join, status string) {
+	join, status = a.one("command")+" join", a.one("command")+" status"
+	if os.Getenv(prefix+"FOLDER") == path {
+		return join, status
+	}
+	join, status = join+" "+shellWord(path), status+" "+shellWord(path)
+	for _, name := range []string{"contact", "host"} {
+		if value := a.one(name); value != "" {
+			join += " --" + name + " " + shellWord(value)
+		}
+	}
+	return join, status
+}
+
+var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+
+// shellWord is one word for a shell, with quotes only if it needs them.
+func shellWord(text string) string {
+	if plainWord.MatchString(text) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 const welcome = `NEW KEYS. %s was empty, so this is a new server of %q.
@@ -183,11 +212,11 @@ servers do not know the new keys. Put the old folder back.
 
 What to do now:
 1. Send the text below to the owner of the list of servers. There are no secrets in it.
-   To print it again: echo-push join %s
+   To print it again: %s
 2. Copy the files *.key to a safe place. Whoever has them can act as this server, and without them
    it has to join anew.
 3. Wait. As soon as the owner has added this server, it finds the others by itself.
-   To see how it is doing: echo-push status %s
+   To see how it is doing: %s
 
 `
 

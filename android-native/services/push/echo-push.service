@@ -1,4 +1,7 @@
-# A push server of Echo without Docker. How to install it: ../README.md
+# A push server of Echo without Docker. How to install it: docs/push-operators.md
+#
+# %N is the name of this file without .service. A second server on the same computer is a copy with
+# another name, and has its own settings and its own folder.
 [Unit]
 Description=Echo push server
 Wants=network-online.target
@@ -6,9 +9,9 @@ After=network-online.target
 
 [Service]
 # ECHO_PUSH_ROLE, ECHO_PUSH_OPERATOR and ECHO_PUSH_CONTACT are in this file. There are no secrets.
-EnvironmentFile=/etc/echo-push.env
-Environment=ECHO_PUSH_TOR=tor
-ExecStart=/usr/local/bin/echo-push run /var/lib/echo-push
+EnvironmentFile=/etc/%N.env
+Environment=ECHO_PUSH_TOR=tor "ECHO_PUSH_COMMAND=sudo echo-push"
+ExecStart=/usr/local/bin/echo-push run %S/%N
 Restart=on-failure
 RestartSec=30
 # A wrong option does not get better by itself.
@@ -21,7 +24,7 @@ TasksMax=200
 
 # An own user without any rights, who can write only to the folder of the server.
 DynamicUser=yes
-StateDirectory=echo-push
+StateDirectory=%N
 StateDirectoryMode=0700
 UMask=0077
 CapabilityBoundingSet=

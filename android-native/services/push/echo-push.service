@@ -1,4 +1,4 @@
-# A push server of Echo without Docker. How to install it: docs/push-operators.md
+# A push server of Echo without Docker. How to install it: android-native/docs/push-operators.md
 #
 # %N is the name of this file without .service. A second server on the same computer is a copy with
 # another name, and has its own settings and its own folder.

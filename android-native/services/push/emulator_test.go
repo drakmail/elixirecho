@@ -28,7 +28,7 @@ import (
 )
 
 // The server side of PushChainTest.kt. It needs an emulator and the real Google, so only
-// android/tools/emulator-tests starts it. Both roles run as usual, with throwaway keys, a relay on
+// android-native/tools/emulator-tests starts it. Both roles run as usual, with throwaway keys, a relay on
 // this computer and a proxy instead of Tor. Only the signals to Google leave the computer.
 
 var anyCase = json.MatchCaseInsensitiveNames(true)
@@ -96,12 +96,12 @@ type stage struct {
 	boxes    map[string]string // the chats by their envelopes
 }
 
-// echoLinux is the path of EchoLinux without windows, see android/tools/peer.cpp.
+// echoLinux is the path of EchoLinux without windows, see android-native/tools/peer.cpp.
 func echoLinux(t *testing.T) string {
 	t.Helper()
 	path := os.Getenv("ECHO_PUSH_CHAIN")
 	if path == "" {
-		t.Skip("only for android/tools/emulator-tests")
+		t.Skip("only for android-native/tools/emulator-tests")
 	}
 	return path
 }

@@ -7,7 +7,7 @@
 #include <thread>
 #include <utility>
 
-// Implemented by the echo-tor static library in src/tor. A stream is a number
+// Implemented by the echo-tor static library in linux-native/src/tor. A stream is a number
 // that is never reused, so those calls are safe with any value and at any time.
 extern "C" {
 struct EchoTor;

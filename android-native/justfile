@@ -79,7 +79,7 @@ test:
     fi
     ./gradlew :app:testDebugUnitTest :app:lintDebug
 
-# Verify a signed release APK against android/release-cert.sha256
+# Verify a signed release APK against android-native/release-cert.sha256
 verify apk="":
     #!/usr/bin/env bash
     set -euo pipefail

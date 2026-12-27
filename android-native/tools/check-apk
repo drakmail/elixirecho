@@ -18,8 +18,8 @@ while [[ ${1:-} == --* ]]; do
     esac
     shift
 done
-apk="${1:-android/app/build/outputs/apk/staging/app-staging.apk}"
-tools=$(android/tools/build-tools)
+apk="${1:-android-native/app/build/outputs/apk/staging/app-staging.apk}"
+tools=$(android-native/tools/build-tools)
 signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
 echo "$signature" | grep -E '^(Verified using v[23] |Number of signers:|Signer #1 certificate SHA-256 digest:)'
 grep -Eq '^Verified using v[23] .*: true' <<<"$signature"
@@ -34,8 +34,8 @@ if $release; then
         exit 1
     fi
     cert_pin="${ECHO_RELEASE_CERT_SHA256:-}"
-    if [[ -z "$cert_pin" && -f android/release-cert.sha256 ]]; then
-        cert_pin="$(tr -d '[:space:]' < android/release-cert.sha256)"
+    if [[ -z "$cert_pin" && -f android-native/release-cert.sha256 ]]; then
+        cert_pin="$(tr -d '[:space:]' < android-native/release-cert.sha256)"
     fi
     if [[ -n "$cert_pin" ]]; then
         expected="$(printf '%s' "${cert_pin//:/}" | tr '[:upper:]' '[:lower:]')"
@@ -47,14 +47,14 @@ if $release; then
     resource() { awk -v name="$1" '$1 == "resource" { found = $3 == name; next } found' <<<"$resources"; }
     # Bash 3.2 on macOS treats an empty array as unset.
     resource string/turn_endpoint | sed 's/^ *() "\(.*\)"$/\1/' \
-        | android/tools/check-turn-endpoint ${turn[@]+"${turn[@]}"}
+        | android-native/tools/check-turn-endpoint ${turn[@]+"${turn[@]}"}
     # The build shortens file names, the resource table keeps the original ones.
     file=$(resource raw/push_remote | awk '/\(file\)/ { print $3 }')
     python3 -c '
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as apk:
     sys.stdout.buffer.write(apk.read(sys.argv[2]))
-' "$apk" "$file" | android/tools/check-push-remote ${remote[@]+"${remote[@]}"}
+' "$apk" "$file" | android-native/tools/check-push-remote ${remote[@]+"${remote[@]}"}
 else
     grep -q "^package: name='cloud.aiomi.echo.staging'" <<<"$badging"
 fi

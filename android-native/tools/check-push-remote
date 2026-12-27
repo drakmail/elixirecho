@@ -11,7 +11,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-# The secret parts of these keys are public, see android/services/push/release_test.go.
+# The secret parts of these keys are public, see android-native/services/push/release_test.go.
 TEST_KEYS = {
     "gbFQ11tQeYHAdgVOimYGMcjBAV6bcmMT6gc2i3M9VRc",
     "STxMpbO3cpuVfGpviz6i34a75OyQEyKxM-VCtrhs5kY",

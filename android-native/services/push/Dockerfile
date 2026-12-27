@@ -1,4 +1,4 @@
-# A push server of Echo together with its own Tor. How to run it: docs/push-operators.md
+# A push server of Echo together with its own Tor. How to run it: android-native/docs/push-operators.md
 #
 # A new base needs a new tag and a new digest: docker buildx imagetools inspect alpine:3.25
 

@@ -52,7 +52,7 @@ class TorModeTest {
         assertTrue("android:networkSecurityConfig=\"@xml/network_security\"" in manifest)
 
         // The native library has the same list and refuses everything else.
-        val rust = File("../../src/tor/src/streams.rs").readText()
+        val rust = File("../../linux-native/src/tor/src/streams.rs").readText()
         val list = rust.substringAfter("const ONION_RELAYS").substringBefore("];")
         val hosts = Regex("\"([^\"]+)\"").findAll(list).map { it.groupValues[1] }
         assertEquals(Wire.onions, hosts.toList())

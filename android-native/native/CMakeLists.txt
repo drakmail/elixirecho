@@ -3,7 +3,7 @@ project(echo_android LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../../linux-native" ABSOLUTE)
 if(ANDROID)
     # Do not pick libsecp256k1 up from the build host.
     set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE)

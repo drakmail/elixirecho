@@ -3,9 +3,9 @@
 # are downloaded. All generated files stay out of the source tree.
 set -euo pipefail
 root="$(cd "$(dirname "$0")"/../.. && pwd)"
-base="${ECHO_NATIVE_DIR:-$root/build/android}"
-if [[ -z ${ANDROID_HOME:-} && -f "$root/android/local.properties" ]]; then
-    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties" | head -n 1)"
+base="${ECHO_NATIVE_DIR:-$root/android-native/build/android}"
+if [[ -z ${ANDROID_HOME:-} && -f "$root/android-native/local.properties" ]]; then
+    ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android-native/local.properties" | head -n 1)"
 fi
 if [[ -z ${ANDROID_HOME:-} && "$(uname -s)" == Darwin && -d "$HOME/Library/Android/sdk" ]]; then
     ANDROID_HOME="$HOME/Library/Android/sdk"
@@ -61,12 +61,12 @@ for abi in "${@:-x86_64}"; do
     upper="$(printf '%s' "$triple" | tr '[:lower:]' '[:upper:]')"
     export "CARGO_TARGET_${upper}_LINKER=${target}26-clang"
     export CARGO_TARGET_DIR="$base/cargo"
-    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path "$root/src/tor/Cargo.toml" --release --target "$target"
-    cmake -S "$root/android/native" -B "$dir/native" \
+    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path "$root/linux-native/src/tor/Cargo.toml" --release --target "$target"
+    cmake -S "$root/android-native/native" -B "$dir/native" \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-26 -DANDROID_ABI="$abi" \
         -DANDROID_STL=c++_static -DSSL_ROOT="$OPENSSL_DIR" \
         -DTOR_LIB="$CARGO_TARGET_DIR/$target/release/libecho_tor.a" \
-        -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$root/android/app/build/jniLibs/$abi"
+        -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$root/android-native/app/build/jniLibs/$abi"
     cmake --build "$dir/native" --parallel "$jobs"
 done

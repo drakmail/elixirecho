@@ -21,7 +21,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
-REMOTE = ROOT / "android/app/src/main/res/raw/push_remote.json"
+REMOTE = ROOT / "android-native/app/src/main/res/raw/push_remote.json"
 ACTIVITY = "org.echolinux.android.MainActivity"
 CLOCK = re.compile(r"\d+:\d\d")
 BROKEN = re.compile(
@@ -32,7 +32,7 @@ BROKEN = re.compile(
 
 
 def texts():
-    file = ROOT / "android/app/src/main/res/values/strings.xml"
+    file = ROOT / "android-native/app/src/main/res/values/strings.xml"
     return {
         e.get("name"): e.text.replace("\\'", "'").replace("\\n", "\n")
         for e in ElementTree.parse(file).getroot().iter("string")
@@ -334,8 +334,8 @@ def restart(phone, title, *messages, tor=False):
 @contextlib.contextmanager
 def push_lab():
     """The disposable Watcher and Gateway. Its catalog is a file in a temporary folder."""
-    program = ROOT / "build/echo-push"
-    build = ["go", "-C", str(ROOT / "android/services/push"), "build", "-o", str(program), "."]
+    program = ROOT / "android-native/build/echo-push"
+    build = ["go", "-C", str(ROOT / "android-native/services/push"), "build", "-o", str(program), "."]
     subprocess.run(build, check=True)
     with tempfile.TemporaryFile("w+") as log:
         lab = subprocess.Popen(

@@ -19,7 +19,7 @@ import (
 
 // The owner keeps the files of keys for years, so their format never changes.
 const (
-	Suffix      = ".catalog-key" // android/.gitignore has it
+	Suffix      = ".catalog-key" // android-native/.gitignore has it
 	MinPassword = 12
 	keyContext  = "echo/push/catalog-key/v1|"
 )

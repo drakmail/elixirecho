@@ -71,9 +71,9 @@ android {
         it.inputs.dir("src/main/res")
         it.systemProperty(
             "java.library.path",
-            rootProject.file("../build/android-host").absolutePath,
+            rootProject.file("build/android-host").absolutePath,
         )
-        it.systemProperty("echo.peer", rootProject.file("../build/android-host/peer").absolutePath)
+        it.systemProperty("echo.peer", rootProject.file("build/android-host/peer").absolutePath)
     }
     packaging.jniLibs.useLegacyPackaging = true
     packaging.resources.excludes += setOf("META-INF/LICENSE*.md", "META-INF/NOTICE*.md")
@@ -88,18 +88,18 @@ val buildNative =
         inputs.files(
             fileTree("../native"),
             file("../tools/native"),
-            fileTree(root.resolve("third_party")),
-            fileTree(root.resolve("src/tor")) {
+            fileTree(root.resolve("linux-native/third_party")),
+            fileTree(root.resolve("linux-native/src/tor")) {
                 exclude("target/**")
             },
-            fileTree(root.resolve("src/protocol")) { include("snapshot.*") },
+            fileTree(root.resolve("linux-native/src/protocol")) { include("snapshot.*") },
         )
         outputs.files(
             listOf("arm64-v8a", "x86_64").map { abi ->
                 layout.buildDirectory.file("jniLibs/$abi/libecho.so")
             }
         )
-        commandLine("bash", "android/tools/native", "arm64-v8a", "x86_64")
+        commandLine("bash", "android-native/tools/native", "arm64-v8a", "x86_64")
     }
 
 tasks

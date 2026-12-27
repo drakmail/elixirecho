@@ -11,8 +11,8 @@ test "$(adb_test shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 package=cloud.aiomi.echo.dev
 namespace=org.echolinux.android
 runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
-mkdir -p build/android-tests
-work=$(mktemp -d build/android-tests/run.XXXXXXXX)
+mkdir -p android-native/build/android-tests
+work=$(mktemp -d android-native/build/android-tests/run.XXXXXXXX)
 port=
 pid=
 cleanup() {
@@ -46,11 +46,11 @@ start_local() {
 }
 # The real push servers, with a test in the place of the operator and of the relay.
 servers=(
-    env -C android/services/push ECHO_PUSH_CHAIN="$PWD/build/android-host/peer"
+    env -C android-native/services/push ECHO_PUSH_CHAIN="$PWD/android-native/build/android-host/peer"
     "$PWD/$work/servers" -test.run
 )
 build_servers() {
-    go -C android/services/push test -c -o "$PWD/$work/servers" .
+    go -C android-native/services/push test -c -o "$PWD/$work/servers" .
 }
 finish_local() {
     wait "$pid"
@@ -61,8 +61,8 @@ case "${1:-local}" in
   install)
     abi=()
     if [[ -n "${TEST_ABI:-}" ]]; then abi=(--abi "$TEST_ABI"); fi
-    adb_test install -r "${abi[@]}" android/app/build/outputs/apk/debug/app-debug.apk
-    adb_test install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb_test install -r "${abi[@]}" android-native/app/build/outputs/apk/debug/app-debug.apk
+    adb_test install -r -t android-native/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
     ;;
   local)
     instrument "$namespace.AndroidCoreTest,$namespace.StoreTest,$namespace.MediaTest,$namespace.CallsTest,$namespace.RtcEngineTest,$namespace.ScreensTest,$namespace.LeaveTest,$namespace.LocationTrackerTest"
@@ -74,7 +74,7 @@ case "${1:-local}" in
     instrument "$namespace.LiveOnionTest" -e liveOnion 1
     ;;
   rtc)
-    start_local 18127 build/android-host/rtc-test
+    start_local 18127 android-native/build/android-host/rtc-test
     instrument "$namespace.DesktopCallsTest" -e desktopRtc 1
     finish_local
     ;;
@@ -94,7 +94,7 @@ case "${1:-local}" in
     "${servers[@]}" '^TestAndroidPushDoze$'
     ;;
   smoke)
-    python3 android/tools/smoke-test "$ANDROID_SERIAL" "${@:2}"
+    python3 android-native/tools/smoke-test "$ANDROID_SERIAL" "${@:2}"
     ;;
   *)
     echo "Usage: $0 install|local|tor|onion|rtc|push|doze|push-doze" >&2

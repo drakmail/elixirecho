@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-mkdir -p build/android-host
-"$(pkg-config --variable=libexecdir Qt6Core)/moc" src/infrastructure/rtcpeer.h -o build/android-host/rtc-moc.cpp
-c++ -fPIC -O2 -std=c++20 -DRTC_ENABLE_MEDIA=1 -Isrc android/tools/rtc-test.cpp \
-    build/android-host/rtc-moc.cpp src/infrastructure/{rtcpeer,callcodecs}.cpp \
-    $(pkg-config --libs --cflags Qt6Multimedia Qt6Network opus vpx) -ldatachannel -o build/android-host/rtc-test
+mkdir -p android-native/build/android-host
+"$(pkg-config --variable=libexecdir Qt6Core)/moc" linux-native/src/infrastructure/rtcpeer.h -o android-native/build/android-host/rtc-moc.cpp
+c++ -fPIC -O2 -std=c++20 -DRTC_ENABLE_MEDIA=1 -Ilinux-native/src android-native/tools/rtc-test.cpp \
+    android-native/build/android-host/rtc-moc.cpp linux-native/src/infrastructure/{rtcpeer,callcodecs}.cpp \
+    $(pkg-config --libs --cflags Qt6Multimedia Qt6Network opus vpx) -ldatachannel -o android-native/build/android-host/rtc-test

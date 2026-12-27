@@ -318,6 +318,10 @@ internal class RtcEngine(
         var feed: VideoFeed? = null
         var published = false
 
+        // Both change on the signalling thread of WebRTC.
+        @Volatile private var found = false
+        @Volatile private var gathered = false
+
         fun dispose() {
             feed?.close()
             pc?.let { releaseExec.execute(it::dispose) }
@@ -396,12 +400,7 @@ internal class RtcEngine(
                         pc?.setLocalDescription(
                             Sdp(
                                 set = {
-                                    if (
-                                        pc?.iceGatheringState() ==
-                                            PeerConnection.IceGatheringState.COMPLETE
-                                    )
-                                        publish()
-                                    else post(4200) { publish() }
+                                    if (gathered) publish() else post(4200) { publish() }
                                 }
                             ),
                             local,
@@ -421,8 +420,15 @@ internal class RtcEngine(
             listener.description(key, sdp)
         }
 
+        /**
+         * The first connection of a call often starts before WebRTC knows the networks. It then
+         * reports the end at once, without a single address, and finds them right after that. Such
+         * a description would leave the other side with nobody to call.
+         */
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-            if (state == PeerConnection.IceGatheringState.COMPLETE) post { publish() }
+            if (state != PeerConnection.IceGatheringState.COMPLETE || !found) return
+            gathered = true
+            post { publish() }
         }
 
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = post {
@@ -459,7 +465,9 @@ internal class RtcEngine(
 
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
 
-        override fun onIceCandidate(candidate: IceCandidate) = Unit
+        override fun onIceCandidate(candidate: IceCandidate) {
+            found = true
+        }
 
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
 

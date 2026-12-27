@@ -10,11 +10,17 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -83,8 +89,9 @@ class RtcEngineTest {
     private fun engine(
         video: Boolean,
         captureAudio: Boolean = true,
+        servers: List<IceServerSpec> = emptyList(),
         described: (String) -> Unit = {},
-    ) = RtcEngine(ctx, video, emptyList(), Listener(described), captureAudio)
+    ) = RtcEngine(ctx, video, servers, Listener(described), captureAudio)
 
     private fun waitFor(label: String, ms: Long = 10000, predicate: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + ms
@@ -181,6 +188,70 @@ class RtcEngineTest {
         assertTrue("Hanging up blocked the main thread for $blocked ms", blocked < 1000)
         onMain { recipient.close() }
         assertReleased(mode)
+    }
+
+    /** A STUN server on this device. It answers late, always with the same public address. */
+    private inner class Stun : AutoCloseable {
+        private val socket = DatagramSocket(0, address())
+        val spec = IceServerSpec("stun:${socket.localAddress.hostAddress}:${socket.localPort}")
+
+        private fun address() =
+            NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+                .first { it is Inet4Address && !it.isLoopbackAddress }
+
+        private val thread =
+            thread(name = "test-stun") {
+                val bytes = ByteArray(1500)
+                while (true) {
+                    val packet = DatagramPacket(bytes, bytes.size)
+                    if (runCatching { socket.receive(packet) }.isFailure) break
+                    if (packet.length < 20 || bytes[0] != 0.toByte() || bytes[1] != 1.toByte())
+                        continue
+                    Thread.sleep(150)
+                    // Success, 12 bytes: MAPPED-ADDRESS with IPv4, a port and 203.0.113.7
+                    val reply =
+                        byteArrayOf(1, 1, 0, 12) +
+                            bytes.copyOfRange(4, 20) +
+                            byteArrayOf(0, 1, 0, 8, 0, 1, 0x30, 0x39, 203.toByte(), 0, 113, 7)
+                    runCatching {
+                        socket.send(DatagramPacket(reply, reply.size, packet.socketAddress))
+                    }
+                }
+            }
+
+        override fun close() {
+            socket.close()
+            thread.join()
+        }
+    }
+
+    @Test
+    fun descriptionsWaitForPublicAddress() {
+        Stun().use { stun ->
+            repeat(3) {
+                val sent = LinkedBlockingQueue<String>()
+                val servers = listOf(stun.spec)
+                val caller = engine(false, servers = servers) { sent.add(it) }
+                val recipient =
+                    engine(false, captureAudio = false, servers = servers) { sent.add(it) }
+                onMain {
+                    caller.start()
+                    recipient.start()
+                    caller.connect("recipient", "")
+                }
+                val offer = checkNotNull(sent.poll(10, TimeUnit.SECONDS)) { "No offer. $issues" }
+                assertTrue(offer, "203.0.113.7" in offer)
+                // Without addresses. A connection on this device would end the search early.
+                val bare = offer.lines().filterNot { it.startsWith("a=candidate:") }
+                onMain { recipient.connect("caller", bare.joinToString("\n")) }
+                val answer = checkNotNull(sent.poll(10, TimeUnit.SECONDS)) { "No answer. $issues" }
+                assertTrue(answer, "203.0.113.7" in answer)
+                onMain {
+                    caller.close()
+                    recipient.close()
+                }
+            }
+        }
     }
 
     @Test

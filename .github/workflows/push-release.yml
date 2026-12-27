@@ -51,7 +51,7 @@ jobs:
       - name: Build the programs
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: android/services/push
+          context: android-native/services/push
           target: program
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.names.outputs.version }}
@@ -69,9 +69,9 @@ jobs:
               install -m 755 "programs/linux_$arch/echo-push" "release/echo-push-linux-$arch"
           done
           test "$(release/echo-push-linux-amd64 version)" = "$VERSION"
-          cp android/services/push/echo-push.service release/
+          cp android-native/services/push/echo-push.service release/
           sed -e '/OWNER is a placeholder/d' -e "s|ghcr.io/OWNER/echo-push|$IMAGE|" \
-              android/services/push/compose.yaml > release/compose.yaml
+              android-native/services/push/compose.yaml > release/compose.yaml
           grep -F "image: $IMAGE:latest" release/compose.yaml
           if grep OWNER release/compose.yaml; then exit 1; fi
           cd release
@@ -89,7 +89,7 @@ jobs:
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: android/services/push
+          context: android-native/services/push
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.names.outputs.version }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -139,4 +139,4 @@ jobs:
           # The release that GitHub shows as the latest one is the one of the apps.
           gh release create "$TAG" release/* --verify-tag --latest=false "${kind[@]}" \
               --title "Echo push servers ${TAG#push-v}" \
-              --notes "How to start or update a server: docs/push-operators.md"
+              --notes "How to start or update a server: android-native/docs/push-operators.md"

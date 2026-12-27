@@ -1,9 +1,19 @@
-name: Test
+# The Android and Linux clients. tests.yml is the workflow of the web client and comes from upstream.
+name: Native clients
 
+# Android takes code from linux-native. There is no job for mac-native yet.
 on:
   pull_request:
+    paths:
+      - "android-native/**"
+      - "linux-native/**"
+      - ".github/workflows/native.yml"
   push:
     branches: [main, master]
+    paths:
+      - "android-native/**"
+      - "linux-native/**"
+      - ".github/workflows/native.yml"
 
 permissions:
   contents: read
@@ -33,18 +43,18 @@ jobs:
           locale-gen
 
       - name: Build and test
-        run: su tester -c 'LANG=en_US.UTF-8 QT_QUICK_BACKEND=software CMAKE_BUILD_PARALLEL_LEVEL=3 dbus-run-session -- bin/test'
+        run: su tester -c 'LANG=en_US.UTF-8 QT_QUICK_BACKEND=software CMAKE_BUILD_PARALLEL_LEVEL=3 dbus-run-session -- linux-native/bin/test'
 
       - name: Verify local build and installation
         run: |
           su tester -c '
             set -e
             test ! -e "$HOME/.local/bin/echolinux"
-            CMAKE_BUILD_PARALLEL_LEVEL=3 bin/build
+            CMAKE_BUILD_PARALLEL_LEVEL=3 linux-native/bin/build
             "$HOME/.local/bin/echolinux" --version
-            cmake --install build --prefix "$HOME/check-install"
+            cmake --install linux-native/build --prefix "$HOME/check-install"
             cmp "$HOME/.local/bin/echolinux" "$HOME/check-install/bin/echolinux"
-            cmp "$HOME/.local/share/applications/echolinux.desktop" share/echolinux.desktop
+            cmp "$HOME/.local/share/applications/echolinux.desktop" linux-native/share/echolinux.desktop
           '
 
   android-services:
@@ -58,21 +68,21 @@ jobs:
           python-version: "3.12"
 
       - name: Run tests of the TURN issuer and guard
-        run: python3 android/services/test_turn.py
+        run: python3 android-native/services/test_turn.py
 
   android-push:
     name: Android push servers
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: android/services/push
+        working-directory: android-native/services/push
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: android/services/push/go.mod
-          cache-dependency-path: android/services/push/go.sum
+          go-version-file: android-native/services/push/go.mod
+          cache-dependency-path: android-native/services/push/go.sum
 
       - name: Check formatting and common mistakes
         run: |
@@ -136,15 +146,15 @@ jobs:
       - name: Build host JNI and reference peer
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk
-        run: android/tools/host
+        run: android-native/tools/host
 
       - name: Run Android unit tests, lint, and build staging and release APKs
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk
           ANDROID_HOME: /opt/android-sdk
-        run: ./android/gradlew -p android :app:testDebugUnitTest :app:lintDebug :app:assembleStaging :app:assembleRelease --dependency-verification strict
+        run: ./android-native/gradlew -p android-native :app:testDebugUnitTest :app:lintDebug :app:assembleStaging :app:assembleRelease --dependency-verification strict
 
       - name: Verify staging APK
         env:
           ANDROID_HOME: /opt/android-sdk
-        run: android/tools/check-apk
+        run: android-native/tools/check-apk

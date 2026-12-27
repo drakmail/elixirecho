@@ -232,6 +232,7 @@
     <string name="push_status_confirming">Connecting chats. You can leave Echo, it will finish on its own</string>
     <string name="push_status_confirming_locked">Connecting chats. After the app locks, Echo will continue when you open it</string>
     <string name="push_status_silent">The servers have not confirmed some chats. Echo will try again while it is open. You can also refresh the connection manually.</string>
+    <string name="push_status_silent_catalog">The servers from your catalog are not answering. Echo will try again while it is open. You can also add another catalog.</string>
     <string name="push_status_connected">Connected to Google</string>
     <string name="push_status_pending">Waiting for Google registration</string>
     <string name="push_status_error">Registration failed. Echo will retry while open. You can also refresh the connection manually.</string>

@@ -9,39 +9,40 @@ import java.security.interfaces.ECPublicKey
 import org.junit.Assert.*
 import org.junit.Test
 
-class PushPlanTest {
-    private class Node(val operator: String, gateway: Boolean = false) {
-        val config = HybridConfig2026.get()
+/** A server with its secret key. */
+internal class Node(val operator: String, gateway: Boolean = false) {
+    val config = HybridConfig2026.get()
 
-        init {
-            HybridConfig.register()
-        }
-
-        private val secret = KeysetHandle.generateNew(PushPlan.parameters, config)
-        private val pub =
-            TinkProtoKeysetFormat.serializeKeysetWithoutSecret(secret.publicKeysetHandle, config)
-        val node =
-            obj("operator" to operator, "key" to pub.url64(), "id" to pub.sha().hex().take(32))
-
-        init {
-            if (gateway) node.put("vapid", P256.raw(P256.generate().public as ECPublicKey).url64())
-        }
-
-        fun open(box: String, context: String, size: Int): Obj {
-            val clear =
-                secret
-                    .getPrimitive(config, HybridDecrypt::class.java)
-                    .decrypt(box.unUrl(), context.toByteArray())
-            assertEquals(size, clear.size)
-            return Obj(clear.decodeToString())
-        }
-
-        fun command(event: Obj): Obj {
-            assertEquals(node.s("id"), Wire.destination(event))
-            return open(event.s("content").removePrefix(CONTROL_PREFIX), WATCH_CONTEXT, 3072)
-        }
+    init {
+        HybridConfig.register()
     }
 
+    private val secret = KeysetHandle.generateNew(PushPlan.parameters, config)
+    private val pub =
+        TinkProtoKeysetFormat.serializeKeysetWithoutSecret(secret.publicKeysetHandle, config)
+    val node =
+        obj("operator" to operator, "key" to pub.url64(), "id" to pub.sha().hex().take(32))
+
+    init {
+        if (gateway) node.put("vapid", P256.raw(P256.generate().public as ECPublicKey).url64())
+    }
+
+    fun open(box: String, context: String, size: Int): Obj {
+        val clear =
+            secret
+                .getPrimitive(config, HybridDecrypt::class.java)
+                .decrypt(box.unUrl(), context.toByteArray())
+        assertEquals(size, clear.size)
+        return Obj(clear.decodeToString())
+    }
+
+    fun command(event: Obj): Obj {
+        assertEquals(node.s("id"), Wire.destination(event))
+        return open(event.s("content").removePrefix(CONTROL_PREFIX), WATCH_CONTEXT, 3072)
+    }
+}
+
+class PushPlanTest {
     private fun pair(w: Node, g: Node) =
         PushPlan.select(obj("watchers" to arr(w.node), "gateways" to arr(g.node)).toString())
 

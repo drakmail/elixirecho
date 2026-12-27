@@ -30,7 +30,7 @@ private const val DAY = 24 * HOUR
  * Everybody can calculate this key, test_catalog.py does the same. The check of a release refuses
  * it, see tools/check-push-remote.
  */
-private class TestKey(name: String) {
+internal class TestKey(name: String) {
     private val seed = "echo test catalog key, never ship: $name".toByteArray().sha()
     val public = Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey.url64()
 

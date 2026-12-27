@@ -1441,6 +1441,57 @@ class PushTest(PushBase):
                 watch.command(self.ask(18, box=self.seal()))
             self.assertEqual(len(codes(watch, clock.now)), 1)
 
+    def test_daily_checks_of_the_phone(self):
+        """Echo renews a subscription early about once a day, see PushHealth.kt in the app."""
+        watch, clock = self.watcher, Clock()
+        start, begin = seconds(), clock.now
+        hour = 3600
+        revision = itertools.count(1)
+
+        def grant():
+            now = start + int(clock.now - begin)
+            expires = now + 12 * 24 * hour
+            return dict(expires=expires, box=self.seal(expires=expires))
+
+        def works():
+            clock.now += 200
+            watch.signal(self.tag, os.urandom(32))
+            return due(watch, clock.now) == [(self.gid, live["box"])]
+
+        with (
+            patch("watcher.time", clock),
+            patch("watcher.seconds", side_effect=lambda: start + int(clock.now - begin)),
+        ):
+            live = grant()
+            self.assertTrue(watch.command(self.request(next(revision), **live)))
+            for day in range(60):
+                ask = grant()
+                # Every fourth day the first answers are lost. The pauses are the shortest ones.
+                lost = [20 / 60, 2, 9, 9] if day % 4 == 3 else []
+                for pause in [0, *lost]:
+                    clock.now += pause * hour
+                    # The Watcher sees a renewal like any other and answers it.
+                    self.assertFalse(watch.command(self.ask(next(revision), **ask)))
+                    self.assertEqual(
+                        codes(watch, clock.now), [(self.gid, ask["box"], self.code(**ask))]
+                    )
+                    # The old subscription stays as it is.
+                    self.assertTrue(works())
+                clock.now += hour  # the user has closed Echo before the answer came
+                self.assertTrue(works())
+                live = ask
+                self.assertTrue(watch.command(self.request(next(revision), **live)))
+                self.assertTrue(works())
+                clock.now += 16 * hour - 1000
+            self.assertEqual(watch.labels(), [self.tag])
+            # A check does not bring more signals than the chat may have.
+            before = watch.leases[digest(decode(self.token))]
+            ask = grant()
+            watch.command(self.ask(next(revision), **ask))
+            watch.command(self.request(next(revision), **ask))
+            after = watch.leases[digest(decode(self.token))]
+            self.assertEqual((after.long, after.slow), (before.long, before.slow))
+
     async def test_failed_signals_are_repeated(self):
         watch = self.watcher
         watch.command(self.request())

@@ -230,6 +230,7 @@
     <string name="push_status_confirming">Conectando los chats. Puedes salir de Echo, terminará solo</string>
     <string name="push_status_confirming_locked">Conectando los chats. Tras el bloqueo, Echo continuará cuando lo abras</string>
     <string name="push_status_silent">Los servidores no han confirmado algunos chats. Echo lo reintentará mientras esté abierto. También puedes actualizar la conexión manualmente.</string>
+    <string name="push_status_silent_catalog">Los servidores de tu catálogo no responden. Echo lo reintentará mientras esté abierto. También puedes añadir otro catálogo.</string>
     <string name="push_status_connected">Conectado a Google</string>
     <string name="push_status_pending">Esperando registro en Google</string>
     <string name="push_status_error">Error al registrar. Echo lo reintentará mientras esté abierto. También puedes actualizar la conexión manualmente.</string>

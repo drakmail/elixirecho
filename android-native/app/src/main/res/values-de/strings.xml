@@ -230,6 +230,7 @@
     <string name="push_status_confirming">Chats werden verbunden. Du kannst Echo verlassen, es macht allein weiter</string>
     <string name="push_status_confirming_locked">Chats werden verbunden. Nach der Sperre macht Echo weiter, wenn du es öffnest</string>
     <string name="push_status_silent">Die Server haben einige Chats nicht bestätigt. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>
+    <string name="push_status_silent_catalog">Die Server aus deinem Katalog antworten nicht. Echo versucht es erneut, solange die App geöffnet ist. Du kannst auch einen anderen Katalog hinzufügen.</string>
     <string name="push_status_connected">Mit Google verbunden</string>
     <string name="push_status_pending">Warten auf Google-Registrierung</string>
     <string name="push_status_error">Registrierung fehlgeschlagen. Echo versucht es erneut, solange die App geöffnet ist. Du kannst die Verbindung auch manuell aktualisieren.</string>

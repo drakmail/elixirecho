@@ -230,6 +230,7 @@
     <string name="push_status_confirming">正在连接聊天。你可以离开 Echo，它会自动完成</string>
     <string name="push_status_confirming_locked">正在连接聊天。应用锁定后，下次打开 Echo 时会继续</string>
     <string name="push_status_silent">服务器尚未确认部分聊天。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>
+    <string name="push_status_silent_catalog">你的目录中的服务器没有响应。应用保持打开时 Echo 会自动重试，你也可以添加其他目录。</string>
     <string name="push_status_connected">已连接到 Google</string>
     <string name="push_status_pending">正在等待 Google 注册</string>
     <string name="push_status_error">注册失败。应用保持打开时 Echo 会自动重试，你也可以手动刷新连接。</string>

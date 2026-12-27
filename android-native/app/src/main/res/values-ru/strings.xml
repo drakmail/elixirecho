@@ -230,6 +230,7 @@
     <string name="push_status_confirming">Подключаем чаты. Echo можно свернуть, он закончит сам</string>
     <string name="push_status_confirming_locked">Подключаем чаты. После блокировки Echo продолжит, когда вы его откроете</string>
     <string name="push_status_silent">Серверы не подтвердили часть чатов. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>
+    <string name="push_status_silent_catalog">Серверы из вашего каталога не отвечают. Echo повторит попытку, пока приложение открыто. Можно добавить другой каталог.</string>
     <string name="push_status_connected">Подключено к Google</string>
     <string name="push_status_pending">Ожидаем регистрацию в Google</string>
     <string name="push_status_error">Не удалось зарегистрироваться. Echo повторит попытку, пока приложение открыто. Можно обновить подключение вручную.</string>

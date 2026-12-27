@@ -64,36 +64,47 @@ internal class PushChoice(
         val pair = a.data.optJSONObject("push")
         if (pair != null && !ours(pair)) return pair
         catalog.refresh()
+        val failed = a.failedPairs(clock())
         if (pair == null)
-            return if (catalog.remote) null else catalog.servers.select().put("ours", true)
+            return if (catalog.remote) null else catalog.servers.select(failed).put("ours", true)
         val signed = catalog.signed
+        val servers = catalog.servers
         return when {
-            signed != null && signed.find(pair) == null -> signed.replace(pair)?.put("ours", true)
+            signed != null && signed.find(pair) == null ->
+                (signed.replace(pair, failed) ?: signed.replace(pair))?.put("ours", true)
             // The servers do not answer.
-            a.pushWaiting().second > 0 && !catalog.servers.isEmpty ->
-                catalog.servers.select().put("ours", true)
+            a.pushWaiting(clock()).second > 0 && !servers.isEmpty ->
+                (servers.replace(pair, failed + pair.servers())
+                        ?: servers.select(listOf(pair.servers())))
+                    .put("ours", true)
             else -> pair
         }
     }
 
     /**
      * The pair that the signed list leads to: the same object if nothing changes, or null if there
-     * are no servers for us. The user has already agreed to notifications.
+     * are no servers for us. The user has already agreed to notifications. If the servers are silent,
+     * only the signed list can offer others, so a build without it keeps its pair.
      */
-    fun review(a: Account): Obj? {
+    fun review(a: Account, phone: Phone = Phone.READY): Obj? {
         val pair = a.data.optJSONObject("push")
         if (!catalog.remote) return pair
+        val failed = a.failedPairs(clock())
         if (pair == null) {
             val ready = consent.expected && !catalog.due && !catalog.servers.isEmpty
-            return if (ready && consent.permitted) catalog.servers.select().put("ours", true)
+            return if (ready && consent.permitted) catalog.servers.select(failed).put("ours", true)
             else null
         }
         if (!consent.matches(pair.o("gateway").s("vapid"))) return pair
         if (!pair.has("ours")) return pair.without().put("ours", ours(pair))
         val signed = catalog.signed
         if (!pair.getBoolean("ours") || signed == null) return pair
-        val next = signed.review(pair, clock())
-        if (next == null || next.has("leave") || signed.find(pair) != null) return next
+        val next = signed.review(pair, clock(), failed)
+        if (next == null || next.has("leave")) return next
+        if (signed.find(pair) != null) {
+            if (next !== pair || phone != Phone.READY || !a.mayMove(clock())) return next
+            return signed.replace(pair, failed + pair.servers())?.put("ours", true) ?: pair
+        }
         // Another pair. Without the system permission do not register with Google again.
         return next.takeIf { consent.permitted }
     }
@@ -116,6 +127,8 @@ internal class PushControl(
     urls: List<String>,
     source: CatalogSource = CatalogSource.load(ctx),
     tor: TorClient = NativeTor,
+    private val open: () -> Boolean = { true }, // the user is in Echo
+    private val online: () -> Boolean = { true },
 ) {
     val registration = Registration(ctx)
     private val catalog =
@@ -151,6 +164,21 @@ internal class PushControl(
         )
     }
 
+    private val phone: Phone
+        get() {
+            val state = registration.state
+            return when {
+                state != "ready" && state != "pending" -> Phone.FAULTY
+                !online() -> Phone.OFFLINE
+                !open() || state == "pending" -> Phone.UNSURE
+                !registration.permitted -> Phone.FAULTY
+                else -> Phone.READY
+            }
+        }
+
+    /** The pair to use from now on, see [PushChoice.review]. */
+    fun review(a: Account): Obj? = choice.review(a, phone)
+
     /** Something would stay unfinished if Echo disconnected now. */
     fun busy(a: Account): Boolean =
         a.pushBusy(restored) || (a.data.has("push") && registration.state == "pending")
@@ -159,7 +187,7 @@ internal class PushControl(
         (a.data.has("push") &&
             (revision != registration.version ||
                 registration.hasCodes ||
-                now() - checked > 3600000)) || a.pushDue(restored)
+                now() - checked > 3600000)) || a.pushDue(restored, phone = phone)
 
     /** From now until the registration for [pair] Echo may choose servers itself. */
     fun expect(pair: Obj) = registration.expect(catalog.remote && pair.optBoolean("ours"))
@@ -176,7 +204,7 @@ internal class PushControl(
         checked = now()
         // The codes belong to the profile that has registered this phone.
         val codes = if (consent) registration.takeCodes() else emptyList()
-        return a.syncPush(restored, consent, codes)
+        return a.syncPush(restored, consent, codes, phone = phone)
     }
 
     /** [open] tells whether the user is in Echo. The list never keeps it connected. */

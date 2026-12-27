@@ -72,6 +72,9 @@ internal fun PushSettings(s: Screen, vm: EchoModel, back: () -> Unit) {
                     when (push.status) {
                         "ready" ->
                             when {
+                                // Echo never changes the servers of the user, only they can.
+                                push.silent > 0 && push.silent == push.chats.size && !push.ours ->
+                                    R.string.push_status_silent_catalog
                                 push.silent > 0 -> R.string.push_status_silent
                                 push.waiting > 0 && s.protection ->
                                     R.string.push_status_confirming_locked

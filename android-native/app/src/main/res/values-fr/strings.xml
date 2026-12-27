@@ -230,6 +230,7 @@
     <string name="push_status_confirming">Connexion des discussions. Vous pouvez quitter Echo, il terminera seul</string>
     <string name="push_status_confirming_locked">Connexion des discussions. Après le verrouillage, Echo reprendra à l\'ouverture</string>
     <string name="push_status_silent">Les serveurs n\'ont pas confirmé certaines discussions. Echo réessaiera tant qu\'il est ouvert. Vous pouvez aussi actualiser la connexion manuellement.</string>
+    <string name="push_status_silent_catalog">Les serveurs de votre catalogue ne répondent pas. Echo réessaiera tant qu\'il est ouvert. Vous pouvez aussi ajouter un autre catalogue.</string>
     <string name="push_status_connected">Connecté à Google</string>
     <string name="push_status_pending">En attente d\'enregistrement Google</string>
     <string name="push_status_error">Échec de l\'enregistrement. Echo réessaiera tant qu\'il est ouvert. Vous pouvez aussi actualiser la connexion manuellement.</string>

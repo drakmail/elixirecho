@@ -72,6 +72,8 @@ internal class EchoModel(
             urls,
             source ?: CatalogSource.load(app),
             tor,
+            { foreground },
+            { relays.online > 0 },
         )
     private val _screen = MutableStateFlow(Screen())
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 24)
@@ -585,9 +587,12 @@ internal class EchoModel(
         }
     }
 
-    /** The signed list can bring the first pair of servers, replace it or take it away. */
+    /**
+     * The signed list can bring the first pair of servers, replace it or take it away. Echo also
+     * leaves a pair that has not answered for long.
+     */
     private fun followList() {
-        val pair = push.choice.review(a)
+        val pair = push.review(a)
         if (pair !== a.data.optJSONObject("push")) usePair(pair, refresh = false)
     }
 
@@ -597,7 +602,7 @@ internal class EchoModel(
         val next = a.candidate()
         if (pair == null) {
             registration.unregister(expect = true)
-            next.data.remove("push")
+            next.changePush(null)
             commit(next)
             return
         }
@@ -605,7 +610,7 @@ internal class EchoModel(
         val known = registration.matches(vapid)
         // If Echo stops before it has registered again, it continues at the next start.
         if (!known) push.expect(pair)
-        next.data.put("push", pair)
+        next.changePush(pair, again = refresh)
         commit(next, enrolling = true)
         if (refresh || !known) registration.register(vapid)
         registration.allow(a.chats.any { it.notifies() })

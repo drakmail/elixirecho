@@ -470,6 +470,29 @@ class ScreensTest {
     }
 
     @Test
+    fun silentServersOfTheUserAreNamed() {
+        val vm = model(Account().apply { profile("Анна", "clear") })
+        compose.waitUntil(8000) { vm.screen.value.loaded } // or it disturbs the next test
+        val chats = mapOf("a" to PushState.SILENT, "b" to PushState.SILENT)
+        val dead = PushView(enabled = true, status = "ready", waiting = 2, silent = 2, chats = chats)
+        var push by mutableStateOf(dead)
+        compose.setContent { EchoTheme { PushSettings(Screen(push = push), vm) {} } }
+        fun expect(@StringRes shown: Int) {
+            compose.waitForIdle()
+            for (id in listOf(R.string.push_status_silent_catalog, R.string.push_status_silent)) {
+                val note = compose.onNodeWithText(str(id))
+                if (id == shown) note.assertExists() else note.assertDoesNotExist()
+            }
+        }
+        expect(R.string.push_status_silent_catalog)
+        compose.runOnIdle { push = dead.copy(ours = true) }
+        expect(R.string.push_status_silent)
+        // The servers answer, only not for this chat.
+        compose.runOnIdle { push = dead.copy(silent = 1) }
+        expect(R.string.push_status_silent)
+    }
+
+    @Test
     fun copiedTextIsMarkedAsSensitive() {
         val ctx = compose.activity
         compose.runOnUiThread { copyText(ctx, "IBAN", "DE00") }

@@ -88,7 +88,7 @@ val buildNative =
         inputs.files(
             fileTree("../native"),
             file("../tools/native"),
-            fileTree(root.resolve("shared-native")) { exclude("build/**") },
+            fileTree(root.resolve("shared-native")) { exclude("build/**", "tests/**") },
             fileTree(root.resolve("linux-native/src/tor")) {
                 exclude("target/**")
             },

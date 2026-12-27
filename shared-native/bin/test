@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Builds and runs the tests of the shared code. With --sanitize also looks for memory
+# errors and undefined behaviour. Other arguments go to ctest.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+build="$root/build/test" cmake_args=(-DCMAKE_BUILD_TYPE=Release)
+if [[ ${1:-} == --sanitize ]]; then
+    shift
+    build="$root/build/sanitize" cmake_args=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DECHO_SANITIZE=ON)
+fi
+if [[ "$(uname -s)" == Darwin && -z ${OPENSSL_ROOT_DIR:-} ]]; then
+    for prefix in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3; do
+        if [[ -d "$prefix" ]]; then
+            cmake_args+=("-DOPENSSL_ROOT_DIR=$prefix")
+            break
+        fi
+    done
+fi
+cmake -S "$root" -B "$build" "${cmake_args[@]}" >/dev/null
+cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+ctest --test-dir "$build" --output-on-failure --no-tests=error "$@"

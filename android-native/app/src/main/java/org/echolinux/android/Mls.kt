@@ -67,12 +67,7 @@ internal object Mls {
     fun device(state: Obj, label: String): Obj {
         val me = self(state)
         require(me.s("person") == me.s("id") && !me.optBoolean("bot"))
-        val cred = parseObj(me.bin("credential").decodeToString())
-        cred
-            .put("d", id())
-            .put("dv", label.clean(30))
-            .put("o", ref(state.getInt("suite"), me.bin("key")))
-        return op("device", state, "credential" to cred)
+        return op("device", state, "name" to label.clean(30))
     }
 
     fun renew(state: Obj) = op("renew", state)

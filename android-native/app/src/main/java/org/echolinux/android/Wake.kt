@@ -6,7 +6,7 @@ import javax.crypto.spec.SecretKeySpec
 
 // A secret of the chat that marks its messages, so that a Watcher can wake
 // phones for them at once and hold back what strangers send to the same label.
-// See nostr.cpp and services/push/internal/watcher. The mark hides in the
+// See shared-native/core/nostr.cpp and services/push/internal/watcher. The mark hides in the
 // one-time key of the event, relays do not see it. The secret itself travels as
 // an extra field of an ordinary message, which other clients ignore.
 //

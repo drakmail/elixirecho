@@ -60,6 +60,19 @@ jobs:
             cmp "$HOME/.local/share/applications/echolinux.desktop" linux-native/share/echolinux.desktop
           '
 
+  shared:
+    name: Shared code
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed git base-devel cmake openssl
+
+      - uses: actions/checkout@v4
+
+      - name: Test with the sanitizers
+        run: shared-native/bin/test --sanitize -j2
+
   android-services:
     name: Android TURN tests
     runs-on: ubuntu-latest

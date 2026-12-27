@@ -41,7 +41,7 @@ const help = `A server in one folder that follows the public list of servers:
   echo-push leave FOLDER
   echo-push create FOLDER watcher|gateway|both OPERATOR
 
-These commands also take the folder and the options from the environment, like ECHO_PUSH_FOLDER and
+The first four also take the folder and the options from the environment, like ECHO_PUSH_FOLDER and
 ECHO_PUSH_OPERATOR, but not --gateway, --watcher and --replaces. The command line counts more.
 With --role and --operator the first start makes the keys. With --tor the server starts Tor itself,
 and Tor listens on port 8762. Without it, start "tor -f FOLDER/tor/torrc" yourself. Port 9050 then.

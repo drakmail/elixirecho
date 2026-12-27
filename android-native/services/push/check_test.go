@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,5 +207,56 @@ func TestStatusHasNoSecrets(t *testing.T) {
 	w.stop()
 	if _, err := os.Stat(w.file(statusFile)); !os.IsNotExist(err) {
 		t.Errorf("the status is still there: %v", err)
+	}
+}
+
+func TestACheckWaitsForTorBeforeItAsksForTheList(t *testing.T) {
+	n := newNetwork(t)
+	usual := listTransport
+	defer func() { listTransport = usual }()
+	asked := false
+	listTransport = func(string) (http.RoundTripper, error) {
+		return asking(func() { asked = true }), nil
+	}
+	path := filepath.Join(t.TempDir(), "bench")
+	good(t, "create", path, "both", "Test bench")
+	usualTimes := usualLimits
+	defer func() { usualLimits = usualTimes }()
+	usualLimits.tor = time.Second
+	remote := write(t, filepath.Join(t.TempDir(), "remote.json"), n.remote)
+	if _, err := call(t, "check", path, "--lists", remote, "--socks", "socks5://127.0.0.1:1"); err == nil ||
+		!strings.Contains(err.Error(), "tor -f ") || asked {
+		t.Errorf("asked %v, %v", asked, err)
+	}
+}
+
+type asking func()
+
+func (a asking) RoundTrip(*http.Request) (*http.Response, error) {
+	a()
+	return nil, errors.New("no answer")
+}
+
+func TestSilenceWithoutARelayMeansNothing(t *testing.T) {
+	keys, err := common.NewKeys(common.RoleWatcher, "Alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bench")
+	good(t, "create", path, "both", "Test bench")
+	f, err := openFolder(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	c := &check{
+		folder: f, out: &out, socks: "socks5://127.0.0.1:1", relays: []string{"wss://127.0.0.1:1"},
+		list:   &lists.List{Watchers: []lists.Watcher{{Public: keys.Public}}},
+		limits: checkLimits{round: 10 * time.Millisecond, rounds: 2},
+	}
+	in := &inbox{asked: map[string]string{}, came: map[string]time.Time{}, change: make(chan struct{}, 1)}
+	silent, asked := c.question(t.Context(), in)
+	if !silent[keys.Public.ID] || asked || !strings.Contains(out.String(), "1 of 1 relays did not take") {
+		t.Errorf("%v, asked %v, %s", silent, asked, out.String())
 	}
 }

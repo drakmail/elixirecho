@@ -329,7 +329,11 @@ func signLists(ctx context.Context, out io.Writer, a *arguments) error {
 	}
 	// Everything can be read before the password is typed.
 	plan := s.Plan(options, time.Now())
-	fmt.Fprintf(out, "For servers: %s\nFor phones:  %s\n", names(plan.Servers), phoneNames(plan.Phones))
+	phones := phoneNames(plan.Phones)
+	if plan.Phones == nil && options.Empty {
+		phones = "an empty list, all of them lose their servers"
+	}
+	fmt.Fprintf(out, "For servers: %s\nFor phones:  %s\n", names(plan.Servers), phones)
 	print(out, plan.Notes)
 	if options.Hurry {
 		fmt.Fprintln(out, "--hurry: phones may choose a new server before all other servers know it")

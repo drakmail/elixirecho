@@ -87,6 +87,10 @@ func runCheck(ctx context.Context, out io.Writer, a *arguments) error {
 	if err != nil {
 		return err
 	}
+	// The list comes through Tor too, and its settings may be new.
+	if err := c.reload(ctx, files); err != nil {
+		return err
+	}
 	if err := follower.Check(ctx); err != nil {
 		if follower.List() == nil {
 			return fmt.Errorf("the list cannot be downloaded: %w", err)
@@ -220,7 +224,7 @@ func (c *check) ask(ctx context.Context, p *peers, door *gateway.Server, in *inb
 			})
 		}
 	}
-	silent := c.question(ctx, in)
+	silent, asked := c.question(ctx, in)
 	tasks.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -235,14 +239,16 @@ func (c *check) ask(ctx context.Context, p *peers, door *gateway.Server, in *inb
 		if w.ID == c.watcher.keys.Public.ID {
 			continue
 		}
-		problem := ""
-		if silent[w.ID] {
-			problem = "does not answer"
-			if !heard[w.ID].IsZero() {
-				problem = "reaches Gateways, but does not answer a request. Perhaps it has no relay"
-			}
+		switch {
+		case !silent[w.ID]:
+			report("Watcher", w.ID, "")
+		case !asked:
+			fmt.Fprintf(c.out, "Watcher %q (%s) is not checked\n", p.names[w.ID], w.ID[:8])
+		case !heard[w.ID].IsZero():
+			report("Watcher", w.ID, "reaches Gateways, but does not answer a request. Perhaps it has no relay")
+		default:
+			report("Watcher", w.ID, "does not answer")
 		}
-		report("Watcher", w.ID, problem)
 	}
 	if bad > 0 {
 		fmt.Fprintln(c.out, "A server that has not taken the present list yet looks like one that does not answer.")
@@ -251,6 +257,9 @@ func (c *check) ask(ctx context.Context, p *peers, door *gateway.Server, in *inb
 		"every message, or whether an operator is honest.")
 	if bad > 0 {
 		return fmt.Errorf("%d servers do not work", bad)
+	}
+	if !asked && len(silent) > 0 {
+		return errors.New("no relay has taken the requests to the Watchers")
 	}
 	return nil
 }
@@ -274,8 +283,9 @@ func (c *check) reach(ctx context.Context, links *watcher.Links, id string, limi
 	}
 }
 
-// question asks all Watchers, and those that do not answer again. It returns the silent ones.
-func (c *check) question(ctx context.Context, in *inbox) (silent map[string]bool) {
+// question asks all Watchers, and those that do not answer again. It returns the silent ones, and
+// whether any relay has taken the requests. Without that the silence means nothing.
+func (c *check) question(ctx context.Context, in *inbox) (silent map[string]bool, asked bool) {
 	silent = map[string]bool{}
 	waiting := map[string]common.Public{}
 	for _, w := range c.list.Watchers {
@@ -285,7 +295,7 @@ func (c *check) question(ctx context.Context, in *inbox) (silent map[string]bool
 	}
 	transport, err := tor.Transport(c.socks)
 	if err != nil {
-		return silent
+		return silent, false
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
@@ -312,6 +322,8 @@ func (c *check) question(ctx context.Context, in *inbox) (silent map[string]bool
 				delete(refused, relay)
 				if err != nil {
 					refused[relay] = err.Error()
+				} else {
+					asked = true
 				}
 			})
 		}
@@ -341,5 +353,5 @@ func (c *check) question(ctx context.Context, in *inbox) (silent map[string]bool
 		}
 		fmt.Fprintf(c.out, "%d of %d relays did not take the requests: %s\n", len(refused), len(c.relays), strings.Join(lines, ", "))
 	}
-	return silent
+	return silent, asked
 }

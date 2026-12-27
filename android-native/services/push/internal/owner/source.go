@@ -263,14 +263,15 @@ func (s *Source) update(old *Server, r *lists.Received) (notes []string, err err
 	if !common.SameOperator(public.Operator, old.Operator()) || public.Operator != old.Operator() {
 		return nil, fmt.Errorf("%s wants another name. That needs new keys", old)
 	}
-	if old.State == Joining && old.Gateway != nil && old.Gateway.Host != r.Gateway.Host {
-		old.Known = time.Time{} // the other servers have to learn the new address first
-	}
+	moved := old.Gateway != nil && old.Gateway.Host != r.Gateway.Host
 	old.Watcher, old.Gateway, old.Contact, old.Asked = r.Watcher, r.Gateway, r.Contact, r.Made
 	if old.State == Leaving && old.Left.IsZero() {
 		old.State = Active // the published list for phones still has it
 	} else if old.State == Leaving {
 		old.State = Joining
+	}
+	if moved && old.State == Joining {
+		old.Known = time.Time{} // the other servers have to learn the new address first
 	}
 	return []string{fmt.Sprintf("changed: %s, contact %q", old, r.Contact)}, nil
 }

@@ -530,6 +530,25 @@ func TestManyServersChangeWithoutARestart(t *testing.T) {
 	during("an empty list", func() {})
 }
 
+// The news of an old list can come after those of a newer one.
+func TestAnOldListNeverReplacesANewerOne(t *testing.T) {
+	n := newNetwork(t)
+	w, first, second := n.create("watcher", "Alpha"), n.create("gateway", "Beta"), n.create("gateway", "Gamma")
+	n.joins(lists.Join, w)
+	n.joins(lists.Join, first)
+	one := n.sign(n.key, firstVersions)
+	n.start(w)
+	n.publish(one, one, true)
+	old := w.follower.List()
+	n.joins(lists.Join, second)
+	two := n.sign(n.key, owner.Options{})
+	n.publish(two, two, true)
+	w.follow(old)
+	if len(w.links.Health()) != 2 {
+		t.Errorf("%d Gateways, not 2", len(w.links.Health()))
+	}
+}
+
 // known tells the owner that everybody can see this list.
 func (n *network) known(file []byte) {
 	n.t.Helper()

@@ -129,7 +129,7 @@ func (s *server) run(ctx context.Context) error {
 		defer s.door.sender.Close()
 		parts = append(parts, func(ctx context.Context) error { return serve(ctx, s.door.door, s.door.listener) })
 	}
-	if err := s.update(s.follower.List()); err != nil {
+	if err := s.update(); err != nil {
 		return errors.Join(err, s.abandon())
 	}
 	if len(s.remote.Addresses) == 0 {
@@ -162,17 +162,18 @@ func (s *server) follow(list *lists.List) {
 	stamp := s.follower.State().Stamp
 	fmt.Fprintf(s.out, "New list of servers, version %d: %d Watchers, %d Gateways\n",
 		stamp.Version, len(list.Watchers), len(list.Gateways))
-	warnOf(s.update(list))
+	warnOf(s.update())
 }
 
-// update changes the peers. Whoever is in both sets does not notice it.
+// update changes the peers to those of the last accepted list. Whoever is in both sets does not
+// notice it. The list is read under the lock, or an older one could come last.
 //
 // A list that is wrong by mistake can take away all peers. This server then waits for a better one
 // with its subscriptions intact.
-func (s *server) update(list *lists.List) error {
+func (s *server) update() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, err := s.peers(list, false)
+	p, err := s.peers(s.follower.List(), false)
 	if err == nil {
 		err = s.connect(p)
 	}
@@ -213,7 +214,7 @@ func (s *server) attend(ctx context.Context) error {
 		failed := s.problem != nil
 		s.mu.Unlock()
 		if failed {
-			s.update(s.follower.List())
+			s.update()
 		}
 		s.reload(ctx)
 		warnOf(s.writeStatus())

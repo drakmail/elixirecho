@@ -428,6 +428,40 @@ func TestANewAddressHasToBeKnownFirst(t *testing.T) {
 	}
 }
 
+func TestAGatewayThatComesBackWithAnotherAddressHasToBeKnownAgain(t *testing.T) {
+	d := newDesk(t)
+	d.add(newMember(t, "watcher", "Alpha"), "")
+	d.add(newMember(t, "gateway", "Gamma"), "")
+	g := newMember(t, "gateway", "Beta")
+	server := d.add(g, "")
+	first, _ := d.sign(Options{Versions: firstVersions})
+	d.publish(first)
+	d.later(KnownAfter)
+	if _, phones := d.sign(Options{Versions: firstVersions}); !d.has(phones, g) {
+		t.Fatal("phones do not get the Gateway")
+	}
+	ask := func(action string) {
+		t.Helper()
+		if _, err := d.s.Add([]*lists.Received{d.read(action, "", g, nil)}, Answers{}, d.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(lists.Leave)
+	_, phones := d.sign(Options{})
+	d.publish(phones)
+	g.host = "push.example.org"
+	ask(lists.Join)
+	servers, phones := d.sign(Options{})
+	if servers == nil || !d.has(servers, g) || phones != nil || !server.Known.IsZero() {
+		t.Error("phones get a Gateway with an address that nobody knows")
+	}
+	d.publish(servers)
+	d.later(KnownAfter)
+	if _, phones = d.sign(Options{}); phones == nil || !d.has(phones, g) {
+		t.Error("the Gateway does not come back")
+	}
+}
+
 func TestServersForChecksNeverReachPhones(t *testing.T) {
 	d := newDesk(t)
 	d.add(newMember(t, "watcher", "Alpha"), "")

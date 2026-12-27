@@ -184,7 +184,12 @@ func (s *server) writeStatus() error {
 	if err != nil {
 		return err
 	}
-	return common.Replace(s.file(statusFile), append(data, '\n'), 0o600)
+	// After a crash nobody needs this file, so the disk does not have to hurry.
+	next := s.file(statusFile) + ".new"
+	if err := os.WriteFile(next, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(next, s.file(statusFile))
 }
 
 func (s *server) removeStatus() { os.Remove(s.file(statusFile)) }

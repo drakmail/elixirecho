@@ -140,7 +140,7 @@ QString Account::accept(const QString &reply) {
 }
 
 void Account::activate(Conversation &c, MlsGroup group, const QString &tag, quint32 admin) {
-    c.tag = tag.isEmpty() ? QString::fromLatin1(group.exportSecret("oc/v1/nostr-tag", 16).toHex()) : tag;
+    c.tag = tag.isEmpty() ? QString::fromLatin1(group.exportSecret("oc/v1/nostr-tag").toHex()) : tag;
     for (const auto &other : std::as_const(chats))
         ensure(other.id == c.id || other.tag != c.tag, "duplicate");
     c.admin = admin;

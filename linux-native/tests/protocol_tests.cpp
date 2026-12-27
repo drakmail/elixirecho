@@ -4,7 +4,6 @@
 #include "protocol/attachment.h"
 #include "protocol/nostr.h"
 #include "protocol/handshake.h"
-#include "core/snapshot.h"
 
 using namespace echo;
 
@@ -31,89 +30,50 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, attachment::unpack(file.info, file.data));
     }
 
-    void nostrValidation() {
-        const auto now = QDateTime::currentSecsSinceEpoch();
-        const auto tagA = QString(32, 'a');
-        const auto tagB = QString(32, 'b');
+    // The checks themselves are tested in shared-native. These tests cover the types of Qt.
+    void events() {
+        const auto tag = QString(32, 'a');
+        const auto packet = nostr::packet(tag, "text");
+        QVERIFY(nostr::verify(packet));
+        QCOMPARE(nostr::destination(packet), tag);
+        QCOMPARE(packet["tags"].toArray().last().toArray().first().toString(), "expiration");
+        QVERIFY(!nostr::verify(nostr::packet(tag, "text", nostr::Stored, -1)));
+        QVERIFY(nostr::verify(nostr::packet(tag, "text", nostr::Ephemeral, -1)));
+        QVERIFY_THROWS_EXCEPTION(std::exception, nostr::packet("tag", "text"));
+        QVERIFY_THROWS_EXCEPTION(std::exception, nostr::packet(tag, "text", 1));
+        QVERIFY(nostr::verify(nostr::sign(nostr::Ephemeral, {}, "\"é\n\U0001F98A\"")));
 
-        const auto valid = nostr::sign(
-            nostr::Ephemeral,
-            QJsonArray{QJsonArray{"h", tagA}, QJsonArray{"expiration", QString::number(now + 60)}}, "ok");
-        QVERIFY(nostr::verify(valid));
-        QCOMPARE(nostr::destination(valid), tagA);
-
-        const auto expired = nostr::sign(
-            nostr::Ephemeral,
-            QJsonArray{QJsonArray{"h", tagA}, QJsonArray{"expiration", QString::number(now - 1)}}, "old");
-        QVERIFY(!nostr::verify(expired));
-
-        for (const auto &bad : {QJsonArray{"expiration"},
-                                QJsonArray{"expiration", "abc"},
-                                QJsonArray{"expiration", "-1"},
-                                QJsonArray{"expiration", " " + QString::number(now + 60)},
-                                QJsonArray{"expiration", "+" + QString::number(now + 60)}}) {
-            const auto event = nostr::sign(nostr::Ephemeral, QJsonArray{QJsonArray{"h", tagA}, bad}, "bad");
-            QVERIFY(!nostr::verify(event));
+        for (const auto &field : {"id", "pubkey", "sig", "created_at", "kind", "tags", "content"})
+            for (const auto &value :
+                 {QJsonValue(), QJsonValue(-1), QJsonValue("x"), QJsonValue(QJsonArray{1})}) {
+                auto changed = packet;
+                changed[field] = value;
+                QVERIFY(!nostr::verify(changed));
+                changed.remove(field);
+                QVERIFY(!nostr::verify(changed));
+            }
+        for (const auto &tags : {QJsonArray{"h"}, QJsonArray{QJsonArray{"h", 42}}}) {
+            QVERIFY_THROWS_EXCEPTION(std::exception, nostr::sign(nostr::Ephemeral, tags, {}));
+            QCOMPARE(nostr::destination({{"tags", tags}}), QString{});
         }
-
-        const auto twoH =
-            nostr::sign(nostr::Ephemeral, QJsonArray{QJsonArray{"h", tagA}, QJsonArray{"h", tagB}}, "dup");
-        QVERIFY(!nostr::verify(twoH));
-        QCOMPARE(nostr::destination(twoH), QString{});
-
-        const auto mixedH = nostr::sign(
-            nostr::Ephemeral, QJsonArray{QJsonArray{"h", tagA}, QJsonArray{"h", "invalid"}}, "mixed");
-        QVERIFY(!nostr::verify(mixedH));
-        QCOMPARE(nostr::destination(mixedH), QString{});
-
-        const auto badH = nostr::sign(nostr::Ephemeral, QJsonArray{QJsonArray{"h", "not-hex"}}, "bad-h");
-        QVERIFY(!nostr::verify(badH));
-        QCOMPARE(nostr::destination(badH), QString{});
-
-        const auto emptyH = nostr::sign(nostr::Ephemeral, QJsonArray{QJsonArray{"h"}}, "empty-h");
-        QVERIFY(!nostr::verify(emptyH));
-        QCOMPARE(nostr::destination(emptyH), QString{});
-
-        QJsonArray tooMany;
-        for (int i = 0; i < 65; ++i)
-            tooMany.append(QJsonArray{"x", QString::number(i)});
-        QVERIFY(!nostr::verify(nostr::sign(nostr::Ephemeral, tooMany, "many")));
-
-        QJsonArray emptyTagTags;
-        emptyTagTags.append(QJsonArray{});
-        QVERIFY(!nostr::verify(nostr::sign(nostr::Ephemeral, emptyTagTags, "empty")));
-
-        QJsonArray longTag{"x"};
-        for (int i = 0; i < 32; ++i)
-            longTag.append("v");
-        QJsonArray longTagTags;
-        longTagTags.append(longTag);
-        QVERIFY(!nostr::verify(nostr::sign(nostr::Ephemeral, longTagTags, "long")));
-
-        QJsonArray nonStrTags;
-        nonStrTags.append(QJsonArray{"x", 42});
-        QVERIFY(!nostr::verify(nostr::sign(nostr::Ephemeral, nonStrTags, "non-str")));
-
-        // Kind 22242 NIP-42 auth events have no "h" or "expiration" tag.
-        const auto auth = nostr::sign(
-            22242, QJsonArray{QJsonArray{"relay", "wss://relay.invalid"}, QJsonArray{"challenge", "abc"}},
-            {});
-        QVERIFY(nostr::verify(auth));
+        const auto wrong = nostr::sign(nostr::Ephemeral, {QJsonArray{"h", "tag"}}, {});
+        QVERIFY(!nostr::verify(wrong));
+        QCOMPARE(nostr::destination(wrong), QString{});
     }
 
-    void nativeMls_data() {
+    void groups_data() {
         QTest::addColumn<int>("code");
         QTest::addRow("ml-dsa-65") << int(Suite::PostQuantum);
         QTest::addRow("ed25519") << int(Suite::Classic);
     }
 
-    void nativeMls() {
+    void groups() {
         QFETCH(int, code);
         const auto suite = static_cast<Suite>(code);
         const auto a = Identity::generate(suite, {{"n", "Alice"}});
         const auto b = Identity::generate(suite, {{"n", "Bob"}});
-        const auto c = Identity::generate(suite, {{"n", "Chloe"}});
         QCOMPARE(Identity::validate(suite, a.package), a.signingKey);
+        QCOMPARE(QJsonDocument::fromJson(Identity::credential(suite, a.package))["n"].toString(), "Alice");
         QVERIFY(verifySignature(suite, a.signingKey, "hello", a.sign("hello")));
         QVERIFY(!verifySignature(suite, b.signingKey, "hello", a.sign("hello")));
 
@@ -121,61 +81,64 @@ private slots:
         for (qsizetype n = 0; n < a.privateKeys.size(); ++n)
             QVERIFY_THROWS_EXCEPTION(std::exception,
                                      Identity::fromDevice(a.package.mid(4), a.privateKeys.first(n)));
-        QCOMPARE(Identity::fromDevice(a.package.mid(4), a.privateKeys).signingKey, a.signingKey);
+        QVERIFY_THROWS_EXCEPTION(std::exception, Identity::fromDevice({}, a.privateKeys));
+        const auto same = Identity::fromDevice(a.package.mid(4), a.privateKeys);
+        QCOMPARE(same.package, a.package);
+        QCOMPARE(same.privateKeys, a.privateKeys);
+        QCOMPARE(same.signingKey, a.signingKey);
+        QCOMPARE(same.suite, suite);
 
         auto alice = MlsGroup::create(a);
         const auto add = alice.commit({b.package});
         auto bob = MlsGroup::join(b, add.welcome);
-        QCOMPARE(bob.index(), 1u);
-        QCOMPARE(bob.epoch(), alice.epoch());
-        QCOMPARE(bob.id(), alice.id());
+        QCOMPARE(bob.suite(), suite);
         QCOMPARE(bob.members().first().credential["n"].toString(), "Alice");
-        QCOMPARE(bob.exportSecret("oc/v1/nostr-tag", 16), alice.exportSecret("oc/v1/nostr-tag", 16));
-        const auto one = alice.protect("one");
-        const auto two = alice.protect("two");
-        auto damaged = two;
-        damaged[damaged.size() - 1] ^= 1;
-        QVERIFY_THROWS_EXCEPTION(std::exception, bob.receive(damaged));
-        QCOMPARE(bob.receive(two).plaintext, QByteArray("two"));
-        bob = MlsGroup::restore(bob.snapshot());
-        QCOMPARE(bob.receive(one).plaintext, QByteArray("one"));
-        QVERIFY_THROWS_EXCEPTION(std::exception, bob.receive(one));
-        alice = MlsGroup::restore(alice.snapshot());
-        QCOMPARE(bob.receive(alice.protect("three")).plaintext, QByteArray("three"));
-        const auto grow = alice.commit({c.package});
-        QVERIFY(bob.receive(grow.commit).isCommit);
-        auto chloe = MlsGroup::join(c, grow.welcome);
-        QCOMPARE(chloe.receive(bob.protect("hi")).plaintext, QByteArray("hi"));
-        auto rotate = alice.commit({});
-        QVERIFY(bob.receive(rotate.commit).isCommit);
-        QVERIFY(chloe.receive(rotate.commit).isCommit);
-        chloe = MlsGroup::restore(chloe.snapshot());
-        QCOMPARE(chloe.receive(alice.protect("fresh")).plaintext, QByteArray("fresh"));
-        auto leave = alice.commit({}, {chloe.index()});
-        QVERIFY(bob.receive(leave.commit).isCommit);
-        QCOMPARE(bob.members().size(), 2);
-        QCOMPARE(alice.receive(bob.protect("ok")).plaintext, QByteArray("ok"));
-    }
+        QCOMPARE(bob.messageEpoch(alice.protect("one")), bob.epoch());
+        const auto two = bob.receive(alice.protect("two"));
+        QVERIFY(!two.isCommit && !two.removed);
+        QCOMPARE(two.plaintext, QByteArray("two"));
 
-    void publicCommit_data() { nativeMls_data(); }
+        // This client reads a message at once, whatever is missing. The ratchet allows 200.
+        for (int i = 0; i < 200; ++i)
+            alice.protect("missing");
+        QCOMPARE(bob.receive(alice.protect("far")).plaintext, QByteArray("far"));
+        for (int i = 0; i < 201; ++i)
+            alice.protect("missing");
+        QVERIFY_THROWS_EXCEPTION(std::exception, bob.receive(alice.protect("too far")));
 
-    // No Echo client sends handshakes in the clear, so MLS++ builds this one.
-    void publicCommit() {
-        QFETCH(int, code);
-        const auto suite = static_cast<Suite>(code);
-        const auto b = Identity::generate(suite, {{"n", "Bob"}});
-        auto alice = MlsGroup::create(Identity::generate(suite, {{"n", "Alice"}}));
-        auto bob = MlsGroup::join(b, alice.commit({b.package}).welcome);
-        const auto snapshot = alice.snapshot();
-        auto state = mls::EchoSnapshot::decode(std::vector<uint8_t>(snapshot.begin(), snapshot.end()));
-        const auto commit =
-            std::get<0>(state.commit(mls::random_bytes(32), mls::CommitOpts{}, {false, {}, 0}));
-        const std::vector<uint8_t> wire = mls::tls::marshal(commit);
-        const QByteArray packet(reinterpret_cast<const char *>(wire.data()), qsizetype(wire.size()));
-        const auto epoch = bob.epoch();
-        QVERIFY_THROWS_EXCEPTION(std::exception, bob.receive(packet));
-        QCOMPARE(bob.epoch(), epoch);
-        QVERIFY(bob.receive(alice.commit({}).commit).isCommit);
+        auto box = bob.sealFor(0, "dm-invite", {{"inv", "text"}});
+        QCOMPARE(alice.openFrom(1, "dm-invite", box), QJsonObject({{"inv", "text"}}));
+        QCOMPARE(alice.openFrom(1, "post-report", box), QJsonObject{});
+        QCOMPARE(bob.openFrom(1, "dm-invite", box), QJsonObject{});
+        for (const auto &field : {"l", "e", "c"}) {
+            auto changed = box;
+            changed[field] = "~";
+            QCOMPARE(alice.openFrom(1, "dm-invite", changed), QJsonObject{});
+            changed.remove(field);
+            QCOMPARE(alice.openFrom(1, "dm-invite", changed), QJsonObject{});
+        }
+        QVERIFY_THROWS_EXCEPTION(std::exception, bob.sealFor(0, "dm-invite", {}));
+
+        const auto late = bob.protect("late");
+        auto reader = alice.readerSnapshot();
+        const auto before = reader;
+        const auto rotation = alice.commit({}, {}, "data");
+        const auto r = bob.receive(rotation.commit);
+        QVERIFY(r.isCommit && !r.removed);
+        QCOMPARE(r.authenticatedData, QByteArray("data"));
+        QCOMPARE(alice.readDelayed(reader, late).plaintext, QByteArray("late"));
+        QVERIFY(reader != before);
+        QVERIFY_THROWS_EXCEPTION(std::exception, alice.readDelayed(reader, late));
+
+        const auto phone = alice.device("Phone");
+        QCOMPARE(QJsonDocument::fromJson(Identity::credential(suite, phone.package))["dv"].toString(),
+                 "Phone");
+        QVERIFY_THROWS_EXCEPTION(std::exception, alice.device({}));
+        const auto again = bob.renew();
+        QCOMPARE(again.signingKey, b.signingKey);
+        const auto removed = bob.receive(alice.commit({again.package}, {1}).commit);
+        QVERIFY(removed.isCommit && removed.removed && removed.readmitted);
+        QCOMPARE(MlsGroup::restore(bob.snapshot()).snapshot(), bob.snapshot());
     }
 };
 

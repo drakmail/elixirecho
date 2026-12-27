@@ -1,15 +1,12 @@
 #pragma once
 
+#include "core/mls.h"
 #include "domain/invitation.h"
 #include <QByteArray>
 #include <QJsonObject>
 #include <QList>
-#include <memory>
 
-namespace mls {
-class State;
-}
-
+// The shared MLS core with the types of Qt.
 namespace echo {
 
 struct Identity {
@@ -67,7 +64,7 @@ public:
     QList<Member> members() const;
     QByteArray signingKey() const;
     QByteArray sign(const QByteArray &message) const;
-    QByteArray exportSecret(const QByteArray &label, int size) const;
+    QByteArray exportSecret(const QByteArray &label) const;
     QJsonObject sealFor(quint32 recipient, const QByteArray &label, const QJsonObject &body) const;
     QJsonObject openFrom(quint32 sender, const QByteArray &label, const QJsonObject &box) const;
     Identity renew() const;
@@ -76,12 +73,13 @@ public:
     Change commit(const QList<QByteArray> &packages, const QList<quint32> &remove = {},
                   const QByteArray &authenticatedData = {});
     QByteArray protect(const QByteArray &plaintext);
-    static quint64 messageEpoch(const QByteArray &message, const QByteArray &groupId = {});
+    quint64 messageEpoch(const QByteArray &message) const;
     Received receive(const QByteArray &message, quint32 adminIndex = 0);
 
 private:
-    explicit MlsGroup(mls::State state);
-    std::shared_ptr<mls::State> state_;
+    explicit MlsGroup(core::Group g) : group(std::move(g)) {}
+
+    core::Group group;
 };
 
 } // namespace echo

@@ -177,7 +177,7 @@ bool Account::incoming(const QJsonObject &event, const QByteArray &unpacked) {
         }
         if (c.tag == tag && c.mls && !c.prefs.value("removed").toBool()) {
             const auto message = QByteArray::fromBase64(body, QByteArray::AbortOnBase64DecodingErrors);
-            if (MlsGroup::messageEpoch(message, c.mls->id()) > c.mls->epoch())
+            if (c.mls->messageEpoch(message) > c.mls->epoch())
                 return hold(c, event, message);
             receive(c, message);
             removeWhere(c.evicted, [&](const QJsonValue &entry) { return entry["event"] == eventId; });
@@ -220,7 +220,7 @@ bool Account::incoming(const QJsonObject &event, const QByteArray &unpacked) {
 // preceding commit arrives. A dropped packet must stay unknown: its ID is not
 // remembered, so any relay can deliver it again.
 bool Account::hold(Conversation &c, const QJsonObject &event, const QByteArray &message) {
-    const auto epoch = MlsGroup::messageEpoch(message, c.mls->id());
+    const auto epoch = c.mls->messageEpoch(message);
     // Nobody can be ahead of the administrator, who makes every commit. Relays
     // do not store ephemeral events, so these must not start a recovery.
     if (c.isAdmin() || event["kind"].toInt() != nostr::Stored || epoch - c.mls->epoch() > FutureEpochs)
@@ -275,7 +275,7 @@ void Account::dropForgedEpochs(Conversation &c, quint64 epoch, qint64 requested)
 }
 
 void Account::receive(Conversation &c, const QByteArray &message) {
-    const auto epoch = MlsGroup::messageEpoch(message, c.mls->id());
+    const auto epoch = c.mls->messageEpoch(message);
     auto next = *c.mls;
     Received r;
     if (epoch < c.mls->epoch()) {

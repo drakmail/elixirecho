@@ -58,7 +58,7 @@ QString tag(const QString &conversationTag) {
 }
 
 QByteArray secret(const MlsGroup &state) {
-    return state.exportSecret("oc/v1/ctl", 32);
+    return state.exportSecret("oc/v1/ctl");
 }
 
 QJsonObject sign(const MlsGroup &state, QJsonObject request) {

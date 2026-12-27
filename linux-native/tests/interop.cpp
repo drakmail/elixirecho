@@ -503,7 +503,7 @@ private slots:
                 state = readWelcome(inv, own, body).group;
             }
         }
-        const auto destination = QString::fromLatin1(state.exportSecret("oc/v1/nostr-tag", 16).toHex());
+        const auto destination = QString::fromLatin1(state.exportSecret("oc/v1/nostr-tag").toHex());
         QCOMPARE(response["tag"].toString(), destination);
         const auto roster = Roster::read(state, 0);
         QCOMPARE(roster.safetyNumber, response["code"].toString());

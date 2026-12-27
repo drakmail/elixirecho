@@ -29,6 +29,10 @@ const (
 	syncTimeout     = 45 * time.Second
 	authTimeout     = 15 * time.Second
 	maxFrame        = 160000
+
+	// Pauses before asking again for chats that a relay does not serve
+	shortestPatience = 30 * time.Second
+	longestPatience  = 30 * time.Minute
 )
 
 // newDialer goes straight to the relays. It ignores the proxy settings of the environment and
@@ -137,6 +141,9 @@ type session struct {
 	topics       []subscription
 	retired      []subscription
 	live         map[string]bool
+	refused      map[label]bool // chats of the blocks that the relay has closed
+	patience     time.Duration
+	askAt        time.Time // when to ask for them again
 	authID       string
 	authAt       time.Time
 	deadline     time.Time
@@ -185,7 +192,7 @@ func (w *Watcher) followOnce(ctx context.Context, dialer *http.Client, url strin
 	conn.SetReadLimit(maxFrame - 1)
 	s := &session{
 		w: w, url: url, conn: conn, controlSince: time.Now().Unix() - common.Lease - 600,
-		current: -1, live: map[string]bool{},
+		current: -1, live: map[string]bool{}, refused: map[label]bool{},
 	}
 	// At most one frame waits, so a relay that sends too fast slows down only itself.
 	frames := make(chan []byte)
@@ -277,10 +284,19 @@ func passed(deadline, now time.Time) bool {
 
 // sync brings the subscriptions up to date with the set of chats.
 func (s *session) sync(ctx context.Context, now time.Time) error {
-	if s.deadline.IsZero() && s.authDeadline.IsZero() && !now.Before(s.syncAt) && s.w.changed(s.current) {
+	again := len(s.refused) > 0 && !now.Before(s.askAt)
+	if s.deadline.IsZero() && s.authDeadline.IsZero() && !now.Before(s.syncAt) &&
+		(again || s.w.changed(s.current)) {
 		labels, version := s.w.labels()
 		s.current = version
 		s.syncAt = now.Add(time.Second)
+		if again {
+			clear(s.refused)
+		} else if len(s.refused) > 0 {
+			// The relay is asked for new chats meanwhile, but not each second.
+			s.syncAt = now.Add(shortestPatience / 2)
+			labels = slices.DeleteFunc(labels, func(l label) bool { return s.refused[l] })
+		}
 		previous := make([][]label, len(s.topics))
 		for i, topic := range s.topics {
 			previous[i] = topic.labels
@@ -411,6 +427,7 @@ func (s *session) restart(ctx context.Context) error {
 	}
 	s.topics, s.retired = nil, nil
 	clear(s.live)
+	clear(s.refused)
 	s.deadline, s.authDeadline, s.syncAt = time.Time{}, time.Time{}, time.Time{}
 	s.current = -1
 	return nil
@@ -449,10 +466,30 @@ func (s *session) closed(sub string, isPage bool, data []jsontext.Value) bool {
 			}
 			return false
 		})
+		s.refuse(lost, time.Now())
 	default:
 		return false
 	}
 	return true
+}
+
+// refuse remembers chats without a subscription and plans to ask for them again. The pause doubles
+// as long as the relay closes the new subscriptions soon.
+func (s *session) refuse(lost []label, now time.Time) {
+	for _, l := range lost {
+		if !slices.ContainsFunc(s.topics, func(t subscription) bool { return slices.Contains(t.labels, l) }) {
+			s.refused[l] = true
+		}
+	}
+	if len(s.refused) == 0 || now.Before(s.askAt) {
+		return // several blocks can end at once
+	}
+	if s.patience == 0 || now.Sub(s.askAt) > s.patience {
+		s.patience = shortestPatience
+	} else {
+		s.patience = min(2*s.patience, longestPatience)
+	}
+	s.askAt = now.Add(s.patience + s.w.uniform(s.patience/4))
 }
 
 func (s *session) endOfPage(ctx context.Context, sub string) error {

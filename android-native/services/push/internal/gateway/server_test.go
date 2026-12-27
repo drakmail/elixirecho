@@ -5,10 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,44 +16,10 @@ import (
 	"echo/push/internal/testkit"
 )
 
-// pipes is a network inside a test, so that the time of a server can be simulated too.
-type pipes struct {
-	connections chan net.Conn
-	closed      chan struct{}
-	once        sync.Once
-}
-
-func newPipes() *pipes {
-	return &pipes{connections: make(chan net.Conn), closed: make(chan struct{})}
-}
-
-func (p *pipes) Accept() (net.Conn, error) {
-	select {
-	case c := <-p.connections:
-		return c, nil
-	case <-p.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (p *pipes) Close() error { p.once.Do(func() { close(p.closed) }); return nil }
-
-func (p *pipes) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
-
-func (p *pipes) dial(context.Context, string, string) (net.Conn, error) {
-	client, server := net.Pipe()
-	select {
-	case p.connections <- server:
-		return client, nil
-	case <-p.closed:
-		return nil, net.ErrClosed
-	}
-}
-
 type site struct {
 	t      *testing.T
 	server *Server
-	pipes  *pipes
+	pipes  *testkit.Pipes
 	client *http.Client
 }
 
@@ -65,9 +29,9 @@ func newSite(t *testing.T, g *Gateway, watchers map[string]string) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &site{t: t, server: server, pipes: newPipes()}
+	s := &site{t: t, server: server, pipes: testkit.NewPipes()}
 	s.client = &http.Client{
-		Transport:     &http.Transport{DialContext: s.pipes.dial},
+		Transport:     &http.Transport{DialContext: s.pipes.Dial},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	ended := make(chan error, 1)
@@ -253,7 +217,7 @@ func TestStrangersAreRejectedBeforeTheirBody(t *testing.T) {
 	simulated(t, 0, 10, func(x *world) {
 		v := newVisitor(x.t)
 		s := newSite(x.t, x.g, map[string]string{v.public.Token: "one"})
-		conn, err := s.pipes.dial(x.t.Context(), "", "")
+		conn, err := s.pipes.Dial(x.t.Context(), "", "")
 		if err != nil {
 			x.t.Fatal(err)
 		}
@@ -282,7 +246,7 @@ func TestIdleAndSlowStrangersCannotBlockAWatcher(t *testing.T) {
 			x.t.Fatal(got)
 		}
 		for range 3 * maxStrangers {
-			conn, err := s.pipes.dial(x.t.Context(), "", "")
+			conn, err := s.pipes.Dial(x.t.Context(), "", "")
 			if err != nil {
 				x.t.Fatal(err)
 			}
@@ -324,7 +288,7 @@ func TestOneWatcherCannotTakeAllConnections(t *testing.T) {
 		body := string(testkit.JSON(x.t, fields{"box": x.box}))
 		statuses := map[int]int{}
 		for range maxOwn + 10 {
-			conn, err := s.pipes.dial(x.t.Context(), "", "")
+			conn, err := s.pipes.Dial(x.t.Context(), "", "")
 			if err != nil {
 				x.t.Fatal(err)
 			}

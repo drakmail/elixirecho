@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"echo/push/internal/testkit"
@@ -564,4 +566,136 @@ func TestEventIDHasTheFormOfNostr(t *testing.T) {
 	if e.ID != hex.EncodeToString(sum[:]) {
 		t.Error("the tests make wrong events")
 	}
+}
+
+// refusing is a relay that closes the subscriptions for chats. It returns when each one was asked.
+func refusing(t *testing.T, w *Watcher, refuse func(asked int, frame testkit.Frame) (after time.Duration)) (
+	asked func() []time.Duration, stop func(),
+) {
+	var mu sync.Mutex
+	var times []time.Duration
+	begin := time.Now()
+	client := testkit.PipedRelay(t, func(p *peer) {
+		for {
+			frame, open := p.Receive()
+			if !open {
+				return
+			}
+			if frame.Kind != "REQ" {
+				continue
+			}
+			after := time.Duration(-1)
+			if frame.Sub != "control" {
+				mu.Lock()
+				times = append(times, time.Since(begin))
+				count := len(times)
+				mu.Unlock()
+				after = refuse(count, frame)
+			}
+			// A pipe has no buffer, so the relay must read on.
+			go p.Send("EOSE", frame.Sub)
+			if after >= 0 {
+				time.AfterFunc(after+time.Millisecond, func() {
+					p.Send("CLOSED", frame.Sub, "error: try again later")
+				})
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		w.followOnce(ctx, client, "ws://relay.test")
+	}()
+	return func() []time.Duration {
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(times)
+	}, func() { cancel(); <-ended }
+}
+
+func TestChatsAreAskedForAgainAfterClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := newWorld(t)
+		accepts(t, x.watch, x.request(1))
+		// The relay refuses twice, then it serves the chat.
+		asked, stop := refusing(t, x.watch, func(count int, frame testkit.Frame) time.Duration {
+			if !slices.Contains(frame.Labels(0), x.tag) {
+				t.Errorf("request %d is about %v", count, frame.Labels(0))
+			}
+			if count <= 2 {
+				return 0
+			}
+			return -1
+		})
+		defer stop()
+		time.Sleep(time.Hour)
+		times := asked()
+		if len(times) != 3 {
+			t.Fatalf("asked at %v", times)
+		}
+		for i, least := range []time.Duration{30 * time.Second, time.Minute} {
+			if pause := times[i+1] - times[i]; pause < least || pause > least*5/4+3*time.Second {
+				t.Errorf("pause %d is %v", i, pause)
+			}
+		}
+	})
+}
+
+func TestARefusingRelayIsNotHammered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := newWorld(t)
+		x.watch.blocks = 1
+		for range 3 { // several blocks that end together
+			accepts(t, x.watch, x.request(1, fields{"owner": owner(), "tag": random16()}))
+		}
+		asked, stop := refusing(t, x.watch, func(int, testkit.Frame) time.Duration { return 0 })
+		defer stop()
+		time.Sleep(24 * time.Hour)
+		times := asked()
+		if rounds := len(times) / 3; len(times)%3 != 0 || rounds < 24 || rounds > 60 {
+			t.Errorf("%d requests in a day", len(times))
+		}
+		if last := times[len(times)-1] - times[len(times)-4]; last < longestPatience {
+			t.Errorf("the last pause is %v", last)
+		}
+		// The set of chats changes all the time. Each new chat is asked for, but not each second.
+		before := len(times)
+		for range 600 {
+			accepts(t, x.watch, x.request(1, fields{"owner": owner(), "tag": random16()}))
+			time.Sleep(time.Second)
+		}
+		repeated := 0
+		if now := asked(); len(now) > before {
+			for i, at := range now[before:] {
+				if i > 0 && at-now[before+i-1] > time.Second {
+					repeated++
+				}
+			}
+		}
+		if repeated > 45 {
+			t.Errorf("asked %d times in ten minutes", repeated)
+		}
+	})
+}
+
+// Some relays end every subscription after a while. That is no reason for a long pause.
+func TestASubscriptionThatEndsRegularlyComesBackSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := newWorld(t)
+		accepts(t, x.watch, x.request(1))
+		asked, stop := refusing(t, x.watch, func(int, testkit.Frame) time.Duration { return 10 * time.Minute })
+		defer stop()
+		time.Sleep(6 * time.Hour)
+		times := asked()
+		for i := range len(times) - 1 {
+			if pause := times[i+1] - times[i]; pause > 11*time.Minute {
+				t.Errorf("pause %d is %v", i, pause)
+			}
+		}
+		if len(times) < 30 {
+			t.Errorf("asked %d times", len(times))
+		}
+	})
 }

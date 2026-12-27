@@ -287,7 +287,13 @@ func (p *Peer) Close() {
 // Relay starts a relay on this computer. The function talks to each client.
 func Relay(t testing.TB, talk func(*Peer)) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(relay(t, talk))
+	t.Cleanup(server.Close)
+	return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+func relay(t testing.TB, talk func(*Peer)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -295,9 +301,21 @@ func Relay(t testing.TB, talk func(*Peer)) string {
 		defer conn.CloseNow()
 		conn.SetReadLimit(1 << 20)
 		talk(&Peer{t, r.Context(), conn})
-	}))
-	t.Cleanup(server.Close)
-	return "ws" + strings.TrimPrefix(server.URL, "http")
+	})
+}
+
+// PipedRelay is a relay for simulated time. Only the returned client can reach it, at any address.
+func PipedRelay(t testing.TB, talk func(*Peer)) *http.Client {
+	t.Helper()
+	pipes := NewPipes()
+	server := &http.Server{Handler: relay(t, talk)}
+	go server.Serve(pipes)
+	transport := &http.Transport{DialContext: pipes.Dial}
+	t.Cleanup(func() {
+		server.Close()
+		transport.CloseIdleConnections()
+	})
+	return &http.Client{Transport: transport}
 }
 
 // Decrypt does what a phone does with the body of a Web Push message (RFC 8291 and RFC 8188).

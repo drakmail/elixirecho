@@ -1,6 +1,6 @@
 # Echo для Android
 
-**Состояние на 21 декабря 2026 года.** В `android/` собран Echo Test 0.2.0 на Kotlin и Jetpack Compose со встроенным Arti, без JavaScript, WebView и Qt. Переписка работает независимо от уведомлений. Публичные Watcher и Gateway не развёрнуты. Уведомления отключены по умолчанию. Для ручной проверки есть одноразовый стенд `android/services/lab.py`.
+**Состояние на 21 декабря 2026 года.** В `android/` собран Echo Test 0.2.0 на Kotlin и Jetpack Compose со встроенным Arti, без JavaScript, WebView и Qt. Переписка работает независимо от уведомлений. Публичные Watcher и Gateway не развёрнуты. Уведомления отключены по умолчанию. Для ручной проверки есть [одноразовый стенд](../android/services/README.md#одноразовый-стенд-на-ноутбуке).
 
 [Сборка и первый разговор](../android/README.md) · [Результаты и проверки на телефоне](../android/TESTING.md) · [Стенд уведомлений](../android/services/README.md)
 

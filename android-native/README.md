@@ -89,13 +89,13 @@ Gradle создаёт неподписанный `android/app/build/outputs/apk/
 
 1. **Сохраните ключ подписи.** Сделайте копию файла ключа (по умолчанию `~/echo-release.jks`) на отдельном носителе, пароль храните отдельно от неё. Без этого ключа нельзя выпустить обновление: Android не установит APK с другой подписью поверх старого.
 2. **Создайте два ключа списка серверов**, основной и запасной, [по инструкции](services/README.md#создать-ключи). Запасной — на другом компьютере или носителе и с другим паролем.
-3. **Заполните [push_remote.json](app/src/main/res/raw/push_remote.json):** два адреса на разных хостах и два открытых ключа, первым основной. Проверьте и закоммитьте файл:
+3. **Заполните [push_remote.json](app/src/main/res/raw/push_remote.json):** два адреса на разных хостах и два открытых ключа, первым основной. Рядом с программой серверов лежат ещё два файла с теми же ключами, [их тоже нужно заполнить](services/README.md#создать-ключи). Проверьте и закоммитьте:
 
    ```sh
    android/tools/check-push-remote < android/app/src/main/res/raw/push_remote.json
    ```
 
-4. **Подпишите и опубликуйте первый список** [по обоим адресам](services/README.md#подписать-и-опубликовать). Если серверов ещё нет, подпишите пустой список с `--empty`. Скачайте файл с каждого адреса **через Tor** и повторите `catalog.py verify`: приложение загружает список только так, а некоторые хосты вместо файла показывают Tor проверку браузера.
+4. **Подпишите и опубликуйте первые списки** [по их адресам](services/README.md#подписать-и-опубликовать). Если серверов ещё нет, подпишите пустые списки с `--empty`. Затем запустите Tor и выполните `echo-push list published`. Команда скачивает файлы **через Tor**, как приложение: некоторые хосты вместо файла показывают Tor проверку браузера.
 5. **Соберите релиз.** Для каждого следующего выпуска сначала увеличьте `versionCode` и `versionName` в [build.gradle.kts](app/build.gradle.kts).
 
    ```sh
@@ -115,7 +115,7 @@ Gradle создаёт неподписанный `android/app/build/outputs/apk/
 | Сеть | [Routes](app/src/main/java/org/echolinux/android/Routes.kt), [Relays](app/src/main/java/org/echolinux/android/Relays.kt), [Blobs](app/src/main/java/org/echolinux/android/Blobs.kt) |
 | Доставка и восстановление | [Delivery](app/src/main/java/org/echolinux/android/Delivery.kt), [Membership](app/src/main/java/org/echolinux/android/Membership.kt), [History](app/src/main/java/org/echolinux/android/History.kt) |
 | Локальные данные | [Vault](app/src/main/java/org/echolinux/android/Vault.kt), [Store](app/src/main/java/org/echolinux/android/Store.kt), Room, SQLCipher и [Android Keystore](https://developer.android.com/privacy-and-security/keystore) |
-| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [PushCatalog](app/src/main/java/org/echolinux/android/PushCatalog.kt), [адреса и ключи списка](app/src/main/res/raw/push_remote.json), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md) |
+| Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [PushCatalog](app/src/main/java/org/echolinux/android/PushCatalog.kt), [адреса и ключи списка](app/src/main/res/raw/push_remote.json), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md), [инструкция для операторов](../docs/push-operators.md) |
 | WebRTC | [CallController](app/src/main/java/org/echolinux/android/CallController.kt), [RtcEngine](app/src/main/java/org/echolinux/android/RtcEngine.kt) |
 
 Изменения состояния MLS, истории и исходящей очереди сохраняются одной транзакцией до отправки в сеть. Каждое сообщение хранится в отдельной строке. При изменении профиля Echo записывает только изменившиеся данные и проверяет версию предыдущей транзакции. В приложении нет JavaScript, WebView или Qt. Qt применяется только в эталонном клиенте на компьютере для [тестов совместимости](TESTING.md).

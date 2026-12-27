@@ -2,15 +2,18 @@
 # Local release checks, no network or device required.
 #
 # A release must know where to get the signed list of notification servers and which
-# two keys may sign it. A build without them needs --without-remote-catalog.
+# two keys may sign it. A build without them needs --without-remote-catalog. It must
+# also have the address of a TURN server for calls, or it needs --without-turn.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 release=false
 remote=()
+turn=()
 while [[ ${1:-} == --* ]]; do
     case "$1" in
         --release) release=true ;;
         --without-remote-catalog) remote=("$1") ;;
+        --without-turn) turn=("$1") ;;
         *) echo "Unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -39,10 +42,14 @@ if $release; then
         actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$signature")
         [[ "$expected" == "$actual" ]] || { echo "Unexpected release signing certificate" >&2; exit 1; }
     fi
-    # The build shortens file names, the resource table keeps the original ones.
-    file=$("$tools/aapt2" dump resources "$apk" \
-        | awk '$1 == "resource" { found = $3 == "raw/push_remote" } found && /\(file\)/ { print $3 }')
+    # Every value of a resource, one for each configuration.
+    resources=$("$tools/aapt2" dump resources "$apk")
+    resource() { awk -v name="$1" '$1 == "resource" { found = $3 == name; next } found' <<<"$resources"; }
     # Bash 3.2 on macOS treats an empty array as unset.
+    resource string/turn_endpoint | sed 's/^ *() "\(.*\)"$/\1/' \
+        | android/tools/check-turn-endpoint ${turn[@]+"${turn[@]}"}
+    # The build shortens file names, the resource table keeps the original ones.
+    file=$(resource raw/push_remote | awk '/\(file\)/ { print $3 }')
     python3 -c '
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as apk:

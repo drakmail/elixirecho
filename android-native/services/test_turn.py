@@ -1,10 +1,11 @@
-"""Offline tests of the TURN credential issuer and traffic guard."""
+"""Offline tests of the TURN credential issuer, traffic guard and release check."""
 
 import base64
 import hashlib
 import hmac
 import http.client
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +18,7 @@ import guard
 import issuer
 
 SECRET = b"s" * 64
+TOOL = Path(__file__).resolve().parents[1] / "tools/check-turn-endpoint"
 
 
 class IssuerTest(unittest.TestCase):
@@ -95,6 +97,43 @@ class GuardTest(unittest.TestCase):
             self.assertEqual((True, ["stop"]), (paused.exists(), calls))
             guard.apply(1, 100, paused, calls.append)
             self.assertEqual((False, ["stop", "start"]), (paused.exists(), calls))
+
+
+class ReleaseTest(unittest.TestCase):
+    def check(self, address, *options):
+        command = [sys.executable, str(TOOL), *options]
+        return subprocess.run(command, input=address, text=True, capture_output=True).returncode
+
+    def test_a_release_needs_a_public_https_address(self):
+        for good in ("https://turn.aiomi.cloud/v1/turn", "https://turn.aiomi.cloud:8443/v1/turn\n"):
+            self.assertEqual(self.check(good), 0, good)
+        for bad in (
+            "",
+            "\n",
+            " ",
+            "none",
+            "https://",
+            "https://turn.aiomi.cloud",
+            "http://turn.aiomi.cloud/v1/turn",
+            "https://turn.aiomi.cloud/v1/turn ",
+            "https://turn.aiomi.cloud/v1/turn\nhttps://turn.aiomi.cloud/v1/turn",
+            "https://turn.aiomi.cloud:0/v1/turn",
+            "https://turn.aiomi.cloud:65536/v1/turn",
+            "https://user@turn.aiomi.cloud/v1/turn",
+            "https://turn.aiomi.cloud/v1/turn?ttl=1",
+            "https://turn.aiomi.cloud/v1/turn#x",
+            "https://turn.aiomi.cloud/" + "a" * 512,
+            "https://turn/v1/turn",
+            "https://127.0.0.1/v1/turn",
+            "https://localhost/v1/turn",
+            "https://turn.example.org/v1/turn",
+            f"https://{'a' * 56}.onion/v1/turn",
+        ):
+            self.assertEqual(self.check(bad), 1, bad)
+
+    def test_a_release_without_turn_needs_an_option(self):
+        self.assertEqual(self.check("", "--without-turn"), 0)
+        self.assertEqual(self.check("https://turn.aiomi.cloud/v1/turn", "--without-turn"), 1)
 
 
 if __name__ == "__main__":

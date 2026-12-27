@@ -59,7 +59,7 @@ android/tools/check-apk
 
 Сценарии проверки и подписи APK берут Build Tools 35.0.0. Если их нет, используется самая новая стабильная версия не ниже 35, и сценарий её называет. Другой каталог задаёт `ANDROID_BUILD_TOOLS`.
 
-Сборка по умолчанию использует TURN-сервер `https://turn.aiomi.cloud/v1/turn`. Другой адрес задаёт `-PechoTurnEndpoint=https://…` или переменная `ECHO_TURN_ENDPOINT`, пустое значение отключает TURN.
+Сборка по умолчанию использует TURN-сервер `https://turn.aiomi.cloud/v1/turn`. Другой адрес задаёт `-PechoTurnEndpoint=https://…` или переменная `ECHO_TURN_ENDPOINT`. Пустое значение тоже означает сервер по умолчанию. Собрать APK без TURN можно только явно, со значением `none`.
 
 [Сценарий нативной сборки](tools/native) запускается из Gradle. Он проверяет SHA-256 загруженного OpenSSL 3.5.10, собирает Arti с `Cargo.lock` из [src/tor](../src/tor), MLS++, libsecp256k1 и JNI для обеих архитектур. Для зависимостей Gradle включена [проверка SHA-256](gradle/verification-metadata.xml). Требуется исходное дерево проекта с `third_party`. Если NDK установлен отдельно, задайте `ANDROID_NDK_ROOT`. Число параллельных заданий компилятора регулирует `CMAKE_BUILD_PARALLEL_LEVEL`. При первой сборке нужны сеть и место для двух комплектов нативных библиотек.
 
@@ -76,7 +76,12 @@ android/tools/sign-release /path/to/owner.jks alias /path/to/Echo.apk
 
 Gradle создаёт неподписанный `android/app/build/outputs/apk/release/app-release-unsigned.apk`. [Сценарий подписи](tools/sign-release) использует ключ владельца вне репозитория. Пароли запрашивает `apksigner`. В изолированной среде сборки можно передать их через `ECHO_STORE_PASS` и `ECHO_KEY_PASS`. Ожидаемый SHA-256 отпечаток релизного сертификата зафиксирован в [release-cert.sha256](release-cert.sha256) (при необходимости переопределяется через `ECHO_RELEASE_CERT_SHA256`). [Проверку APK](tools/check-apk) можно повторить командой `android/tools/check-apk --release /path/to/Echo.apk`.
 
-Релиз без [двух ключей и двух адресов списка серверов](services/README.md#создать-ключи) не подписывается. Чтобы намеренно выпустить сборку без списка, добавьте `--without-remote-catalog` первым параметром `sign-release` и `check-apk --release` или задайте `ECHO_REMOTE_CATALOG=none` для `just release`.
+Релиз без [двух ключей и двух адресов списка серверов](services/README.md#создать-ключи) не подписывается. Так же проверяется адрес TURN: без него многие звонки между мобильными сетями не соединятся. Намеренные исключения указываются явно, перед остальными параметрами:
+
+| Сборка | `just release` и `just verify` | `sign-release` и `check-apk --release` |
+| --- | --- | --- |
+| Без списка серверов | `ECHO_REMOTE_CATALOG=none` | `--without-remote-catalog` |
+| Без TURN | `ECHO_TURN_ENDPOINT=none` | `--without-turn` |
 
 ## Где что находится
 

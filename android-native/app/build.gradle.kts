@@ -16,16 +16,16 @@ android {
     defaultConfig {
         applicationId = "cloud.aiomi.echo"
         resValue("string", "app_name", "Echo")
-        // Echo's own server, see services/turn. An empty value builds an APK without TURN.
+        // Echo's own server, see services/turn. An empty setting means the default too, so that
+        // nobody builds an APK without TURN by accident. That takes the word "none".
         val turnEndpoint =
-            (findProperty("echoTurnEndpoint") as String?
-                    ?: System.getenv("ECHO_TURN_ENDPOINT")
-                    ?: "https://turn.aiomi.cloud/v1/turn")
-                .trim()
-        require(turnEndpoint.isEmpty() || turnEndpoint.startsWith("https://")) {
-            "echoTurnEndpoint must be an https:// URL"
+            listOf(findProperty("echoTurnEndpoint") as String?, System.getenv("ECHO_TURN_ENDPOINT"))
+                .firstOrNull { !it.isNullOrBlank() }
+                ?.trim() ?: "https://turn.aiomi.cloud/v1/turn"
+        require(turnEndpoint == "none" || turnEndpoint.startsWith("https://")) {
+            "echoTurnEndpoint must be an https:// URL or none"
         }
-        resValue("string", "turn_endpoint", turnEndpoint)
+        resValue("string", "turn_endpoint", if (turnEndpoint == "none") "" else turnEndpoint)
         minSdk = 26
         targetSdk = 36
         versionCode = 2

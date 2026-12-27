@@ -16,4 +16,5 @@ __pycache__/
 *.db*
 *.pcap
 services/local/
+services/push/echo-push
 .ruff_cache/

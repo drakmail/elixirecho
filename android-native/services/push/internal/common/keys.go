@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf16"
@@ -150,10 +151,6 @@ func (k *Keys) SigningKey() (*ecdsa.PrivateKey, error) {
 	return sign, nil
 }
 
-func toBase32(data []byte) string {
-	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(data)
-}
-
 // NewAccess makes the private and the public file of an access.
 func NewAccess() (private, public Access, err error) {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -162,11 +159,29 @@ func NewAccess() (private, public Access, err error) {
 	}
 	random := make([]byte, 32)
 	rand.Read(random)
-	private = Access{Token: Encode(random), Onion: toBase32(key.Bytes())}
+	private = Access{Token: Encode(random), Onion: Base32(key.Bytes())}
 	public = Access{
-		Token: Digest([]byte(private.Token)), Onion: toBase32(key.PublicKey().Bytes()),
+		Token: Digest([]byte(private.Token)), Onion: Base32(key.PublicKey().Bytes()),
 	}
 	return private, public, nil
+}
+
+var base32Key = regexp.MustCompile("^[A-Z2-7]{52}$")
+
+// IsBase32Key checks the spelling of a key in the files of Tor.
+func IsBase32Key(text string) bool { return base32Key.MatchString(text) }
+
+// OnionHost is the address of an onion service with this public Ed25519 key.
+func OnionHost(public []byte) string {
+	raw := append(append([]byte{}, public...), onionChecksum(public)...)
+	return strings.ToLower(Base32(append(raw, onionVersion))) + ".onion"
+}
+
+const onionVersion = 3
+
+func onionChecksum(public []byte) []byte {
+	sum := sha3.Sum256(append(append([]byte(".onion checksum"), public...), onionVersion))
+	return sum[:2]
 }
 
 // IsOnionHost checks a v3 address, its version and its checksum.
@@ -176,11 +191,8 @@ func IsOnionHost(host string) bool {
 		return false
 	}
 	raw, err := base32.StdEncoding.DecodeString(strings.ToUpper(name))
-	if err != nil || len(raw) != 35 || raw[34] != 3 {
-		return false
-	}
-	sum := sha3.Sum256(append(append([]byte(".onion checksum"), raw[:32]...), raw[34]))
-	return bytes.Equal(raw[32:34], sum[:2])
+	return err == nil && len(raw) == 35 && raw[34] == onionVersion &&
+		bytes.Equal(raw[32:34], onionChecksum(raw[:32]))
 }
 
 // WritePair creates a private file that only its owner can read and a public one next to it.
@@ -193,19 +205,40 @@ func WritePair(path string, private, public any) error {
 	if err != nil {
 		return err
 	}
-	if err := create(path, secret, 0o600); err != nil {
+	if err := Create(path, secret, 0o600); err != nil {
 		return err
 	}
-	return create(path+".public", open, 0o666)
+	return Create(path+".public", open, 0o666)
 }
 
-func create(path string, data []byte, mode os.FileMode) error {
+// Create writes a new file and never replaces an old one.
+func Create(path string, data []byte, mode os.FileMode) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
 	_, err = file.Write(data)
 	return errors.Join(err, file.Sync(), file.Close())
+}
+
+// Replace changes a file as a whole. After a crash there is either the old or the new one.
+func Replace(path string, data []byte, mode os.FileMode) error {
+	next := path + ".new"
+	if err := os.Remove(next); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := Create(next, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(next, path); err != nil {
+		return err
+	}
+	folder, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Sync()
 }
 
 // ReadFile reads one of the files above. The error names the file but never shows its text.

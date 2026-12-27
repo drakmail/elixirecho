@@ -58,12 +58,12 @@ func ParseCatalog(data []byte) (*Catalog, error) {
 // Check looks at the names, the keys and whether the app can make a pair.
 func (c *Catalog) Check() error {
 	for _, node := range c.Watchers {
-		if err := node.check(false); err != nil {
+		if err := node.Check(false); err != nil {
 			return err
 		}
 	}
 	for _, node := range c.Gateways {
-		if err := node.check(true); err != nil {
+		if err := node.Check(true); err != nil {
 			return err
 		}
 	}
@@ -90,7 +90,8 @@ func (c *Catalog) Check() error {
 	return fmt.Errorf("Rejected catalog: the Watcher and the Gateway need different operators")
 }
 
-func (p Public) check(gateway bool) error {
+// Check looks at the name and the keys of one server.
+func (p Public) Check(gateway bool) error {
 	if err := CheckOperator(p.Operator); err != nil {
 		return err
 	}

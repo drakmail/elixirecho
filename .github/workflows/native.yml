@@ -139,7 +139,8 @@ jobs:
           unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
           mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
           rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+          # yes always ends with a broken pipe, which must not fail the step.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platform-tools" "platforms;android-37.2" "build-tools;35.0.0" "ndk;29.0.14206865"
 
       - name: Build host JNI and reference peer

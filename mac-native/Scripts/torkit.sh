@@ -1,5 +1,5 @@
 #!/bin/bash
-# Refresh the checked-in, static macOS library and its matching Swift bindings.
+# Build the static macOS library, which is not in Git, and refresh the checked-in Swift bindings.
 set -euo pipefail
 cd "$(dirname "$0")/../TorKit"
 export MACOSX_DEPLOYMENT_TARGET=15.0

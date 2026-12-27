@@ -2,6 +2,7 @@
 # Explicit opt-in. Connects to the Tor network and exchanges synthetic messages and a small encrypted file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+./Scripts/require-torkit.sh
 mkdir -p .build/tor-crypto
 (cd .build/tor-crypto && xcrun clang -I../../Vendor/common -O2 -c ../../Echo/Crypto/*.c)
 tor=Vendor/TorKit.xcframework/macos-arm64_x86_64

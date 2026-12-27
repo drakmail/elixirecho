@@ -9,3 +9,4 @@ Echo.local.xcconfig
 
 TorKit/target/
 TorKit/bindgen/target/
+Vendor/TorKit.xcframework/macos-arm64_x86_64/libtorkit.a

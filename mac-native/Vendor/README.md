@@ -15,9 +15,9 @@
 
 ## TorKit
 
-В `TorKit.xcframework` находится статическая библиотека macOS для arm64 и x86_64. Обычная сборка использует эту библиотеку и сгенерированный `Echo/TorKit.swift`. Держите их в одной ревизии. Исходники обёртки, версии пакетов и генератор UniFFI находятся в [TorKit](../TorKit).
+В `TorKit.xcframework` находится статическая библиотека macOS для arm64 и x86_64. Файла `libtorkit.a` нет в Git из-за размера, его создаёт `Scripts/torkit.sh`. Обычная сборка использует эту библиотеку и сгенерированный `Echo/TorKit.swift`. Держите их в одной ревизии. Исходники обёртки, версии пакетов и генератор UniFFI находятся в [TorKit](../TorKit).
 
-Для обновления нужны Xcode, Python 3 и rustup с версией из `TorKit/rust-toolchain`. При первой сборке Cargo загружает зависимости. Запустите из корня репозитория.
+Для сборки и обновления библиотеки нужны Xcode, Python 3 и rustup с версией из `TorKit/rust-toolchain`. При первой сборке Cargo загружает зависимости. Запустите из каталога `mac-native`.
 
 ```sh
 (cd TorKit && rustup target add aarch64-apple-darwin x86_64-apple-darwin)

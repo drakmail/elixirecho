@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+./Scripts/require-torkit.sh
 ./Scripts/reference.sh
 mkdir -p .build/crypto
 xcrun swiftc Echo/EmojiCompletion.swift Tests/EmojiTests.swift -o .build/test-emoji

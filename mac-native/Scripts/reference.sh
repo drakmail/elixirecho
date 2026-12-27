@@ -3,13 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=.reference/elixirecho
+# The web client of this commit is in the history of this repository.
 revision=e965356e5c2f656282eb22d55aa68d94eb7971db
-if ! test -d "$repo"; then
-    git init -q "$repo"
-    git -C "$repo" fetch --depth 1 https://github.com/leag1234/elixirecho.git "$revision"
-    git -C "$repo" checkout -q --detach FETCH_HEAD
-fi
-if ! test "$(git -C "$repo" rev-parse HEAD)" = "$revision" || ! git -C "$repo" diff --quiet HEAD -- web/app bots/deno.json tools/test-relay.js; then
-    echo "Expected a clean Echo checkout at $revision in $repo" >&2
+if ! git cat-file -e "$revision^{commit}" 2>/dev/null; then
+    echo "Commit $revision is missing. If this is a shallow clone, run git fetch --unshallow" >&2
     exit 1
 fi
+rm -rf "$repo"
+mkdir -p "$repo"
+git -C "$(git rev-parse --show-toplevel)" archive "$revision" web/app bots/deno.json tools/test-relay.js |
+    tar -xf - -C "$repo"

@@ -117,6 +117,12 @@ private slots:
         QVERIFY(verifySignature(suite, a.signingKey, "hello", a.sign("hello")));
         QVERIFY(!verifySignature(suite, b.signingKey, "hello", a.sign("hello")));
 
+        // Keys from another device can be cut anywhere.
+        for (qsizetype n = 0; n < a.privateKeys.size(); ++n)
+            QVERIFY_THROWS_EXCEPTION(std::exception,
+                                     Identity::fromDevice(a.package.mid(4), a.privateKeys.first(n)));
+        QCOMPARE(Identity::fromDevice(a.package.mid(4), a.privateKeys).signingKey, a.signingKey);
+
         auto alice = MlsGroup::create(a);
         const auto add = alice.commit({b.package});
         auto bob = MlsGroup::join(b, add.welcome);

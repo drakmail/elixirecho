@@ -333,6 +333,7 @@ func TestWatchersChangeWhileTheServerRuns(t *testing.T) {
 			if err := s.server.Set(watchers); err != nil {
 				x.t.Fatal(err)
 			}
+			synctest.Wait() // The client has to notice that some of its connections are closed.
 		}
 		// The first one uses up its limit, and a change does not give it a new one.
 		for range 500 {

@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** Validation and formatting shared with EchoLinux (src/domain/content.cpp). */
+/** Validation and formatting shared with EchoLinux (linux-native/src/domain/content.cpp). */
 internal object Content {
     private val ibanPattern = Regex("^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$")
     private val ibanSeparators = Regex("[\\s.-]")

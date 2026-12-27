@@ -14,7 +14,7 @@ internal data class EmojiMatch(
     val items: List<EmojiItem>,
 )
 
-/** Colon-triggered emoji autocomplete matching src/presentation/emoji.cpp. */
+/** Colon-triggered emoji autocomplete matching linux-native/src/presentation/emoji.cpp. */
 internal class EmojiIndex(private val entries: List<Entry>) {
     internal data class Entry(
         val symbol: String,

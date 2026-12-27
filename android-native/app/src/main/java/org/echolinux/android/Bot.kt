@@ -5,7 +5,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** Bot credential parsing and operator directory verification (src/domain/bot.cpp). */
+/** Bot credential parsing and operator directory verification (linux-native/src/domain/bot.cpp). */
 internal object Bot {
     const val DIRECTORY_LIMIT = 100_000
     private val domainPattern =

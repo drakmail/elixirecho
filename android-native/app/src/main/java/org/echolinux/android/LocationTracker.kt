@@ -26,7 +26,10 @@ internal data class LiveLocationState(
         get() = lat != null && lon != null && !sharing
 }
 
-/** Foreground-only device location acquisition and live sharing (src/application/location.cpp). */
+/**
+ * Foreground-only device location acquisition and live sharing
+ * (linux-native/src/application/location.cpp).
+ */
 internal class LocationTracker(
     private val context: Context,
     private val onUpdate: (chatId: String, uid: String, lat: Double, lon: Double, acc: Double?) -> Unit,

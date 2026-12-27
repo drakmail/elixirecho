@@ -1,7 +1,8 @@
 package org.echolinux.android
 
 /**
- * Group posts feed protocol and moderation logic (src/domain/posts.cpp, src/application/posts.cpp).
+ * Group posts feed protocol and moderation logic (linux-native/src/domain/posts.cpp,
+ * linux-native/src/application/posts.cpp).
  * Posts stay in each group's "posts" list rather than chat message history so chat pagination
  * (WINDOW = 64) and unread counts remain isolated from the 30-day feed.
  */

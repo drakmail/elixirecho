@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"echo/push/internal/common"
+	"echo/push/internal/lists"
 )
 
 var defaultRelays = []string{
@@ -26,7 +28,16 @@ var defaultRelays = []string{
 	"wss://nostr.girino.org",
 }
 
-const help = `Usage:
+const help = `A server in one folder that follows the public list of servers:
+  echo-push create FOLDER watcher|gateway|both OPERATOR
+  echo-push join FOLDER [--contact TEXT] [--host NAME] [--replaces OLD_FOLDER]
+  echo-push run FOLDER [--contact mailto:...] [--port 8761] [--jitter 2] [--host NAME]
+                [--relay wss://... ...] [--socks socks5://127.0.0.1:9050]
+                [--gateway PUBLIC ACCESS URL ...] [--watcher ACCESS.public ...]
+  echo-push status FOLDER
+  echo-push leave FOLDER
+
+Servers with files of their operators only:
   echo-push init watcher|gateway OPERATOR KEYS
   echo-push access ACCESS
   echo-push tor-watcher ACCESS ADDRESS.onion
@@ -64,7 +75,7 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "echo-push:", err)
 		if isUsage(err) {
-			fmt.Fprint(os.Stderr, help)
+			fmt.Fprint(os.Stderr, help+ownerHelp)
 			os.Exit(2)
 		}
 		os.Exit(1)
@@ -160,8 +171,52 @@ func run(ctx context.Context, out io.Writer, args []string) error {
 			return err
 		}
 		return lab(ctx, out, a.one("contact"), defaultRelays)
+	case "create":
+		a, err := parse(args, []string{"FOLDER", "watcher|gateway|both", "OPERATOR"}, nil)
+		if err != nil {
+			return err
+		}
+		return createFolder(a.plain[0], a.plain[1], a.plain[2])
+	case "join":
+		a, err := parse(args, []string{"FOLDER"}, map[string]option{
+			"contact": {values: 1}, "host": {values: 1}, "replaces": {values: 1},
+		})
+		if err != nil {
+			return err
+		}
+		return printRequests(out, a.plain[0], lists.Join, a)
+	case "leave":
+		a, err := parse(args, []string{"FOLDER"}, nil)
+		if err != nil {
+			return err
+		}
+		return printRequests(out, a.plain[0], lists.Leave, a)
+	case "run":
+		a, err := parse(args, []string{"FOLDER"}, runOptions)
+		if err != nil {
+			return err
+		}
+		s, err := readServer(a.plain[0], a, out)
+		if err != nil {
+			return err
+		}
+		return s.run(ctx)
+	case "status":
+		a, err := parse(args, []string{"FOLDER"}, nil)
+		if err != nil {
+			return err
+		}
+		return printStatus(out, a.plain[0], time.Now())
+	case "check":
+		a, err := parse(args, []string{"FOLDER"}, checkOptions)
+		if err != nil {
+			return err
+		}
+		return runCheck(ctx, out, a)
+	case "list":
+		return runList(ctx, out, args)
 	case "help", "-h", "--help":
-		fmt.Fprint(out, help)
+		fmt.Fprint(out, help+ownerHelp)
 		return nil
 	}
 	return usage("unknown command %q", mode)

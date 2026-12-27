@@ -247,13 +247,17 @@ func authEvent(url, challenge string, now int64) (id string, proof any, err erro
 	if n := utf8.RuneCountInString(challenge); n < 1 || n > 1024 {
 		return "", nil, common.ErrRejected
 	}
+	return signed(kindAuth, now, [][]string{{"relay", url}, {"challenge", challenge}}, "")
+}
+
+// signed makes an event with a new key.
+func signed(kind int, now int64, tags [][]string, content string) (id string, made any, err error) {
 	key, err := btcec.NewPrivateKey()
 	if err != nil {
 		return "", nil, err
 	}
 	public := hex.EncodeToString(schnorr.SerializePubKey(key.PubKey()))
-	tags := [][]string{{"relay", url}, {"challenge", challenge}}
-	raw, err := json.Marshal([]any{0, public, now, kindAuth, tags, ""})
+	raw, err := json.Marshal([]any{0, public, now, kind, tags, content})
 	if err != nil {
 		return "", nil, common.ErrRejected
 	}
@@ -271,7 +275,7 @@ func authEvent(url, challenge string, now int64) (id string, proof any, err erro
 		Tags      [][]string `json:"tags"`
 		Content   string     `json:"content"`
 		Sig       string     `json:"sig"`
-	}{id, public, kindAuth, now, tags, "", hex.EncodeToString(signature.Serialize())}, nil
+	}{id, public, kind, now, tags, content, hex.EncodeToString(signature.Serialize())}, nil
 }
 
 // marked recognizes a mark. Members choose the one-time key of an event so that this hash starts

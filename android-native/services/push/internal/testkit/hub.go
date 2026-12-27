@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"encoding/json/v2"
 	"slices"
 	"sync"
 	"testing"
@@ -38,6 +39,16 @@ func (h *Hub) talk(p *Peer) {
 		frame, open := p.Receive()
 		if !open {
 			return
+		}
+		if frame.Kind == "EVENT" {
+			var e Event
+			if err := json.Unmarshal(JSON(p.t, frame.Rest[0]), &e); err != nil {
+				p.t.Error(err)
+				return
+			}
+			h.Publish(e)
+			p.Send("OK", e.ID, true, "")
+			continue
 		}
 		h.mu.Lock()
 		if h.subs[p] == nil {

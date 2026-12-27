@@ -435,6 +435,8 @@ func TestRolesDoNotKnowEachOther(t *testing.T) {
 		"internal/common":  nil,
 		"internal/limits":  nil,
 		"internal/tor":     {"internal/common"},
+		"internal/lists":   {"internal/common"},
+		"internal/owner":   {"internal/common", "internal/lists"},
 	}
 	for name, others := range allowed {
 		found, err := build.ImportDir(name, 0)

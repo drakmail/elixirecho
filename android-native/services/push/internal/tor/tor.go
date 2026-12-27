@@ -117,7 +117,8 @@ func Open(folder string, settings Settings) (*Tor, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Tor{folder: folder, service: settings.Service != nil}
+	// A start before this one may have ended between a change and the signal for Tor.
+	t := &Tor{folder: folder, service: settings.Service != nil, stale: true}
 	lines := []string{
 		"# Written by echo-push, which also replaces it.",
 		"DataDirectory " + quoted(t.path("data")),
@@ -146,10 +147,8 @@ func Open(folder string, settings Settings) (*Tor, error) {
 			fmt.Sprintf("HiddenServicePort 80 127.0.0.1:%d", settings.Port),
 		)
 	}
-	if t.stale, err = t.write([]byte(strings.Join(lines, "\n")+"\n"), "torrc"); err != nil {
-		return nil, err
-	}
-	return t, nil
+	_, err = t.write([]byte(strings.Join(lines, "\n")+"\n"), "torrc")
+	return t, err
 }
 
 func quoted(path string) string {

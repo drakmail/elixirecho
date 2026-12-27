@@ -104,6 +104,30 @@ func ParseX25519(text string) (*ecdh.PublicKey, error) {
 	return public, nil
 }
 
+// ParseOnionKey and ParseOnionClient read the two keys of an Access.
+func ParseOnionKey(text string) (*ecdh.PrivateKey, error) {
+	raw, err := fromBase32(text)
+	if err != nil {
+		return nil, err
+	}
+	return ecdh.X25519().NewPrivateKey(raw)
+}
+
+func ParseOnionClient(text string) (*ecdh.PublicKey, error) {
+	raw, err := fromBase32(text)
+	if err != nil {
+		return nil, err
+	}
+	return ecdh.X25519().NewPublicKey(raw)
+}
+
+func fromBase32(text string) ([]byte, error) {
+	if !IsBase32Key(text) {
+		return nil, ErrRejected
+	}
+	return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(text)
+}
+
 // Base32 is the spelling of keys in the files of Tor.
 func Base32(data []byte) string {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(data)

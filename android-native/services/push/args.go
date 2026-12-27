@@ -89,6 +89,9 @@ func (a *arguments) one(name string) string {
 	return ""
 }
 
+// has is for options without a value.
+func (a *arguments) has(name string) bool { return len(a.options[name]) > 0 }
+
 func (a *arguments) all(name string) []string {
 	var result []string
 	for _, values := range a.options[name] {

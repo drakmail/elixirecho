@@ -298,7 +298,8 @@ func TestAPasswordComesOnlyFromATerminal(t *testing.T) {
 	}
 	// After Ctrl+C the terminal shows what is typed again.
 	text, err := d.typed([]string{"\x03"}, "sh", "-c", `trap : INT; "$0" list key "$1"; stty -a`, os.Args[0], path)
-	if err != nil || !strings.Contains(text, "interrupted") || strings.Contains(text, "-echo ") || !strings.Contains(text, " echo ") {
+	words := strings.Fields(text) // stty may put every word on its own line
+	if err != nil || !strings.Contains(text, "interrupted") || slices.Contains(words, "-echo") || !slices.Contains(words, "echo") {
 		t.Errorf("%v\n%s", err, text)
 	}
 	if _, err := call(t, "list", "key", d.path("name")); err == nil || !strings.Contains(err.Error(), owner.Suffix) {

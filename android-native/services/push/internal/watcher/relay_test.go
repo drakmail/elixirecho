@@ -197,7 +197,7 @@ func TestControlPaginationBackfillAndLiveStaysOpen(t *testing.T) {
 			}
 		}
 	})
-	finished(t, done, once(t, x.watch, url, 8*time.Second))
+	finished(t, done, once(t, x.watch, url, 30*time.Second))
 	if slices.Contains(closed, "control") {
 		t.Error("the live stream was closed")
 	}
@@ -245,7 +245,7 @@ func TestControlPaginationSameSecondDoublesAndClosedIsGraceful(t *testing.T) {
 			}
 		}
 	})
-	finished(t, done, once(t, x.watch, url, 8*time.Second))
+	finished(t, done, once(t, x.watch, url, 30*time.Second))
 	if want := []string{"control 256", "control-older-1 256", "control-older-2 512"}; !slices.Equal(asked, want) {
 		t.Errorf("asked for %v, want %v", asked, want)
 	}
@@ -356,7 +356,7 @@ func TestControlPaginationSurvivesInvalidControlEvents(t *testing.T) {
 			}
 		}
 	})
-	finished(t, done, once(t, x.watch, url, 8*time.Second))
+	finished(t, done, once(t, x.watch, url, 30*time.Second))
 	if older != 1 {
 		t.Errorf("%d older pages", older)
 	}

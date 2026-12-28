@@ -120,6 +120,7 @@
     <string name="reconnect">Neu verbinden</string>
     <string name="linked_devices">Verknüpfte Geräte</string>
     <string name="linked_devices_detail">QR-Code und Verlaufsübertragung</string>
+    <string name="licenses">Lizenzen</string>
     <string name="settings_about_note">Echo für Android\nNachrichten werden verschlüsselt auf diesem Gerät gespeichert. Beim Deinstallieren der App geht der lokale Verlauf verloren.</string>
     <string name="tor_chat">Tor-Chat</string>
     <string name="regular_chat">Normaler Chat</string>

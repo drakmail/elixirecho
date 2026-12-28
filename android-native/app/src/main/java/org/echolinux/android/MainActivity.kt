@@ -149,6 +149,7 @@ private fun Session(vm: EchoModel, s: Screen, incoming: String, consumed: () -> 
                 "invite" -> "chat/$id"
                 "devices",
                 "push" -> "settings"
+                "licenses" -> if (id.isEmpty()) "settings" else "licenses"
                 "link" -> "devices"
                 else -> "list"
             }
@@ -225,6 +226,7 @@ private fun Session(vm: EchoModel, s: Screen, incoming: String, consumed: () -> 
                             }
                         }
                     page == "push" -> PushSettings(s, vm, ::back)
+                    page.startsWith("licenses") -> Licenses(id, ::go, ::back)
                     c != null && page.startsWith("invite/") -> InvitationScreen(c, ::back)
                     c != null && page.startsWith("info/") ->
                         Info(vm, s, c, ::back, openJoin = { go("join") }) {

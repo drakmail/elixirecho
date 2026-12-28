@@ -120,6 +120,7 @@
     <string name="reconnect">Переподключить</string>
     <string name="linked_devices">Связанные устройства</string>
     <string name="linked_devices_detail">QR-код и перенос истории</string>
+    <string name="licenses">Лицензии</string>
     <string name="settings_about_note">Echo для Android\nСообщения хранятся на устройстве в зашифрованном виде. При удалении приложения локальная история будет потеряна.</string>
     <string name="tor_chat">Чат через Tor</string>
     <string name="regular_chat">Обычный чат</string>

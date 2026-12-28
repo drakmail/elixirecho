@@ -120,6 +120,7 @@
     <string name="reconnect">Reconnecter</string>
     <string name="linked_devices">Appareils liés</string>
     <string name="linked_devices_detail">QR code et transfert d\'historique</string>
+    <string name="licenses">Licences</string>
     <string name="settings_about_note">Echo pour Android\nLes messages sont stockés chiffrés sur cet appareil. Désinstaller l\'application supprime l\'historique local.</string>
     <string name="tor_chat">Discussion via Tor</string>
     <string name="regular_chat">Discussion ordinaire</string>

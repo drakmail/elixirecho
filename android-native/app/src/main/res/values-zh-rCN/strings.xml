@@ -120,6 +120,7 @@
     <string name="reconnect">重新连接</string>
     <string name="linked_devices">已关联设备</string>
     <string name="linked_devices_detail">二维码与历史记录迁移</string>
+    <string name="licenses">许可证</string>
     <string name="settings_about_note">Echo Android 版\n消息以加密方式存储在此设备上。卸载应用将删除本地历史记录。</string>
     <string name="tor_chat">Tor 聊天</string>
     <string name="regular_chat">普通聊天</string>

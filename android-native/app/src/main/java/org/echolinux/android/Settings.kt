@@ -2,6 +2,8 @@ package org.echolinux.android
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -10,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,8 +55,36 @@ internal fun Settings(
             nav("devices")
         }
         extra()
+        Option(Icons.Default.Description, stringResource(R.string.licenses)) { nav("licenses") }
         Note(stringResource(R.string.settings_about_note))
     }
+}
+
+/** Shows the file [name] from licenses/ here or in shared-native/, or the list of these files. */
+@Composable
+internal fun Licenses(name: String, nav: (String) -> Unit, back: () -> Unit) {
+    val assets = LocalContext.current.assets
+    if (name.isEmpty())
+        Form(stringResource(R.string.licenses), back) {
+            // Android and the libraries put files without this extension beside them.
+            val files = remember { assets.list("").orEmpty().filter { it.endsWith(".txt") } }
+            files.sortedBy { it.lowercase() }.forEach { file ->
+                val title = file.removeSuffix(".txt")
+                Option(Icons.Default.Description, title) { nav("licenses/$title") }
+            }
+        }
+    else
+        Column(Modifier.fillMaxSize()) {
+            Header(name, back)
+            val lines =
+                remember(name) {
+                    assets.open("$name.txt").bufferedReader().use { it.readLines() }
+                }
+            // The longest text has thousands of lines.
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(22.dp, 12.dp)) {
+                items(lines) { Text(it, fontSize = 13.sp, lineHeight = 18.sp) }
+            }
+        }
 }
 
 @Composable

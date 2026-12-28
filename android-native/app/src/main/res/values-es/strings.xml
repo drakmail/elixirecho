@@ -120,6 +120,7 @@
     <string name="reconnect">Reconectar</string>
     <string name="linked_devices">Dispositivos vinculados</string>
     <string name="linked_devices_detail">Código QR y transferencia de historial</string>
+    <string name="licenses">Licencias</string>
     <string name="settings_about_note">Echo para Android\nLos mensajes se guardan cifrados en este dispositivo. Si desinstalas la app, se perderá el historial local.</string>
     <string name="tor_chat">Chat por Tor</string>
     <string name="regular_chat">Chat normal</string>

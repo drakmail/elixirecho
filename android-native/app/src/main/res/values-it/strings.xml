@@ -120,6 +120,7 @@
     <string name="reconnect">Riconnetti</string>
     <string name="linked_devices">Dispositivi collegati</string>
     <string name="linked_devices_detail">Codice QR e trasferimento cronologia</string>
+    <string name="licenses">Licenze</string>
     <string name="settings_about_note">Echo per Android\nI messaggi sono salvati crittografati su questo dispositivo. Disinstallando l\'app si perde la cronologia locale.</string>
     <string name="tor_chat">Chat via Tor</string>
     <string name="regular_chat">Chat normale</string>

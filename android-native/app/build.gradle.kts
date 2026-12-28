@@ -81,9 +81,14 @@ android {
     // The list of emoji for all clients.
     val sharedAssets = rootProject.file("../shared-native/assets")
     sourceSets["main"].res.directories.add(sharedAssets.path)
+    // The licences of everything in the APK, the app shows them in its settings.
+    val licenses =
+        listOf("licenses", "../shared-native/licenses").map { rootProject.file(it).path }
+    sourceSets["main"].assets.directories.addAll(licenses)
     testOptions.unitTests.all {
         it.inputs.dir("src/main/res")
         it.inputs.dir(sharedAssets)
+        it.inputs.files("build.gradle.kts", licenses.map(::fileTree))
         // WebTest runs the web client.
         it.inputs.files("../../bots/deno.json", "../../shared-native/relays.txt")
         it.inputs.files(fileTree("../../shared-native/web"), fileTree("../../web/app/src"))

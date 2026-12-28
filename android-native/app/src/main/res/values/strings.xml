@@ -122,6 +122,7 @@
     <string name="reconnect">Reconnect</string>
     <string name="linked_devices">Linked devices</string>
     <string name="linked_devices_detail">QR code and history transfer</string>
+    <string name="licenses">Licenses</string>
     <string name="settings_about_note">Echo for Android\nMessages are stored encrypted on this device. Uninstalling the app deletes local history.</string>
     <string name="tor_chat">Tor chat</string>
     <string name="regular_chat">Regular chat</string>

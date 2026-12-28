@@ -1,6 +1,0 @@
-# rustup looks for this file in the current folder and above it, so the scripts call Cargo from here.
-# Rust from the packages of a distribution ignores it and only needs rust-version from Cargo.toml.
-[toolchain]
-channel = "1.99.0"
-profile = "minimal"
-targets = ["aarch64-linux-android", "x86_64-linux-android"]

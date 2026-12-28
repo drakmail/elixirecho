@@ -3,6 +3,7 @@
 # are downloaded. All generated files stay out of the source tree.
 set -euo pipefail
 root="$(cd "$(dirname "$0")"/../.. && pwd)"
+cd "$root"
 base="${ECHO_NATIVE_DIR:-$root/android-native/build/android}"
 if [[ -z ${ANDROID_HOME:-} && -f "$root/android-native/local.properties" ]]; then
     ANDROID_HOME="$(sed -n 's/^sdk\.dir=//p' "$root/android-native/local.properties" | head -n 1)"
@@ -61,11 +62,8 @@ for abi in "${@:-x86_64}"; do
     upper="$(printf '%s' "$triple" | tr '[:lower:]' '[:upper:]')"
     export "CARGO_TARGET_${upper}_LINKER=${target}26-clang"
     export CARGO_TARGET_DIR="$base/cargo"
-    # rustup takes the version from rust-toolchain.toml only when Cargo starts in its folder.
-    (
-        cd "$root/linux-native/src/tor"
-        cargo build --locked --features arti-client/static-sqlite -j "$jobs" --release --target "$target"
-    )
+    if command -v rustup >/dev/null; then rustup target add "$target"; fi
+    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path linux-native/src/tor/Cargo.toml --release --target "$target"
     cmake -S "$root/android-native/native" -B "$dir/native" \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-26 -DANDROID_ABI="$abi" \

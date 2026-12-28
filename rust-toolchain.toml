@@ -1,0 +1,5 @@
+# The Rust version of all clients. rustup finds this file from every folder of the repository.
+# The scripts for Android and macOS add the targets that they build.
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"

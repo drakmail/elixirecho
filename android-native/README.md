@@ -46,13 +46,13 @@
 
 ## Сборка APK
 
-Проверено на Linux x86-64 с JDK 17, NDK r29 и Rust 1.98.1. Версию Rust для сборки задаёт [rust-toolchain.toml](../linux-native/src/tor/rust-toolchain.toml). Версия Gradle указана в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties), версии Android SDK и плагина — в [build.gradle.kts](app/build.gradle.kts). Нужны Android SDK Command-line Tools, rustup, CMake 3.22+, компилятор C++20, make, Perl, curl, tar и sha256sum. Укажите `JAVA_HOME` и `ANDROID_HOME`, добавьте `sdkmanager`, `adb` и Cargo в `PATH`. Команды выполняются из корня репозитория.
+Проверено на Linux x86-64 с JDK 17 и NDK r29. Версию Rust для всех клиентов задаёт [rust-toolchain.toml](../rust-toolchain.toml). Версия Gradle указана в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties), версии Android SDK и плагина — в [build.gradle.kts](app/build.gradle.kts). Нужны Android SDK Command-line Tools, rustup, CMake 3.22+, компилятор C++20, make, Perl, curl, tar и sha256sum. Укажите `JAVA_HOME` и `ANDROID_HOME`, добавьте `sdkmanager`, `adb` и Cargo в `PATH`. Команды выполняются из корня репозитория.
 
 Перед запуском Gradle [проверьте контрольные суммы](SECURITY.md#проверка-зависимостей-сборки).
 
 ```sh
 sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;35.0.0" "ndk;29.0.14206865"
-(cd linux-native/src/tor && rustup toolchain install --no-self-update)
+rustup toolchain install --no-self-update
 ./android-native/gradlew -p android-native :app:assembleStaging
 android-native/tools/check-apk
 ```

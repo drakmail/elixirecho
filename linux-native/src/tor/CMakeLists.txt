@@ -9,7 +9,7 @@ set(cargo_options --locked --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR
 file(GLOB_RECURSE rust_sources CONFIGURE_DEPENDS src/*.rs)
 add_custom_command(OUTPUT "${archive}"
     COMMAND ${cargo_command} build ${cargo_options}
-    DEPENDS Cargo.toml Cargo.lock ${rust_sources}
+    DEPENDS Cargo.toml Cargo.lock ../../../rust-toolchain.toml ${rust_sources}
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "Building the in-process Arti client"
     VERBATIM)

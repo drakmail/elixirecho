@@ -8,6 +8,7 @@ on:
     paths:
       - "android-native/**"
       - "linux-native/**"
+      - "rust-toolchain.toml"
       - "shared-native/**"
       - ".github/workflows/native.yml"
   push:
@@ -15,6 +16,7 @@ on:
     paths:
       - "android-native/**"
       - "linux-native/**"
+      - "rust-toolchain.toml"
       - "shared-native/**"
       - ".github/workflows/native.yml"
 
@@ -34,7 +36,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git base-devel cmake dbus \
             qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland qt6-websockets \
-            openssl libdatachannel zxing-cpp opus libvpx rust sqlite xz zstd noto-fonts noto-fonts-emoji
+            openssl libdatachannel zxing-cpp opus libvpx rustup sqlite xz zstd noto-fonts noto-fonts-emoji
 
       - uses: actions/checkout@v4
 
@@ -44,6 +46,9 @@ jobs:
           chown -R tester .
           sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
           locale-gen
+
+      - name: Set up Rust
+        run: su tester -c 'rustup toolchain install --no-self-update'
 
       - name: Build and test
         run: su tester -c 'LANG=en_US.UTF-8 QT_QUICK_BACKEND=software CMAKE_BUILD_PARALLEL_LEVEL=3 dbus-run-session -- linux-native/bin/test'
@@ -140,8 +145,7 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Set up Rust Android targets
-        working-directory: linux-native/src/tor
+      - name: Set up Rust
         run: rustup toolchain install --no-self-update
 
       - name: Set up Android SDK

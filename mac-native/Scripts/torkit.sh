@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../TorKit"
 export MACOSX_DEPLOYMENT_TARGET=15.0
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 for arch in aarch64 x86_64; do
     cargo build --locked --release --target "$arch-apple-darwin"
 done

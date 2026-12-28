@@ -2416,10 +2416,15 @@ export class Client {
   }
 
   async onEvent(evt) {
-    if (this.seen.has(evt.id) || !Array.isArray(evt.tags) || typeof evt.content !== "string" || evt.content.length > 1e6) return;
+    if (!Array.isArray(evt.tags) || typeof evt.content !== "string" || evt.content.length > 1e6) return;
     // Ours first (a tag we follow), before anything is downloaded for it.
     const h = evt.tags.find((t) => Array.isArray(t) && t[0] === "h")?.[1];
     if (typeof h !== "string" || !this.subscribedTags?.has(h)) return;
+    // A channel being looked at gets its events even if they are in the list of seen ones: versions before
+    // 0.1.1798277893 put them there, and that list is kept, so its link would stay "not found" for good. The
+    // look keeps its own list against doubles.
+    const wasSeen = this.seen.has(evt.id);
+    if (wasSeen && !this.channelPeeks?.has(h)) return;
     if (evt.content.startsWith(BLOB_PREFIX) && !this.canBlobNet()) {
       // Tor Browser: a file server would be reached outside what Echo knows to be Tor. A post-quantum group
       // made in the Android app's Tor mode sends its big events (past about 6 people) that way: say so once.
@@ -2451,6 +2456,7 @@ export class Client {
     // A channel looked at but not joined: not remembered as seen (that list is kept across restarts),
     // or reopening its link later would never find the channel's info again.
     const peekOnly = channelPeek && !inv && !join && !conv && !ctl && !rejoin && !hello;
+    if (wasSeen && !peekOnly) return;
     if (!peekOnly) this.seen.add(evt.id);
     if (inv) await this.onJoin(inv, evt);
     else if (join) await this.onWelcome(join, evt);

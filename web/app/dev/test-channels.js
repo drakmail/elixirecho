@@ -58,6 +58,9 @@ try {
   const lookLink = alice.channelLink(cAlice.id);
   const firstLook = await looker.peekChannel(lookLink);
   await until(() => firstLook.info?.name === "Storm alerts", "the link shows the channel");
+  check(![...firstLook.seen].some((id) => looker.seen.has(id)), "a channel only looked at is not remembered as seen");
+  // A profile from before 0.1.1798277893 did remember them: its link must still find the channel.
+  for (const id of firstLook.seen) looker.seen.add(id);
   await looker.save(); await looker.pool.close();
   looker = await client(null, lookerStore);
   const secondLook = await looker.peekChannel(lookLink);

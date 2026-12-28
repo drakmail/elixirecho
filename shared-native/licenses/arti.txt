@@ -1,4 +1,4 @@
-Echo Linux • Rust dependency notices
+Echo • Rust dependency notices
 
 Arti (arti-client 0.49.0) by The Tor Project, Inc.
 https://gitlab.torproject.org/tpo/core/arti

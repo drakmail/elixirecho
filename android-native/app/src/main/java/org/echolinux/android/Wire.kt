@@ -191,7 +191,7 @@ internal object Wire {
     /**
      * Only for Tor mode. These relays serve ws:// on port 80: Tor encrypts the stream up to the
      * service, and the address contains its public key. Keep in sync with
-     * linux-native/src/tor/src/streams.rs and network_security.xml.
+     * shared-native/relays.txt and network_security.xml.
      */
     val onions =
         listOf(

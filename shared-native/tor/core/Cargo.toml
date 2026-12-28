@@ -1,0 +1,28 @@
+[package]
+name = "echo-tor-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# TLS between Arti and the first relay of Tor: OpenSSL or rustls.
+native-tls = ["arti-client/native-tls"]
+rustls = ["arti-client/rustls", "dep:rustls"]
+# The .onion relays of Echo.
+onion = ["arti-client/onion-service-client"]
+static-sqlite = ["arti-client/static-sqlite"]
+# A client without Tor for the tests of the fronts.
+testing = []
+
+[dependencies]
+arti-client.workspace = true
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

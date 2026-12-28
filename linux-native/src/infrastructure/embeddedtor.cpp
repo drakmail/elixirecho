@@ -1,11 +1,8 @@
 #include "embeddedtor.h"
 #include "tor.h"
-#include <QDir>
 #include <QFile>
-#include <QFileInfo>
-#include <unistd.h>
 
-// C ABI implemented by the echo-tor static library in src/tor.
+// C ABI implemented by the static library in shared-native/tor/socks.
 extern "C" {
 EchoTor *echo_tor_start(const char *directory, const char *password);
 int32_t echo_tor_status(const EchoTor *client, uint16_t *port, uint16_t *issue);
@@ -13,18 +10,6 @@ void echo_tor_stop(EchoTor *client);
 }
 
 namespace echo {
-namespace {
-constexpr auto Private = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
-
-bool prepare(const QString &path) {
-    const QFileInfo dir(path);
-    if (!dir.isAbsolute() || dir.isSymLink() || dir.isRoot() || !QDir().mkpath(path, Private))
-        return false;
-    const QFileInfo created(path);
-    return created.isDir() && created.ownerId() == geteuid() && QFile::setPermissions(path, Private);
-}
-} // namespace
-
 EmbeddedTor::EmbeddedTor(QString directory) : dataDirectory(std::move(directory)) {
     retry.setSingleShot(true);
     connect(&poll, &QTimer::timeout, this, &EmbeddedTor::query);
@@ -40,16 +25,14 @@ void EmbeddedTor::start() {
         return;
     retry.stop();
     setStatus(0);
-    if (!prepare(dataDirectory)) {
-        failed(ConnectionIssue::Storage);
-        return;
-    }
     client = echo_tor_start(QFile::encodeName(dataDirectory).constData(), torPassword().constData());
     if (!client) {
         failed(ConnectionIssue::Runtime);
         return;
     }
     poll.start(500);
+    // An unsafe data directory is refused at once.
+    query();
 }
 
 void EmbeddedTor::query() {

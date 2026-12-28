@@ -5,7 +5,7 @@ https://gitlab.torproject.org/tpo/core/arti
 
 Packages are identified by their crates.io name and version. Their original
 sources are available at https://crates.io/crates/<name>/<version> and pinned
-by the Cargo.lock file in src/tor. The following notices cover the Linux and
+by the file shared-native/tor/Cargo.lock. The following notices cover the Linux and
 Android builds. Only the Android build contains tor-hsclient.
 
 LICENSES

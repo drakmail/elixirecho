@@ -1,8 +1,8 @@
 # The Android and Linux clients. tests.yml is the workflow of the web client and comes from upstream.
 name: Native clients
 
-# Android and Linux take code from shared-native, Android also from linux-native. There is no job for
-# mac-native yet.
+# All clients take code from shared-native, and the tests of Android also from linux-native. There is no
+# job for mac-native yet.
 on:
   pull_request:
     paths:
@@ -77,6 +77,33 @@ jobs:
 
       - name: Test with the sanitizers
         run: shared-native/bin/test --sanitize -j2
+
+  tor:
+    name: Shared Tor
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        working-directory: shared-native/tor
+    steps:
+      - name: Install build dependencies
+        working-directory: /
+        run: pacman -Syu --noconfirm --needed git base-devel openssl rustup sqlite xz zstd
+
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install --no-self-update
+          rustup component add clippy rustfmt
+
+      - name: Check formatting and common mistakes
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test the core and the libraries of all clients
+        run: cargo test --locked --workspace
 
   android-services:
     name: Android TURN tests

@@ -7,12 +7,12 @@
 #include <thread>
 #include <utility>
 
-// Implemented by the echo-tor static library in linux-native/src/tor. A stream is a number
+// Implemented by the static library in shared-native/tor/streams. A stream is a number
 // that is never reused, so those calls are safe with any value and at any time.
 extern "C" {
 struct EchoTor;
 EchoTor *echo_tor_start_direct(const char *);
-int32_t echo_tor_status(const EchoTor *, uint16_t *, uint16_t *);
+int32_t echo_tor_status(const EchoTor *, uint16_t *);
 void echo_tor_stop(EchoTor *);
 void echo_tor_close_all(const EchoTor *);
 uint64_t echo_tor_open(const EchoTor *, const uint8_t *, size_t, uint16_t);
@@ -89,8 +89,8 @@ mobile::Json mobile::torRequest(const Json &r) {
         check(current && op == "torStatus");
     }
     check(s->handle);
-    uint16_t port = 0, issue = 0;
-    const int progress = echo_tor_status(s->handle, &port, &issue);
+    uint16_t issue = 0;
+    const int progress = echo_tor_status(s->handle, &issue);
     return {{"session", s->session}, {"progress", progress}, {"issue", issue}};
 }
 

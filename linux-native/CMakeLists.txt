@@ -13,7 +13,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(VOICE REQUIRED IMPORTED_TARGET opus vpx)
 set(ECHO_CORE_TESTS ${BUILD_TESTING})
 add_subdirectory(../shared-native shared-native)
-add_subdirectory(src/tor)
+add_subdirectory(../shared-native/tor/socks tor)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)

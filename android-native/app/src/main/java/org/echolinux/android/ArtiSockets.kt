@@ -50,7 +50,7 @@ internal interface TorClient {
     fun close(stream: Long)
 
     companion object {
-        // Keep in sync with linux-native/src/tor/src/streams.rs.
+        // Keep in sync with shared-native/tor/streams/src/lib.rs.
         const val TIMED_OUT = -1
         const val FAILED = -2
     }

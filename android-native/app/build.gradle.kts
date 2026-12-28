@@ -93,9 +93,8 @@ val buildNative =
             fileTree("../native"),
             file("../tools/native"),
             root.resolve("rust-toolchain.toml"),
-            fileTree(root.resolve("shared-native")) { exclude("build/**", "tests/**") },
-            fileTree(root.resolve("linux-native/src/tor")) {
-                exclude("target/**")
+            fileTree(root.resolve("shared-native")) {
+                exclude("build/**", "tests/**", "tor/socks/**", "tor/target/**")
             },
         )
         outputs.files(

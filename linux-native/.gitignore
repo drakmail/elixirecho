@@ -1,5 +1,4 @@
 /build/
-/src/tor/target/
 
 .DS_Store
 .env

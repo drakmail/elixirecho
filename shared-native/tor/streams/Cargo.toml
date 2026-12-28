@@ -1,0 +1,23 @@
+[package]
+name = "echo-tor-streams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+# Android has no system library.
+static-sqlite = ["echo-tor-core/static-sqlite"]
+
+[dependencies]
+echo-tor-core = { workspace = true, features = ["native-tls", "onion"] }
+tokio.workspace = true
+
+[dev-dependencies]
+echo-tor-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

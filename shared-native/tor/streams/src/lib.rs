@@ -1,19 +1,20 @@
-//! Streams for an app that runs Arti in its own process, without a proxy. The
+//! The Tor client for Android. It has no proxy, and nothing listens. The
 //! app names a host and gets a number. Behind the number is one end of an
 //! unnamed socket pair, so that the kernel supplies buffers and timeouts.
 //! Descriptors never leave this module: an operation in progress holds the
 //! socket until it returns, and numbers are not reused. A late call can't reach
 //! another stream.
-use crate::{Access, Issue, MAX_STREAMS, allowed};
-use arti_client::ErrorKind;
+use echo_tor_core::{Access, Client, ErrorKind, Issue, MAX_STREAMS, Target};
 use std::{
     collections::BTreeMap,
+    ffi::{CStr, OsStr, c_char},
     future::Future,
     io::{self, Read, Write},
     mem,
     net::Shutdown,
-    os::unix::net::UnixStream,
-    slice,
+    os::unix::{ffi::OsStrExt, net::UnixStream},
+    path::Path,
+    ptr, slice, str,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -30,14 +31,6 @@ use tokio::{
 // Keep in sync with TorClient in ArtiSockets.kt.
 const TIMED_OUT: i32 = -1;
 const FAILED: i32 = -2;
-
-/// The .onion relays of Echo. They only serve ws:// on port 80. Tor encrypts
-/// the stream up to the service, and the address contains its public key. Keep
-/// in sync with Wire.kt.
-const ONION_RELAYS: [&str; 2] = [
-    "bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion",
-    "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
-];
 
 /// How long data written before close may still take to leave, as with TCP.
 const LINGER: Duration = Duration::from_secs(5);
@@ -70,10 +63,9 @@ enum State {
     Closed,
 }
 
-pub struct Stream {
+struct Stream {
     session: u64,
-    host: String,
-    port: u16,
+    target: Target,
     state: Mutex<State>,
     connected: Condvar,
     closed: watch::Sender<bool>,
@@ -170,18 +162,18 @@ impl Stream {
 }
 
 /// The app's side of a session. Closing the session closes all of its streams.
-pub struct Opener {
+struct Opener {
     session: u64,
     requests: mpsc::Sender<Arc<Stream>>,
 }
 
 /// The worker's side. Dropping it, for whatever reason, closes all streams too.
-pub struct Requests {
+struct Requests {
     session: u64,
     queue: mpsc::Receiver<Arc<Stream>>,
 }
 
-pub fn session() -> (Opener, Requests) {
+fn session() -> (Opener, Requests) {
     let session = number();
     let (requests, queue) = mpsc::channel(MAX_STREAMS);
     (Opener { session, requests }, Requests { session, queue })
@@ -189,15 +181,14 @@ pub fn session() -> (Opener, Requests) {
 
 impl Opener {
     /// Never blocks. Returns 0 if the stream is refused.
-    pub fn open(&self, host: &str, port: u16) -> u64 {
-        let onion_relay = port == 80 && ONION_RELAYS.contains(&host);
-        if !onion_relay && !allowed(host, port) {
+    fn open(&self, host: &str, port: u16) -> u64 {
+        let target = Target::public(host, port).or_else(|| Target::onion_relay(host, port));
+        let Some(target) = target else {
             return 0;
-        }
+        };
         let stream = Arc::new(Stream {
             session: self.session,
-            host: host.into(),
-            port,
+            target,
             state: Mutex::new(State::Connecting),
             connected: Condvar::new(),
             closed: watch::Sender::new(false),
@@ -214,7 +205,7 @@ impl Opener {
         id
     }
 
-    pub fn close(&self) {
+    fn close(&self) {
         close_session(self.session);
     }
 }
@@ -229,23 +220,23 @@ impl Drop for Requests {
 impl Access for Requests {
     type Request = Arc<Stream>;
 
-    async fn open(&mut self) -> Result<u16, Issue> {
-        Ok(0)
+    async fn open(&mut self) -> Result<(), Issue> {
+        Ok(())
     }
 
     async fn next(&mut self) -> Result<Arc<Stream>, Issue> {
         self.queue.recv().await.ok_or(Issue::Runtime)
     }
 
-    async fn serve<F, T>(stream: Arc<Stream>, connect: impl FnOnce(String, u16) -> F + Send)
+    async fn serve<F, T>(stream: Arc<Stream>, connect: impl FnOnce(Target) -> F + Send)
     where
         F: Future<Output = Result<T, ErrorKind>> + Send,
-        T: AsyncRead + AsyncWrite + Send + Unpin,
+        T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let far = tokio::select! {
             biased;
             _ = stream.wait_closed() => return,
-            far = connect(stream.host.clone(), stream.port) => far,
+            far = connect(stream.target.clone()) => far,
         };
         let Ok(far) = far else {
             stream.close();
@@ -308,6 +299,75 @@ fn limit(timeout_ms: i32) -> Option<Duration> {
     (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms as u64))
 }
 
+pub struct EchoTor {
+    client: Client,
+    opener: Opener,
+}
+
+/// Starts the client and returns at once, see echo_tor_status.
+///
+/// # Safety
+/// The pointer must be a valid NUL-terminated string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_start_direct(folder: *const c_char) -> *mut EchoTor {
+    let folder = Path::new(OsStr::from_bytes(
+        unsafe { CStr::from_ptr(folder) }.to_bytes(),
+    ));
+    let (opener, requests) = session();
+    match Client::start(folder, requests) {
+        Ok(client) => Box::into_raw(Box::new(EchoTor { client, opener })),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Returns the progress in percent, or -1 after a failure.
+///
+/// # Safety
+/// The handle must be live and the output writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_status(handle: *const EchoTor, issue: *mut u16) -> i32 {
+    let status = unsafe { &*handle }.client.status();
+    unsafe { *issue = status.issue as u16 };
+    status.percent
+}
+
+/// Asks for a stream and returns its number at once, see echo_tor_connect.
+/// Returns 0 if Tor is not ready or the destination is not allowed.
+///
+/// # Safety
+/// The handle must be live and the host readable for the given length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_open(
+    handle: *const EchoTor,
+    host: *const u8,
+    length: usize,
+    port: u16,
+) -> u64 {
+    let tor = unsafe { &*handle };
+    match str::from_utf8(unsafe { slice::from_raw_parts(host, length) }) {
+        Ok(host) if tor.client.status().ready() => tor.opener.open(host, port),
+        _ => 0,
+    }
+}
+
+/// Closes all streams of this client without blocking, unlike echo_tor_stop.
+///
+/// # Safety
+/// The handle must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_close_all(handle: *const EchoTor) {
+    unsafe { &*handle }.opener.close();
+}
+
+/// Closes all streams and waits for the end of the client.
+///
+/// # Safety
+/// The handle must come from echo_tor_start_direct and must not be used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_tor_stop(handle: *mut EchoTor) {
+    unsafe { Box::from_raw(handle) }.client.stop();
+}
+
 /// Waits until the stream is open. Like all calls below it accepts any number,
 /// and 0 as the timeout means no limit.
 #[unsafe(no_mangle)]
@@ -362,7 +422,7 @@ pub extern "C" fn echo_tor_close(stream: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EchoTor, echo_tor_close_all, echo_tor_open, echo_tor_stop, serve, start};
+    use echo_tor_core::onion_relays;
     use std::{
         future::pending,
         pin::Pin,
@@ -379,44 +439,39 @@ mod tests {
 
     /// A client that is ready at once and reaches the test instead of Tor.
     /// "hang.invalid" never answers and "refused.invalid" fails.
-    struct Client {
+    struct App {
         handle: *mut EchoTor,
         peers: sync::Receiver<Peer>,
         attempts: Arc<AtomicU64>,
     }
 
-    impl Client {
+    impl App {
         fn new() -> Self {
             let (sender, peers) = sync::channel();
             let attempts = Arc::new(AtomicU64::new(0));
             let started = Arc::clone(&attempts);
-            let connect = move |host: String, port| {
+            let connect = move |target: Target| {
                 started.fetch_add(1, Ordering::SeqCst);
                 let sender = sender.clone();
                 async move {
-                    match host.as_str() {
+                    match target.host() {
                         "hang.invalid" => pending().await,
                         "refused.invalid" => Err(ErrorKind::RemoteConnectionRefused),
                         _ => {
                             let (near, far) = UnixStream::pair().unwrap();
                             near.set_nonblocking(true).unwrap();
                             far.set_read_timeout(Some(SOON)).unwrap();
-                            sender.send((host, port, far)).unwrap();
+                            let peer = (target.host().into(), target.port(), far);
+                            sender.send(peer).unwrap();
                             Ok(tokio::net::UnixStream::from_std(near).unwrap())
                         }
                     }
                 }
             };
             let (opener, requests) = session();
-            let mut client = start(Some(opener), |status| async move {
-                serve(requests, &status, || (true, None), connect).await
-            })
-            .unwrap();
-            while client.status.borrow_and_update().0 != 100 {
-                thread::sleep(Duration::from_millis(1));
-            }
+            let client = Client::without_tor(requests, connect);
             Self {
-                handle: Box::into_raw(Box::new(client)),
+                handle: Box::into_raw(Box::new(EchoTor { client, opener })),
                 peers,
                 attempts,
             }
@@ -443,7 +498,7 @@ mod tests {
         }
     }
 
-    impl Drop for Client {
+    impl Drop for App {
         fn drop(&mut self) {
             unsafe { echo_tor_stop(self.handle) };
         }
@@ -487,7 +542,7 @@ mod tests {
 
     #[test]
     fn name_goes_to_arti_and_data_flows_both_ways() {
-        let client = Client::new();
+        let client = App::new();
         let id = client.open("Relay.invalid");
         assert_eq!(echo_tor_connect(id, 0), 0);
         let (host, port, mut peer) = client.peers.recv_timeout(SOON).unwrap();
@@ -511,7 +566,7 @@ mod tests {
 
     #[test]
     fn only_names_on_the_https_port_after_bootstrap() {
-        let client = Client::new();
+        let client = App::new();
         for host in ["127.0.0.1", "::1", "localhost", "", "имя.invalid"] {
             assert_eq!(client.open(host), 0, "{host}");
         }
@@ -521,19 +576,19 @@ mod tests {
         assert_eq!(client.attempts.load(Ordering::SeqCst), 0);
 
         let (opener, _requests) = session();
-        let unready = start(Some(opener), |_| pending()).unwrap();
-        let handle = Box::into_raw(Box::new(unready));
+        let client = Client::unready();
+        let handle = Box::into_raw(Box::new(EchoTor { client, opener }));
         assert_eq!(open(handle, 443), 0);
         unsafe { echo_tor_stop(handle) };
     }
 
     #[test]
     fn onion_relays_only_by_exact_name_and_port() {
-        let client = Client::new();
+        let client = App::new();
         let open = |host: &str, port| unsafe {
             echo_tor_open(client.handle, host.as_ptr(), host.len(), port)
         };
-        for host in ONION_RELAYS {
+        for host in onion_relays() {
             let id = open(host, 80);
             assert_eq!(echo_tor_connect(id, 0), 0);
             let (name, port, _peer) = client.peers.recv_timeout(SOON).unwrap();
@@ -561,7 +616,7 @@ mod tests {
 
     #[test]
     fn failed_and_slow_connections() {
-        let client = Client::new();
+        let client = App::new();
         assert_eq!(
             echo_tor_connect(client.open("refused.invalid"), 3000),
             FAILED
@@ -574,7 +629,7 @@ mod tests {
 
     #[test]
     fn close_wakes_blocked_calls() {
-        let client = Client::new();
+        let client = App::new();
         let id = client.open("hang.invalid");
         let task = blocked(move || echo_tor_connect(id, 0));
         echo_tor_close(id);
@@ -593,7 +648,7 @@ mod tests {
 
     #[test]
     fn half_close_keeps_the_reply() {
-        let client = Client::new();
+        let client = App::new();
         let (id, mut peer) = client.connect();
         assert_eq!(write(id, b"request"), 0);
         echo_tor_shutdown(id, true);
@@ -621,7 +676,7 @@ mod tests {
 
     #[test]
     fn close_delivers_what_was_written() {
-        let client = Client::new();
+        let client = App::new();
         let (id, mut peer) = client.connect();
         let data = vec![7; 100_000];
         let copy = data.clone();
@@ -634,7 +689,7 @@ mod tests {
 
     #[test]
     fn stop_ends_every_stream() {
-        let client = Client::new();
+        let client = App::new();
         let (reading, _peer) = client.connect();
         let connecting = client.open("hang.invalid");
         let reader = blocked(move || read(reading, 0));
@@ -654,7 +709,7 @@ mod tests {
         assert!(streams.values().all(|stream| stream.session != session));
         drop(streams);
 
-        let next = Client::new();
+        let next = App::new();
         let (id, _peer) = next.connect();
         assert!(id > other);
         assert_eq!(write(reading, b"late"), FAILED);
@@ -664,7 +719,7 @@ mod tests {
 
     #[test]
     fn streams_and_waiting_requests_are_bounded() {
-        let client = Client::new();
+        let client = App::new();
         let limit = MAX_STREAMS as u64;
         let mut open: Vec<_> = (0..limit).map(|_| client.open("hang.invalid")).collect();
         client.wait_for_attempts(limit);
@@ -717,7 +772,7 @@ mod tests {
         let (opener, mut requests) = session();
         let id = opener.open("relay.invalid", 443);
         let stream = requests.queue.try_recv().unwrap();
-        runtime.spawn(Requests::serve(stream, |_, _| async { Ok(far) }));
+        runtime.spawn(Requests::serve(stream, |_| async { Ok(far) }));
         assert_eq!(echo_tor_connect(id, 3000), 0);
         test(id);
     }

@@ -1,0 +1,24 @@
+# The Tor client of all native Echo clients: one core and a thin front for each way to use it.
+# An app links the static library of its own front, so it does not get the code of the others.
+[workspace]
+resolver = "3"
+members = ["core", "socks", "streams"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Features of Arti are chosen by the fronts through the features of the core.
+[workspace.dependencies]
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "compression"] }
+echo-tor-core = { path = "core" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.dev]
+debug = 0

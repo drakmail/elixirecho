@@ -63,12 +63,12 @@ for abi in "${@:-x86_64}"; do
     export "CARGO_TARGET_${upper}_LINKER=${target}26-clang"
     export CARGO_TARGET_DIR="$base/cargo"
     if command -v rustup >/dev/null; then rustup target add "$target"; fi
-    cargo build --locked --features arti-client/static-sqlite -j "$jobs" --manifest-path linux-native/src/tor/Cargo.toml --release --target "$target"
+    cargo build --locked --features static-sqlite -j "$jobs" --manifest-path shared-native/tor/streams/Cargo.toml --release --target "$target"
     cmake -S "$root/android-native/native" -B "$dir/native" \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-26 -DANDROID_ABI="$abi" \
         -DANDROID_STL=c++_static -DSSL_ROOT="$OPENSSL_DIR" \
-        -DTOR_LIB="$CARGO_TARGET_DIR/$target/release/libecho_tor.a" \
+        -DTOR_LIB="$CARGO_TARGET_DIR/$target/release/libecho_tor_streams.a" \
         -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$root/android-native/app/build/jniLibs/$abi"
     cmake --build "$dir/native" --parallel "$jobs"
 done

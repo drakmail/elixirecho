@@ -1,0 +1,13 @@
+# The relays of Echo in the order of their bits in compact invitation links. All clients and the web
+# client agree on this order, so it cannot change. The mask has one byte, and all its bits are taken.
+#
+# The .onion relays are for Tor mode only. They serve ws:// on port 80: Tor encrypts the stream up to
+# the service, and the address contains its public key. All others serve wss:// on port 443.
+nos.lol
+relay.primal.net
+nostr.mom
+bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion
+gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion
+relay.snort.social
+relay.nostr.net
+nostr.girino.org

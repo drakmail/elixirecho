@@ -3,7 +3,7 @@
 #include <QMetaType>
 
 namespace echo {
-// Values 0..8 are shared with Issue in src/tor/src/lib.rs.
+// Values 0..8 are shared with Issue in shared-native/tor/core/src/issue.rs.
 enum class ConnectionIssue : quint16 {
     None = 0,
     Runtime = 1,

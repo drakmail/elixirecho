@@ -1,0 +1,19 @@
+[package]
+name = "echo-tor-socks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+echo-tor-core = { workspace = true, features = ["native-tls"] }
+tokio.workspace = true
+
+[dev-dependencies]
+echo-tor-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

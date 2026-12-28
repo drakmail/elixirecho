@@ -360,6 +360,30 @@ TEST(missingMessages) {
     REJECTS(p.bob.receive(sent[206], 0));
 }
 
+TEST(forgottenKeys) {
+    for (const auto suite : Suites) {
+        Pair p(suite);
+        const auto one = say(p.alice, "1"), two = say(p.alice, "2"), three = say(p.alice, "3"),
+                   four = say(p.alice, "4");
+        CHECK(p.bob.keptKeys().empty());
+        p.bob.receive(three, 0);
+        const auto kept = p.bob.keptKeys();
+        CHECK(kept.size() == 2);
+        CHECK(unchanged(p.bob, [&] {
+            p.bob.forget({});
+            p.bob.forget(std::vector<uint64_t>{kept[0] + 100, kept[0] ^ 1ULL << 63, ~0ULL});
+        }));
+        auto copy = p.bob;
+        p.bob.forget(std::span(kept).first(1));
+        p.bob = Group::restore(p.bob.snapshot());
+        CHECK(p.bob.keptKeys() == std::vector{kept[1]});
+        CHECK(unchanged(p.bob, [&] { REJECTS(p.bob.receive(one, 0, AtOnce)); }));
+        CHECK(text(p.bob.receive(two, 0).plaintext) == "2" && p.bob.keptKeys().empty());
+        CHECK(text(p.bob.receive(four, 0).plaintext) == "4");
+        CHECK(text(copy.receive(one, 0).plaintext) == "1");
+    }
+}
+
 TEST(lateMessages) {
     for (const auto suite : Suites) {
         Pair p(suite);

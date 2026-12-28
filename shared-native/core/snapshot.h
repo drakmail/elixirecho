@@ -25,5 +25,9 @@ struct EchoSnapshot {
     }
 
     static void retireUnusedSecrets(State &state);
+
+    // The keys of messages that have not arrived: the ratchet, the sender and the generation.
+    static std::vector<uint64_t> keptKeys(const State &state);
+    static void forget(State &state, uint64_t key);
 };
 } // namespace mls

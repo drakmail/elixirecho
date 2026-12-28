@@ -117,6 +117,12 @@ public:
                   View authenticatedData = {});
     Bytes protect(View plaintext);
 
+    // MLS keeps the keys of a few missing messages until the end of the epoch. In a chat
+    // with disappearing messages the client drops them sooner. The numbers have no meaning
+    // outside this epoch.
+    std::vector<uint64_t> keptKeys() const;
+    void forget(std::span<const uint64_t> keys);
+
     // The epoch of an encrypted message for this group.
     uint64_t messageEpoch(View message) const;
     // A message of the current epoch. Only the administrator may commit.

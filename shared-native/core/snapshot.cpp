@@ -42,6 +42,23 @@ void EchoSnapshot::retireUnusedSecrets(State &s) {
     k.resumption_psk = {};
 }
 
+std::vector<uint64_t> EchoSnapshot::keptKeys(const State &s) {
+    std::vector<uint64_t> kept;
+    for (const auto &[key, chain] : s._keys.chains)
+        for (const auto &[generation, value] : chain.cache)
+            kept.push_back(uint64_t(std::get<0>(key)) << 63 | uint64_t(std::get<1>(key).val) << 32 |
+                           generation);
+    return kept;
+}
+
+void EchoSnapshot::forget(State &s, uint64_t key) {
+    auto &chains = s._keys.chains;
+    const auto it =
+        chains.find({GroupKeySource::RatchetType(key >> 63), LeafIndex{uint32_t(key >> 32) & INT32_MAX}});
+    if (it != chains.end())
+        it->second.erase(uint32_t(key));
+}
+
 bytes EchoSnapshot::encode(const State &s) {
     tls::ostream out;
     out << format << s._suite << s._group_id << s._epoch << s._index << s._identity_priv << s._extensions

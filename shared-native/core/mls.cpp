@@ -324,6 +324,17 @@ Bytes Group::protect(View plaintext) {
     return message;
 }
 
+std::vector<uint64_t> Group::keptKeys() const {
+    return EchoSnapshot::keptKeys(*state);
+}
+
+void Group::forget(std::span<const uint64_t> keys) {
+    State next = *state;
+    for (const auto key : keys)
+        EchoSnapshot::forget(next, key);
+    *this = Group(std::move(next));
+}
+
 uint64_t Group::messageEpoch(View message) const {
     return encrypted(*state, message).epoch();
 }

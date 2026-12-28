@@ -144,7 +144,7 @@ import Foundation
         web.executableURL = URL(filePath: "/usr/bin/env")
         web.arguments = [
             "deno", "run", "--allow-net=127.0.0.1:17777", "--allow-env=OC_TEST_RELAY", "--allow-write=" + dir.path,
-            "--config=.reference/elixirecho/bots/deno.json", "Tests/Reverse.js", dir.path,
+            "--config=../bots/deno.json", "Tests/Reverse.js", dir.path,
         ]
         web.environment = ProcessInfo.processInfo.environment.merging(["OC_TEST_RELAY": "ws://127.0.0.1:17777"]) {
             _, new in new
@@ -191,7 +191,7 @@ import Foundation
         peer.executableURL = URL(filePath: "/usr/bin/env")
         peer.arguments = [
             "deno", "run", "--allow-net=127.0.0.1:17777", "--allow-env=OC_TEST_RELAY",
-            "--config=.reference/elixirecho/bots/deno.json", "Tests/Peer.js", a.state.chat(invite)!.link!,
+            "--config=../bots/deno.json", "Tests/Peer.js", a.state.chat(invite)!.link!,
         ]
         peer.environment = ProcessInfo.processInfo.environment.merging(["OC_TEST_RELAY": "ws://127.0.0.1:17777"]) {
             _, new in new

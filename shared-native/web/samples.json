@@ -1,0 +1,10 @@
+{
+  "bot": {
+    "d": "Library catalogue",
+    "op": "Library.example.org",
+    "cmds": [{ "c": "search", "d": "Find a book" }]
+  },
+  "card": { "text": "Dune", "buttons": [["Reserve", "book:1"]] },
+  "loc": { "lat": 5.5, "lon": 30.1 },
+  "pay": { "name": "Test User", "amt": 2705, "iban": "ZZ1200000000002" }
+}

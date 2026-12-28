@@ -1,8 +1,8 @@
 # The Android and Linux clients. tests.yml is the workflow of the web client and comes from upstream.
 name: Native clients
 
-# All clients take code from shared-native, and the tests of Android also from linux-native. There is no
-# job for mac-native yet.
+# All clients take code from shared-native, and their tests talk to the web client in web/app. The tests
+# of Android also use code from linux-native. There is no job for mac-native yet.
 on:
   pull_request:
     paths:
@@ -172,7 +172,7 @@ jobs:
       - name: Install Arch build and Android prerequisites
         run: |
           pacman -Syu --noconfirm --needed git base-devel cmake qt6-base openssl \
-            jdk17-openjdk rustup unzip curl perl sqlite xz zstd python pkgconf
+            jdk17-openjdk rustup deno unzip curl perl sqlite xz zstd python pkgconf
 
       - uses: actions/checkout@v4
 

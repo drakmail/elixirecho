@@ -84,6 +84,9 @@ android {
     testOptions.unitTests.all {
         it.inputs.dir("src/main/res")
         it.inputs.dir(sharedAssets)
+        // WebTest runs the web client.
+        it.inputs.files("../../bots/deno.json", "../../shared-native/relays.txt")
+        it.inputs.files(fileTree("../../shared-native/web"), fileTree("../../web/app/src"))
         it.systemProperty(
             "java.library.path",
             rootProject.file("build/android-host").absolutePath,

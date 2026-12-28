@@ -12,7 +12,7 @@ import Foundation
                 let p = Process()
                 p.executableURL = URL(filePath: "/usr/bin/env")
                 p.arguments = [
-                    "deno", "run", "--config=.reference/elixirecho/bots/deno.json", "--allow-read=" + dir.path,
+                    "deno", "run", "--config=../bots/deno.json", "--allow-read=" + dir.path,
                     "--allow-write=" + dir.path, "Tests/MLS.js", dir.path, suite == .pq ? "pq" : "classic", step,
                 ]
                 try p.run()

@@ -17,7 +17,7 @@
 | ZXing-C++ 3+ | Создание и чтение QR-кодов |
 | libsecp256k1 0.6+ с модулями extrakeys и schnorrsig | Подписи событий Nostr. При отсутствии системной библиотеки CMake собирает включённую копию |
 
-Для сборки нужны компилятор C++20, CMake 3.22+, pkg-config и rustup. Версию Rust для всех клиентов задаёт [rust-toolchain.toml](../../rust-toolchain.toml). В Arch Linux установите пакет `rustup` вместо `rust`. Перед первой сборкой выполните в каталоге репозитория `rustup toolchain install --no-self-update`. Для локальных тестов используются Qt Test, `openssl` и `dbus-run-session`. Запускать Tor для тестов не требуется. Проверки совместимости в `tests/reference.mjs` и `tests/webrtc.mjs` включаются отдельно. Они не встраиваются в приложение и не устанавливаются вместе с ним.
+Для сборки нужны компилятор C++20, CMake 3.22+, pkg-config и rustup. Версию Rust для всех клиентов задаёт [rust-toolchain.toml](../../rust-toolchain.toml). В Arch Linux установите пакет `rustup` вместо `rust`. Перед первой сборкой выполните в каталоге репозитория `rustup toolchain install --no-self-update`. Для локальных тестов используются Qt Test, `openssl`, `dbus-run-session` и Deno, в котором запускается [веб-клиент этого репозитория](../../shared-native/README.md#веб-клиент-в-тестах). Запускать Tor для тестов не требуется. Проверка звонков с браузером в `tests/webrtc.mjs` включается отдельно, ей нужны Node.js и Chromium. Ничего из этого не встраивается в приложение и не устанавливается вместе с ним.
 
 ## Встроенный Tor
 

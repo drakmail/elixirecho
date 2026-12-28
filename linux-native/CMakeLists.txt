@@ -77,7 +77,12 @@ if(BUILD_TESTING)
     add_executable(protocol_tests tests/protocol_tests.cpp)
     target_link_libraries(protocol_tests PRIVATE echo_protocol Qt6::Test)
     add_test(NAME protocol_tests COMMAND protocol_tests)
-    # Only running this test needs Deno. A build does not.
+    # Only running this test and the next one needs Deno. A build does not.
+    add_executable(interop_tests tests/interop.cpp)
+    target_link_libraries(interop_tests PRIVATE echo_application Qt6::Test)
+    target_compile_definitions(interop_tests PRIVATE REPOSITORY="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_test(NAME interop_tests COMMAND interop_tests)
+    set_tests_properties(interop_tests PROPERTIES TIMEOUT 180)
     add_test(NAME web_relays
         COMMAND deno test --no-prompt --no-remote --allow-read --config=bots/deno.json shared-native/web
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -87,16 +92,3 @@ install(FILES share/echolinux.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/appli
 install(FILES share/echolinux.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps COMPONENT Desktop)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/echolinux COMPONENT Desktop)
 install(DIRECTORY licenses/ ../shared-native/licenses/ DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/echolinux COMPONENT Desktop)
-
-set(ECHO_WEB_APP "" CACHE PATH "Optional upstream web/app directory for the reference peer")
-if(BUILD_TESTING AND ECHO_WEB_APP)
-    find_program(NODE_EXECUTABLE node REQUIRED)
-    if(NOT EXISTS "${ECHO_WEB_APP}/src/proto.js")
-        message(FATAL_ERROR "ECHO_WEB_APP must be the web/app directory of elixirecho")
-    endif()
-    add_executable(interop_tests tests/interop.cpp)
-    target_link_libraries(interop_tests PRIVATE echo_application Qt6::Test)
-    target_compile_definitions(interop_tests PRIVATE NODE="${NODE_EXECUTABLE}" WEB_APP="${ECHO_WEB_APP}")
-    add_test(NAME interop_tests COMMAND interop_tests)
-    set_tests_properties(interop_tests PROPERTIES TIMEOUT 90)
-endif()

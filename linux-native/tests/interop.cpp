@@ -9,15 +9,18 @@
 
 using namespace echo;
 
+// The web client of this repository, see shared-native/web/peer.js.
 class Peer {
     QProcess process;
 
 public:
     explicit Peer(bool tor = false) {
         process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        process.start(NODE, {QFINDTESTDATA("reference.mjs"), WEB_APP, tor ? "tor" : "clear"});
+        // Without permissions Deno refuses all files and the network.
+        process.start("deno", {"run", "--no-prompt", "--no-remote", "--config=" REPOSITORY "/bots/deno.json",
+                               REPOSITORY "/shared-native/web/peer.js", tor ? "tor" : "clear"});
         if (!process.waitForStarted())
-            throw std::runtime_error("Cannot start reference peer");
+            throw std::runtime_error("Cannot start the web client, install Deno");
     }
 
     ~Peer() {
@@ -29,13 +32,21 @@ public:
         process.write(json(command) + '\n');
         while (!process.canReadLine())
             if (!process.waitForReadyRead(10000))
-                throw std::runtime_error("Reference peer did not reply");
+                throw std::runtime_error("The web client did not reply");
         const auto result = QJsonDocument::fromJson(process.readLine()).object();
         if (result.contains("error"))
             throw std::runtime_error(result["error"].toString().toStdString());
         return result;
     }
 };
+
+// The same messages for all native clients.
+QJsonValue sample(const char *name) {
+    QFile file(REPOSITORY "/shared-native/web/samples.json");
+    if (!file.open(QIODevice::ReadOnly))
+        throw std::runtime_error("Cannot read the samples");
+    return QJsonDocument::fromJson(file.readAll()).object()[name];
+}
 
 QByteArray findPacket(const QJsonObject &answer, const QString &tag) {
     for (const auto value : answer["events"].toArray()) {
@@ -75,10 +86,7 @@ private slots:
         Peer peer;
         Account a;
         a.setProfile("Alex", "🐝");
-        const auto notice = peer.request(
-            {{"bot", QJsonObject{{"d", "Library catalogue"},
-                                 {"op", "Library.example.org"},
-                                 {"cmds", QJsonArray{QJsonObject{{"c", "search"}, {"d", "Find a book"}}}}}}});
+        const auto notice = peer.request({{"bot", sample("bot")}});
         const auto inv = Invitation::parse(notice["fragment"].toString());
         QVERIFY(inv.bot);
         a.inspect(inv.url());
@@ -95,10 +103,7 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(ActionError, a.setStrict(id, true));
         QCOMPARE(chat["commands"].toArray().at(0)["command"].toString(), "search");
         a.send(id, "/search Dune");
-        const auto answer =
-            peer.request({{"events", collect(a)},
-                          {"card", QJsonObject{{"text", "Dune"},
-                                               {"buttons", QJsonArray{QJsonArray{"Reserve", "book:1"}}}}}});
+        const auto answer = peer.request({{"events", collect(a)}, {"card", sample("card")}});
         QVERIFY(answer["texts"].toArray().contains("/search Dune"));
         deliver(answer, a);
         const auto card = a.chat(id).history.items.last();
@@ -233,8 +238,8 @@ private slots:
              {"paid", true},
              {"say", "@Alex"},
              {"mn", QJsonArray{mine}},
-             {"loc", QJsonObject{{"lat", 5.5}, {"lon", 30.1}}},
-             {"pay", QJsonObject{{"name", "Test User"}, {"amt", 2705}, {"iban", "ZZ1200000000002"}}}});
+             {"loc", sample("loc")},
+             {"pay", sample("pay")}});
         QCOMPARE(result["payments"].toArray().at(0)["amt"].toInt(), 1250);
         QCOMPARE(result["places"].toArray().at(0)["lon"].toDouble(), 12.345679);
         QVERIFY(result["mentions"].toArray().contains("@Zoë"));

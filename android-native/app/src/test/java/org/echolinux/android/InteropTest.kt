@@ -4,25 +4,21 @@ import java.io.Closeable
 import org.junit.Assert.*
 import org.junit.Test
 
-private class Linux : Closeable {
+/** Another client in its own process. It answers each line of JSON with one line. */
+internal open class OtherClient(vararg command: String) : Closeable {
     private val peer =
-        ProcessBuilder(System.getProperty("echo.peer"))
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        ProcessBuilder(*command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
     private val input = peer.outputStream.bufferedWriter()
     private val output = peer.inputStream.bufferedReader()
 
-    fun cmd(op: String, vararg args: Pair<String, Any?>): Obj {
-        input.write(obj("op" to op, *args).toString())
+    fun ask(vararg request: Pair<String, Any?>): Obj {
+        input.write(obj(*request).toString())
         input.newLine()
         input.flush()
         val response = Obj(checkNotNull(output.readLine()))
-        check(!response.has("error")) { "EchoLinux rejected $op" }
+        check(!response.has("error")) { "${request.first()}: ${response.get("error")}" }
         return response
     }
-
-    fun receive(e: Obj) =
-        cmd("receive", "event" to e).also { assertTrue(it.getBoolean("accepted")) }
 
     override fun close() {
         input.close()
@@ -32,12 +28,19 @@ private class Linux : Closeable {
     }
 }
 
+private class Linux : OtherClient(System.getProperty("echo.peer")) {
+    fun cmd(op: String, vararg args: Pair<String, Any?>) = ask("op" to op, *args)
+
+    fun receive(e: Obj) =
+        cmd("receive", "event" to e).also { assertTrue(it.getBoolean("accepted")) }
+}
+
 internal fun mobile(name: String = "Android") = Account().apply { profile(name, "tor") }
 
 internal fun Account.takeEvents() =
     outbox().also { list -> list.forEach { assertTrue(ack(it.s("id"))) } }
 
-private fun Obj.events() = a("events").objects()
+internal fun Obj.events() = a("events").objects()
 
 class InteropTest {
     @Test

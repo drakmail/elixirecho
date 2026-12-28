@@ -1,9 +1,6 @@
 // A separate test oracle. No runtime resources or generated code for Echo.app.
 import * as m from "ts-mls";
-import {
-  CIPHERSUITE,
-  PQ_CIPHERSUITE,
-} from "../.reference/elixirecho/web/app/src/proto.js";
+import { CIPHERSUITE, PQ_CIPHERSUITE } from "../../web/app/src/proto.js";
 const dir = Deno.args[0] + "/";
 const put = (file, data) => Deno.writeFileSync(dir + file, data);
 const get = (file) => Deno.readFileSync(dir + file);

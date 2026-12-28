@@ -13,6 +13,7 @@
 | [core/snapshot.h](core/snapshot.h) | Формат сохранённых групп. Нужен только самому ядру и тестам. |
 | [relays.txt](relays.txt) | Ретрансляторы Echo. |
 | [tor](tor) | Встроенный клиент Tor. |
+| [web](web) | Веб-клиент как собеседник в тестах. |
 | [assets/raw/emoji.tsv](assets/raw/emoji.tsv) | Список эмодзи для подсказок. Каталог `raw` нужен ресурсам Android. |
 | [third_party](third_party) | MLS++ с изменениями Echo, libsecp256k1 и JSON for Modern C++. |
 
@@ -45,6 +46,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Ядро Tor, Linux и Android берут список при сборке.
 - На macOS и в серверах уведомлений списки остаются в коде, их сравнивают с файлом тесты.
 - [relays_test.js](web/relays_test.js) сравнивает файл с `web/app/src/proto.js`. Если список в веб-клиенте изменится, тесты Linux не пройдут.
+
+## Веб-клиент в тестах
+
+Тесты Linux, Android и macOS обмениваются сообщениями с веб-клиентом из каталога `web/app` этого репозитория. Он работает в Deno, как боты и тесты самого веб-клиента. Файлы ставить не нужно, все зависимости уже лежат в `web/app/vendor`.
+
+| Файл | Назначение |
+| --- | --- |
+| [client.js](web/client.js) | Веб-клиент без браузера. |
+| [peer.js](web/peer.js) | Собеседник для Linux и Android: строка JSON на входе, строка JSON в ответ. Работает без прав на сеть и файлы. |
+| [samples.json](web/samples.json) | Одинаковые сообщения для обоих. |
 
 ## Правила
 

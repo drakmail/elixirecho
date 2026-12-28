@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -570,17 +572,27 @@ func (n *network) signBoth(key ed25519.PrivateKey, o owner.Options) map[*lists.K
 	return files
 }
 
+// The system gives its own connections ports from 32768 up on Linux and from 49152 up on macOS. These
+// are lower, so nothing takes one of them before the server opens it.
+const (
+	lowestPort = 20000
+	allPorts   = 10000
+)
+
+var (
+	firstPort  = rand.IntN(allPorts)
+	takenPorts atomic.Int32
+)
+
 func freePort(t *testing.T) int {
 	t.Helper()
-	listener, err := listen(0)
-	if err != nil {
-		t.Fatal(err)
+	for range allPorts {
+		port := lowestPort + (firstPort+int(takenPorts.Add(1)))%allPorts
+		if listener, err := listen(port); err == nil {
+			listener.Close()
+			return port
+		}
 	}
-	defer listener.Close()
-	_, port, _ := strings.Cut(listener.Addr().String(), ":")
-	number, err := strconv.Atoi(port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return number
+	t.Fatal("no port is free")
+	return 0
 }

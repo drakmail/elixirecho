@@ -75,12 +75,7 @@ func newChain(t *testing.T) *chain {
 	w, g := read[common.Keys](t, c.watcher), read[common.Keys](t, c.path("beta-g"))
 	c.Servers = testkit.Phones(t, &w, &g)
 	c.hub, c.relay = testkit.NewHub(t)
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.port = free.Addr().(*net.TCPAddr).Port
-	free.Close()
+	c.port = freePort(t)
 	proxy, socks := testkit.NewTor(t, "127.0.0.1:"+strconv.Itoa(c.port))
 	c.socks = socks
 	t.Cleanup(func() {

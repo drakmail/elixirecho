@@ -51,6 +51,28 @@ class WebTest {
     }
 
     @Test
+    fun webInvites() {
+        for (suite in suites) for (preview in listOf(true, false)) Web().use { web ->
+            val a = mobile()
+            val offer = web.ask("create" to true, "pq" to (suite == Wire.PQ))
+            val invite = Invites.parse(link(offer))
+            assertEquals(suite, invite.getInt("suite"))
+            assertFalse(invite.has("onion"))
+            val hello = offer.events().single()
+            val body = Wire.open(invite.bin("secret"), "hello", hello.s("content"))
+            val chat = a.accept(link(offer), if (preview) body else null)
+            if (!preview) assertTrue(a.incoming(hello))
+            a.receive(web.ask("events" to a.events()))
+            assertEquals("Hola!", chat.history().first().s("text"))
+            web.talk(a, chat, "1")
+            if (chat.isAdmin()) a.renew(chat)
+            a.receive(web.ask("events" to a.events(), "rotate" to !chat.isAdmin()))
+            web.talk(a, chat, "2")
+            assertEquals(2, chat.o("state").getInt("epoch"))
+        }
+    }
+
+    @Test
     fun androidInvites() {
         for (suite in suites) Web().use { web ->
             val a = mobile()
@@ -66,6 +88,59 @@ class WebTest {
     }
 
     /** Each client can be in another network. Tor Browser reaches only the .onion relays. */
+    @Test
+    fun differentNetworks() {
+        for (net in listOf("tor", "clear")) for (mode in listOf("clear", "tor", "tor-browser")) Web(
+                mode
+            )
+            .use { web ->
+                val a = mobile()
+                a.profile(a.name, net)
+                val offer = web.ask("create" to true, "pq" to true)
+                val onlyOnion = mode == "tor-browser"
+                assertEquals(onlyOnion, Invites.parse(link(offer)).optBoolean("onion"))
+                if (onlyOnion && net == "clear") {
+                    assertTrue(runCatching { a.accept(link(offer)) }.isFailure)
+                    return@use
+                }
+                val chat = a.accept(link(offer))
+                a.receive(offer)
+                a.receive(web.ask("events" to a.events()))
+                web.talk(a, chat, "1")
+                assertEquals(net, chat.s("net"))
+                val other = web.ask("say" to "Bye")
+                assertEquals(if (mode == "clear") "clear" else "tor", other.s("net"))
+                a.receive(other)
+                assertEquals("Bye", chat.history().last().s("text"))
+            }
+    }
+
+    @Test
+    fun botAndCards() =
+        Web().use { web ->
+            val a = mobile()
+            val notice = web.ask("bot" to samples.o("bot"))
+            assertTrue(Invites.parse(link(notice)).optBoolean("bot"))
+            val chat = a.accept(link(notice))
+            a.receive(notice)
+            a.receive(web.ask("events" to a.events()))
+            fun view() = a.project().chats.single()
+            assertTrue(view().bot)
+            assertFalse(view().callable)
+            assertEquals("library.example.org", view().botInfo!!.domain)
+            assertEquals("search", view().commands.single().command)
+            a.send(chat, "/search Dune")
+            val answer = web.ask("events" to a.events(), "card" to samples.o("card"))
+            assertTrue("/search Dune" in answer.texts())
+            a.receive(answer)
+            val card = view().messages.last()
+            assertEquals("Dune", card.text)
+            a.pressCard(chat, card.uid, "book:1")
+            assertEquals("book:1", view().messages.last().pressed)
+            val pressed = web.ask("events" to a.events(), "waitPress" to true)
+            assertEquals("book:1", pressed.s("pressed"))
+        }
+
     @Test
     fun paymentsAndPlacesInAGroup() =
         Web().use { web ->

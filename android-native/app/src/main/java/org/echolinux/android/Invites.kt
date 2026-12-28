@@ -103,6 +103,8 @@ internal object Invites {
     fun readHello(inv: Obj, body: Obj): Obj {
         verify(inv, body, "hello", body.s("h"))
         val h = parseObj(body.s("h"))
+        // The web client writes null for what this hello does not have.
+        h.namesList().filter(h::isNull).forEach(h::remove)
         if (!inv.optBoolean("bot") && h.has("k"))
             require(Mls.inspect(inv.getInt("suite"), h.s("k")).s("key") == body.s("spk"))
         return h

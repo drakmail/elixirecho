@@ -316,9 +316,10 @@ func TestDisposableLabUsesCatalogAndNeverLogsAddresses(t *testing.T) {
 	tag := common.Digest(testkit.Bytes(32))[:32]
 	owner := common.Encode(testkit.Bytes(32))
 	box := s.Grant(t)
+	expires := time.Now().Unix() + 3600 // the code is only good for the same one
 	ask := func(revision int, code string) testkit.Event {
 		f := testkit.Fields{
-			"op": "set", "owner": owner, "revision": revision, "expires": time.Now().Unix() + 3600,
+			"op": "set", "owner": owner, "revision": revision, "expires": expires,
 			"box": box, "gateway": s.G.Public.ID, "tag": tag, "pace": 120,
 			"wake": common.Encode(make([]byte, 32)),
 		}

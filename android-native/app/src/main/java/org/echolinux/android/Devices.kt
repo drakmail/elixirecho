@@ -395,14 +395,18 @@ private fun Account.restoreChat(d: Obj, entry: Obj, joined: ControlJoin) {
         c.put("verified", true)
     val byId = Mls.members(c.o("state")).associateBy { it.s("id") }
     val myPerson = Mls.self(c.o("state")).s("person")
+    val peer = byId.values.singleOrNull { it.s("person") != myPerson && it.s("id") == it.s("person") }
     val imported = mutableSetOf<String>()
     for (m in entry.optJSONArray("messages")?.objects().orEmpty().takeLast(10000)) {
         if (m.has("eph") || m.has("kind") || m.optBoolean("deleted") || m.has("inv"))
             continue
-        val uid = m.s("uid")
+        val mine = m.s("from") == "me"
+        // The web client writes no uid for messages sent from that device and
+        // for the first message of an invitation.
+        val author = if (mine) myPerson else m.s("vk").ifEmpty { peer?.s("id").orEmpty() }
+        val uid = m.s("uid").ifEmpty { author + ":" + m.s("id") }
         if (runCatching { ref(uid) }.isFailure || !imported.add(uid)) continue
         val key = uid.substringBefore(':')
-        val mine = m.s("from") == "me"
         val person = byId[key]?.s("person") ?: if (mine) myPerson else key
         val item =
             obj(

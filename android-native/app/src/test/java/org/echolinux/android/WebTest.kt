@@ -187,4 +187,34 @@ class WebTest {
             assertArrayEquals(clear, Blobs.unpack(back.o("meta"), back.bin("ciphertext")))
         }
 
+    @Test
+    fun chatsMoveFromTheWeb() =
+        Web("tor").use { web ->
+            val friend = mobile()
+            val offer = web.ask("create" to true, "pq" to true)
+            val theirs = friend.accept(link(offer))
+            friend.receive(offer)
+            friend.receive(web.ask("events" to friend.events()))
+            web.talk(friend, theirs, "1")
+
+            val phone = mobile()
+            val device = phone.linkDevice()
+            val archive = web.ask("oldLink" to device.s("offer").substringAfter("#l="))
+            phone.receive(archive)
+            assertEquals(archive.s("linkCode"), device.linkCode())
+            phone.confirmDevice(device, true)
+            phone.receive(archive) // The new subscription returns the Welcome.
+            val job = phone.deviceJobs().single()
+            val sealed = archive.o("blobs").bin(job.o("meta").s("x"))
+            val clear = Blobs.unpack(job.o("meta"), sealed).decodeToString()
+            phone.finishJob(job.s("id"), Obj(clear))
+            val chat = phone.chats.single()
+            val expected = listOf("Hola!" to true, "Android 1" to false, "Web 1" to true)
+            assertEquals(expected, chat.history().map { it.s("text") to it.optBoolean("mine") })
+            // The web client names its own messages without their author. Replies need it.
+            assertEquals(theirs.history().map { it.s("uid") }, chat.history().map { it.s("uid") })
+            assertEquals("tor", chat.s("net"))
+            friend.receive(archive)
+            web.talk(phone, chat, "2")
+        }
 }

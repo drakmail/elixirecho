@@ -4,8 +4,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Code of several clients. It knows nothing about Qt, JNI or Android. The Android
-# build brings its own OpenSSL.
+# Code of several clients. It knows nothing about Qt, JNI, Android or Swift. The builds for
+# Android and macOS bring their own OpenSSL.
 if(NOT TARGET OpenSSL::Crypto)
     find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
 endif()

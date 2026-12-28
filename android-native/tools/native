@@ -24,18 +24,8 @@ for extra in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
     [[ -d "$extra" && ":$PATH:" != *":$extra:"* ]] && export PATH="$PATH:$extra"
 done
 jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-5}"
-version=3.5.10
-archive="$base/openssl-$version.tar.gz"
-mkdir -p "$base"
-if [[ ! -s "$archive" ]]; then
-    curl -fLsS --retry 3 "https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz" -o "$archive.part"
-    mv "$archive.part" "$archive"
-fi
-if command -v sha256sum >/dev/null 2>&1; then
-    echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  $archive" | sha256sum -c
-else
-    echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  $archive" | shasum -a 256 -c
-fi
+archive="$(shared-native/bin/openssl-source "$base")"
+openssl="$(basename "$archive" .tar.gz)"
 for abi in "${@:-x86_64}"; do
     case "$abi" in
       x86_64) arch=x86_64; target=x86_64-linux-android ;;
@@ -43,7 +33,7 @@ for abi in "${@:-x86_64}"; do
       *) echo "Unsupported ABI $abi" >&2; exit 2 ;;
     esac
     dir="$base/$abi"
-    ssl="$dir/openssl-$version"
+    ssl="$dir/$openssl"
     mkdir -p "$dir"
     if [[ ! -f "$ssl/.ready" ]]; then
         (

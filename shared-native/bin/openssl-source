@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The only place with the version of OpenSSL for the clients that bring their own. Downloads
+# the source to the given directory if it is not there yet, checks it and prints its path.
+set -euo pipefail
+version=3.5.10
+sha256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+mkdir -p "$1"
+archive="$(cd "$1" && pwd)/openssl-$version.tar.gz"
+if [[ ! -s "$archive" ]]; then
+    curl -fLsS --retry 3 "https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz" -o "$archive.part"
+    mv "$archive.part" "$archive"
+fi
+if command -v sha256sum >/dev/null; then
+    sha256sum -c <<<"$sha256  $archive" >&2
+else
+    shasum -a 256 -c <<<"$sha256  $archive" >&2
+fi
+echo "$archive"

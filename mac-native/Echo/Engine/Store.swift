@@ -17,8 +17,8 @@ final class Store {
     init(_ vault: Vault) throws {
         key = try vault.storageKey()
         let path = vault.directory.appendingPathComponent("history.sqlite").path
-        let migrated = try !vault.get("sqlite-v1").isEmpty
-        let flags = SQLITE_OPEN_READWRITE | (migrated ? 0 : SQLITE_OPEN_CREATE)
+        let created = try !vault.get("sqlite-v1").isEmpty
+        let flags = SQLITE_OPEN_READWRITE | (created ? 0 : SQLITE_OPEN_CREATE)
         guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else {
             throw EchoError("Cannot open Echo database. Restore the complete profile before continuing.")
         }
@@ -28,7 +28,7 @@ final class Store {
         try run("PRAGMA temp_store=MEMORY")
         var version = -1
         try run("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-        if version == 0 && !migrated {
+        if version == 0 && !created {
             try run(
                 "CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, data BLOB NOT NULL, PRIMARY KEY(bucket,id))"
             )
@@ -97,7 +97,7 @@ final class Store {
             throw error
         }
     }
-    func finishMigration() throws { try run("PRAGMA user_version=1") }
+    func finishCreation() throws { try run("PRAGMA user_version=1") }
 
     func count(_ bucket: String) throws -> Int {
         var count = 0

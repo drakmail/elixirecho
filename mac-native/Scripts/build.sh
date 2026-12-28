@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./Scripts/require-torkit.sh
+./Scripts/core.sh
 # Let Xcode register the final app with Launch Services, without a second copy in DerivedData.
 xcodebuild -quiet -project Echo.xcodeproj -scheme Echo -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath .build/DerivedData \

@@ -26,6 +26,7 @@ enum Panel {
     private(set) var targetRevision = 0
     var search = false
     var locked = false
+    var outdated = false
     var loading = true
     var error: String?
     var deleting: String?
@@ -61,7 +62,10 @@ enum Panel {
         }
         Task {
             defer { loading = false }
-            if let result = await perform("start", ["ru": AppLanguage.isRussian]) { locked = result == "locked" }
+            if let result = await perform("start", ["ru": AppLanguage.isRussian]) {
+                locked = result == "locked"
+                outdated = result == "outdated"
+            }
         }
     }
     func setTor(_ on: Bool) {
@@ -193,6 +197,8 @@ struct RootView: View {
         VStack(spacing: 0) {
             if model.loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.outdated {
+                OutdatedView()
             } else if model.locked {
                 UnlockView()
             } else if model.data.name == nil {

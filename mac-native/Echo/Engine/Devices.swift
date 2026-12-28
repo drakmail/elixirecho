@@ -67,11 +67,7 @@ extension Engine {
         {
             guard let st = c.group, st.own.identityFields.s("o").isEmpty, let admin = st.members[c.d.i("admin")]
             else { continue }
-            let keys = try st.suite.keys()
-            let cert = try st.suite.sign(st.signing, bytes("oc/v1/device|" + st.gid.hex + "|" + keys.0.hex))
-            let owner = st.suite == .pq ? st.own.key.sha.hex : st.own.key.hex
-            let local = try LocalPackage(
-                st.suite, credential(["o": owner, "c": cert.b64, "dv": l.d.s("label")]), keys)
+            let local = try st.device(l.d.s("label"))
             var e = c.d.only(
                 "tag", "name", "nameV", "kind", "pic", "peerName", "label", "role", "verified", "code", "relays",
                 "posts")
@@ -80,14 +76,14 @@ extension Engine {
                 .map { $0.filter { $0.key != "evt" } }
             entries.append(
                 e.plus([
-                    "groupId": st.gid.hex, "creator": admin.key.hex, "kp": local.packet.raw.b64,
+                    "groupId": st.gid.hex, "creator": admin.key.hex, "kp": local.raw.b64,
                     "priv": local.secrets.b64,
                 ]))
             requests.append(
                 (
                     c,
                     [
-                        "type": "device-add", "kp": local.message.b64, "key": keys.0.hex, "wt": l.d.s("wtOut"),
+                        "type": "device-add", "kp": local.message.b64, "key": local.key.hex, "wt": l.d.s("wtOut"),
                         "wk": l.d.s("wkOut"),
                     ]
                 ))
@@ -129,8 +125,8 @@ extension Engine {
                 l.d["buffer"] = Array((l.d.strings("buffer") + [content]).suffix(50))
                 return
             }
-            let priv = l.d.bin("priv").isEmpty ? l.d.j("priv").bin("d") : l.d.bin("priv")
-            let key = try channel(P256.KeyAgreement.PrivateKey(rawRepresentation: priv), env.bin("e"), l.d.bin("s"))
+            let sk = try P256.KeyAgreement.PrivateKey(rawRepresentation: l.d.bin("priv"))
+            let key = try channel(sk, env.bin("e"), l.d.bin("s"))
             let h = try key.decode("link", env.s("b"))
             try require(h.s("t") == "hello")
             installChannel(l, key)
@@ -205,7 +201,7 @@ extension Engine {
                     "kind", "name", "tag", "pic", "nameV", "label", "peerName", "relays", "role", "posts",
                     "messages"
                 ).plus(["admin": body.i("a"), "viaLink": l.id, "net": e.echoNetwork])
-                let c = conversation(state, fields)
+                let c = try conversation(state, fields)
                 c.system("system.historyRestored", ["device": l.d.s("label")])
                 pending.remove(at: i)
                 matched = true

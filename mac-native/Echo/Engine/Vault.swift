@@ -7,33 +7,52 @@ import Security
 /// Called exclusively on the protocol queue. The record name is authenticated with its contents.
 final class Vault {
     let directory: URL
+    /// The profile of versions with their own MLS. Nothing here can read its chats.
+    private let old: URL
     private let deviceKey: () throws -> SymmetricKey
     private var key: SymmetricKey?
     private var ring: URL { directory.appendingPathComponent("key.v1") }
     var protected: Bool { FileManager.default.fileExists(atPath: ring.path) }
 
     init(
-        directory: URL = URL.applicationSupportDirectory.appendingPathComponent("EchoMac"),
+        directory: URL = URL.applicationSupportDirectory.appendingPathComponent("Echo"),
         deviceKey: @escaping () throws -> SymmetricKey = Vault.keychainKey
     ) {
         self.directory = directory
+        old = directory.deletingLastPathComponent().appendingPathComponent("EchoMac")
         self.deviceKey = deviceKey
     }
 
     private var lockFD: Int32 = -1
+
+    var outdated: Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: old.path) && !fm.fileExists(atPath: directory.path)
+    }
+    /// Only after the person has agreed.
+    func discardOld() throws {
+        guard outdated else { return }
+        // The old version may still be running.
+        let fd = try lock(old)
+        defer { close(fd) }
+        try FileManager.default.removeItem(at: old)
+    }
 
     func acquire() throws {
         guard lockFD < 0 else { return }
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
+        lockFD = try lock(directory)
+    }
+    private func lock(_ directory: URL) throws -> Int32 {
         let fd = open(directory.appendingPathComponent(".profile.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw EchoError("Cannot open profile lock") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
             throw EchoError("Echo profile already in use")
         }
-        lockFD = fd
+        return fd
     }
     func release() {
         key = nil
@@ -154,21 +173,17 @@ final class Vault {
         try combined.write(to: path(for: name), options: .atomic)
     }
     // The disposable cache has its own extension. Never evict profile
-    // records or legacy attachments during size-based cleanup.
+    // records during size-based cleanup.
     private func cacheURL(_ hash: String) -> URL {
         path(for: "file-" + hash).deletingPathExtension().appendingPathExtension("blob")
     }
     func cached(_ hash: String) throws -> Data? {
         let url = cacheURL(hash)
-        if FileManager.default.fileExists(atPath: url.path) {
-            let box = try AES.GCM.SealedBox(combined: Data(contentsOf: url))
-            let clear = try AES.GCM.open(box, using: currentKey(), authenticating: bytes("blob/" + hash))
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-            return clear
-        }
-        let old = try get("file-" + hash)
-        guard !old.isEmpty else { return nil }
-        return ((try? object(bytes(old)).s("__u8")) ?? old).un64
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: url))
+        let clear = try AES.GCM.open(box, using: currentKey(), authenticating: bytes("blob/" + hash))
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return clear
     }
     func cache(_ hash: String, _ data: Data, limit: Int = 256 * 1_048_576) throws {
         let box = try AES.GCM.seal(data, using: currentKey(), authenticating: bytes("blob/" + hash))
@@ -195,11 +210,6 @@ final class Vault {
     }
     func removeCache(_ hash: String) throws {
         let url = cacheURL(hash)
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        try remove("file-" + hash)
-    }
-    func remove(_ name: String) throws {
-        let url = path(for: name)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 }

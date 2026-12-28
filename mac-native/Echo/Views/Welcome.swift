@@ -68,6 +68,28 @@ struct WelcomeView: View {
     }
 }
 
+struct OutdatedView: View {
+    @Environment(Messenger.self) var model
+    var body: some View {
+        VStack(spacing: 22) {
+            Logo()
+            Text(L("Your old chats cannot be opened")).font(.fig(26, 700))
+            Card {
+                Text(L("This version of Echo cannot read the chats of the old version."))
+                Text(
+                    L(
+                        "If you start over, your old chats, keys and settings will be deleted from this Mac. You will have to invite your contacts again."
+                    ))
+                Hint(L("Nothing has been deleted yet. The old version of Echo can still open these chats."))
+                Button(L("Delete old chats and start over")) {
+                    model.run("startOver", ["ru": AppLanguage.isRussian]) { _ in model.outdated = false }
+                }.buttonStyle(Pill(kind: .danger)).disabled(model.busy > 0)
+                Button(L("Quit Echo")) { NSApp.terminate(nil) }.buttonStyle(Pill(kind: .soft))
+            }.fixedSize(horizontal: false, vertical: true)
+        }.frame(width: 480).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct UnlockView: View {
     @Environment(Messenger.self) var model
     @State var pass = ""

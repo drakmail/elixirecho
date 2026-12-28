@@ -1,7 +1,7 @@
 import Foundation
 
-/// Legacy profiles did not have an explicit network. Only all-onion lists
-/// implied Tor. Unknown explicit values must never default to a direct route.
+/// Chats from another device may come without an explicit network. Only all-onion
+/// lists imply Tor. Unknown explicit values must never default to a direct route.
 extension Dictionary where Key == String, Value == Any {
     var echoNetwork: String {
         if self["net"] != nil { return s("net") }

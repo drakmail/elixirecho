@@ -36,7 +36,7 @@ extension Engine {
             if action == "unlink" { try unlink(l) } else { try confirm(l) }
         case "group":
             let group = try MLS(LocalPackage(.pq, credential()))
-            let c = conversation(
+            let c = try conversation(
                 group, ["kind": "group", "role": "creator", "name": text.cleanName, "tag": randomBytes(16).hex])
             if !params.s("avatar").isEmpty { c.d["pic"] = ["a": params.s("avatar"), "v": now] as J }
             c.system("system.groupCreated", ["name": text])
@@ -222,7 +222,7 @@ extension Engine {
     }
     // Strict chats only keep skipped message keys and previous epochs briefly,
     // including when a device switches back to stored messages.
-    func purgeKeys(_ c: Entry, _ time: Int) -> Bool {
+    func purgeKeys(_ c: Entry, _ time: Int) throws -> Bool {
         guard var st = c.group, c.d.i("purged") < time - 30000 else { return false }
         if c.d.j("strict").b("active") { c.d["purgeThrough"] = time + 1_200_000 }
         guard c.d.i("purgeThrough") > time else { return false }
@@ -235,12 +235,7 @@ extension Engine {
             clock[key] = since
             return false
         }
-        for (slot, chain) in st.current.chains {
-            for g in chain.skipped.keys where expired("g\(st.current.number):\(slot):\(g)") {
-                st.current.chains[slot]?.skipped[g] = nil
-            }
-        }
-        st.history.removeAll { expired("e\($0.number)") }
+        try st.forget(where: expired)
         c.d["keyClock"] = clock
         c.group = st
         return true
@@ -256,7 +251,7 @@ extension Engine {
                 _ = try execute("sendNow", ["id": c.id, "key": x.s("id")])
                 dirty = true
             }
-            if purgeKeys(c, time) { dirty = true }
+            if try purgeKeys(c, time) { dirty = true }
             let ephemeral = try c.history.ephemeral.compactMap { try c.history.get($0) }
             for var m in ephemeral
             where m.s("from") == "me" && m.s("status") == "sent" && m.s("delivery").isEmpty && !m.j("eph").isEmpty

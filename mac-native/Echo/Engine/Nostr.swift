@@ -1,39 +1,5 @@
 import Foundation
 
-enum Nostr {
-    static func sign(_ kind: Int, _ tags: [[String]], _ content: String) throws -> J {
-        let secret = [UInt8](randomBytes(32))
-        var pub = [UInt8](repeating: 0, count: 32)
-        var sig = [UInt8](repeating: 0, count: 64)
-        try require(echo_sign(secret, nil, &pub, nil) == 1)
-        let pk = B(pub).hex
-        let time = now / 1000
-        let tags = kind == 445 ? tags + [["expiration", String(time + 2_592_000)]] : tags
-        let id = try json([0, pk, time, kind, tags, content] as [Any]).sha
-        try require(echo_sign(secret, [UInt8](id), &pub, &sig) == 1)
-        return [
-            "pubkey": pk, "created_at": time, "kind": kind, "tags": tags, "content": content, "id": id.hex,
-            "sig": B(sig).hex,
-        ]
-    }
-    static func verifiedTag(_ event: J) throws -> String {
-        let kind = event.i("kind")
-        let pk = event.s("pubkey")
-        let time = event.i("created_at")
-        guard [445, 21445].contains(kind), time > 0, time <= now / 1000 + 600, pk.utf8.count == 64,
-            event.s("sig").utf8.count == 128,
-            let tags = event["tags"] as? [[String]],
-            let tag = tags.first(where: { $0.count == 2 && $0.first == "h" })?[1]
-        else { throw EchoError("Invalid Nostr event") }
-        let digest = try json([0, pk, time, kind, tags, event.s("content")] as [Any]).sha
-        let p = pk.unhex
-        let s = event.s("sig").unhex
-        try require(
-            digest.hex == event.s("id") && p.count == 32 && s.count == 64
-                && echo_verify([UInt8](p), [UInt8](digest), [UInt8](s)) == 1)
-        return tag
-    }
-}
 extension Engine {
     /// The tests compare both lists with shared-native/relays.txt.
     static let hosts = [

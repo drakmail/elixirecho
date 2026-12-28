@@ -22,7 +22,7 @@ enum Wake {
         let prk = salt.mac(ikm)
         let key = prk.expand(bytes("Content-Encoding: aes128gcm\0"), 16)
         let nonce = prk.expand(bytes("Content-Encoding: nonce\0"), 12)
-        return try cat(salt, u32(4096), u8(65), pub, key.seal(bytes("{\"c\":0}") + u8(2), nonce))
+        return try cat(salt, B([0, 0, 16, 0]), u8(65), pub, key.seal(bytes("{\"c\":0}") + u8(2), nonce))
     }
     static func request(_ target: J, _ ttl: Int) throws -> URLRequest {
         let address = target.s("e")

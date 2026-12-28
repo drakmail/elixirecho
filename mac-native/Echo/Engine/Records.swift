@@ -17,7 +17,7 @@ extension Dictionary where Key == String, Value == Any {
     func j(_ k: String) -> J { self[k] as? J ?? [:] }
     func rows(_ k: String) -> [J] { self[k] as? [J] ?? [] }
     func strings(_ k: String) -> [String] { self[k] as? [String] ?? [] }
-    func bin(_ k: String) -> B { s(k, j(k).s("__u8")).un64 }
+    func bin(_ k: String) -> B { s(k).un64 }
     func plus(_ fields: J) -> J { merging(fields) { _, new in new } }
     func only(_ keys: String...) -> J { filter { keys.contains($0.key) } }
     var uid: String { s("k") + ":" + s("i") }
@@ -105,15 +105,16 @@ final class Entry {
     var inv: J { d.j("invite") }
     var secret: B { d.bin("secret") }
     var suite: Suite {
-        group?.suite ?? (d.s("suite").contains("MLDSA") || inv.i("v") == 2 || d.b("pq") ? .pq : .classic)
+        group?.suite ?? (inv.i("v") == 2 || d.b("pq") ? .pq : .classic)
     }
     var ctl: String { bytes("oc/v1/ctl|" + tag).sha.prefix(16).hex }
     func validateMembership(_ next: MLS) throws {
         guard d.s("kind") != "group", let old = group else { return }
         // Compare full owner keys so certified devices still belong to their original person.
         let people = Set(old.members.values.map { old.owner($0) })
-        try require(people.count == 2 && Set(next.members.values.map { next.owner($0) }) == people,
-                    "Invalid direct chat membership")
+        try require(
+            people.count == 2 && Set(next.members.values.map { next.owner($0) }) == people,
+            "Invalid direct chat membership")
     }
     func install(_ state: MLS) {
         group = state
@@ -123,22 +124,18 @@ final class Entry {
         d["roster"] = state.roster
         d["myPerson"] = state.owner(state.own).short
         d["myIndex"] = state.index
-        d["epoch"] = state.current.number
+        d["epoch"] = state.epoch
         d["pq"] = state.suite == .pq
     }
     func archive() throws -> J {
         var out = d
-        if let group { out["mls"] = try JSONEncoder().encode(group).b64 }
+        out["mls"] = try group?.saved()
         return out
     }
     func restore() throws {
-        if !d.s("mls").isEmpty {
-            install(try JSONDecoder().decode(MLS.self, from: d.bin("mls")))
-            d["mls"] = nil
-        } else if !closed && !d.bin("stateBytes").isEmpty {
-            install(try MLS(legacy: d.bin("stateBytes")))
-            d["stateBytes"] = nil
-        }
+        guard d["mls"] != nil else { return }
+        install(try MLS(saved: d.j("mls")))
+        d["mls"] = nil
     }
     func ref(_ m: J) -> J {
         let pair = m.s("uid").split(separator: ":")

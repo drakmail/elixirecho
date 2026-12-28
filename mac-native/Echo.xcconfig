@@ -23,9 +23,10 @@ ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = YES
 CODE_SIGN_ENTITLEMENTS = Echo.entitlements
 ALWAYS_SEARCH_USER_PATHS = NO
 CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
-SWIFT_OBJC_BRIDGING_HEADER = Echo/Crypto/Bridge.h
-HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/Vendor/common"
+// The shared core, see Scripts/core.sh.
+SWIFT_INCLUDE_PATHS = $(inherited) "$(SRCROOT)/Core"
+LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/Core"
 
-OTHER_LDFLAGS = $(inherited) -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration
+OTHER_LDFLAGS = $(inherited) -lc++ -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration
 
 #include? "Echo.local.xcconfig"

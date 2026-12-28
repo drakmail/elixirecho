@@ -27,28 +27,23 @@ enum Reliability {
         for suite in [Suite.classic, .pq] {
             var admin = try MLS(LocalPackage(suite, bytes("{}")))
             let bob = try LocalPackage(suite, bytes("{}"))
-            let welcome = try admin.commit([bob.packet]).1
-            let peer = try MLS(welcome: welcome, local: bob, expected: admin.own.key)
-            let chat = e.conversation(peer, [:])
-            let local = e.conversation(admin, [:])
-            let stranger = try LocalPackage(suite, bytes("{}"))
+            let peer = try MLS(welcome: admin.commit(Package(suite, bob.message)).welcome, local: bob)
+            let chat = try e.conversation(peer, [:])
+            let local = try e.conversation(admin, [:])
+            let stranger = try Package(suite, LocalPackage(suite, bytes("{}")).message)
             var fork = admin
-            let attack = try fork.commit([stranger.packet]).0
+            let attack = try fork.commit(stranger).packet
             try require((try? e.receive(chat, attack.b64)) == nil, "Accepted a third person in a direct chat")
-            try require(chat.group?.current.number == peer.current.number && chat.members.count == 2)
+            try require(chat.group?.epoch == peer.epoch && chat.members.count == 2)
             let pending = e.pending.count
-            mustFail { _ = try e.commit(local, [stranger.packet]) }
-            try require(e.pending.count == pending && local.group?.current.number == admin.current.number)
+            mustFail { _ = try e.commit(local, stranger) }
+            try require(e.pending.count == pending && local.group?.epoch == admin.epoch)
 
-            let keys = try suite.keys()
-            let cert = try suite.sign(admin.signing, bytes("oc/v1/device|" + admin.gid.hex + "|" + keys.0.hex))
-            let owner = suite == .pq ? admin.own.key.sha.hex : admin.own.key.hex
-            let device = try LocalPackage(suite, json(["o": owner, "c": cert.b64, "dv": "Tablet"]), keys)
-            let valid = try admin.commit([device.packet]).0
+            let valid = try admin.commit(Package(suite, admin.device("Tablet").message)).packet
             try e.receive(chat, valid.b64)
             try require(chat.members.count == 3 && Set(chat.members.map { $0.s("person") }).count == 2)
 
-            let group = e.conversation(peer, ["kind": "group"])
+            let group = try e.conversation(peer, ["kind": "group"])
             try e.receive(group, attack.b64)
             try require(group.members.count == 3)
         }
@@ -63,6 +58,7 @@ enum Reliability {
         try crash(dir.appendingPathComponent("interrupted"))
         try historyIndex(dir.appendingPathComponent("index"))
         try await history(dir.appendingPathComponent("history"))
+        try await outdated(dir.appendingPathComponent("outdated"))
         try await delayed(dir)
         try await networks(dir.appendingPathComponent("networks"))
     }
@@ -74,7 +70,7 @@ enum Reliability {
         let db = try Store(vault)
         try db.transaction {
             try db.put("state", "root", ["value": "before"])
-            try db.finishMigration()
+            try db.finishCreation()
         }
         try db.transaction {
             try db.put("state", "root", ["value": "after"])
@@ -119,31 +115,6 @@ enum Reliability {
         let token = item.s("token")
         let event = item.j("event").s("id")
         let id = item.s("message")
-        // Upgrade a real 0.2-shaped group, including a stale manual retry.
-        let legacy = dir.appendingPathComponent("legacy")
-        let source = Vault(directory: legacy, deviceKey: { key })
-        let history = try c.history.order.compactMap { try c.history.get($0) }
-        let fields = try c.archive().plus(["messages": history])
-        let pending = item.filter { $0.key != "token" }
-        try source.set(
-            "swift-v1",
-            value: json(
-                [
-                    "me": ["name": "Test"], "convs": [fields],
-                    "pending": [pending, pending], "seen": a.ordered,
-                ] as J
-            ).string)
-        let migrated = try engine(legacy)
-        precondition(migrated.pending.count == 1 && migrated.pending[0].j("event").s("id") == event)
-        let groupCopy = try migrated.find(group)
-        try require(try groupCopy.history.get(id)?.s("text") == "survives restart")
-        precondition(groupCopy.group?.current.number == c.group?.current.number)
-        try migrated.transaction { for i in 0..<5003 { migrated.remember("seen-\(i)") } }
-        migrated.stop()
-        let resumed = try engine(legacy)
-        precondition(
-            resumed.seen.count == 5000 && resumed.ordered.first == "seen-3" && resumed.ordered.last == "seen-5002")
-        resumed.stop()
         a.connected = [0]
         a.pump()
         precondition(a.retry[token]?.attempts == 1)
@@ -172,7 +143,13 @@ enum Reliability {
         b.stop()
         let again = try engine(dir)
         precondition(again.pending.isEmpty)
+        try again.transaction { for i in 0..<5003 { again.remember("seen-\(i)") } }
         again.stop()
+        let resumed = try engine(dir)
+        precondition(
+            resumed.seen.count == 5000 && resumed.ordered.first == "seen-3" && resumed.ordered.last == "seen-5002")
+        try require(try resumed.find(group).group?.epoch == 0)
+        resumed.stop()
         print("PASS: exclusive profile, rollback, negative ACK, retries, restart, late/duplicate ACK, expiry")
     }
 
@@ -205,7 +182,7 @@ enum Reliability {
         let h = try b.find("chat").history
         precondition(b.store!.messageReads == 0 && h.order == order && h.latest == "new")
         precondition(h.unread == ["late"] && h.key("other:1") == "late")
-        // Simulate a pre-index SQLite profile, including a stale page from a newer client.
+        // Simulate an index for another language, including a stale page from a newer client.
         let db = b.store!
         var root = try db.required("state", "root")
         root["historyIndex"] = nil
@@ -236,18 +213,20 @@ enum Reliability {
     }
 
     static func history(_ dir: URL) async throws {
-        let old = Vault(directory: dir, deviceKey: { key })
         let count = ProcessInfo.processInfo.environment["ECHO_LARGE_TEST"] == "1" ? 100_000 : 1000
         var rows: [J] = (0..<count).map { i in
             ["id": String(i), "text": i == 7 ? "Секретный маяк" : "hello \(i)", "ts": i, "from": "me"]
         }
         rows[7]["uid"] = "author:7"
         rows[count - 1]["re"] = ["k": "author", "i": "7"]
-        let chat: J = ["id": "archive", "name": "History", "kind": "group", "messages": rows, "left": true]
-        try old.set("swift-v1", value: json(["me": ["name": "Old"], "convs": [chat]] as J).string)
         let started = now
         let a = try engine(dir)
-        let c = try a.find("archive")
+        let c = Entry(["id": "archive", "name": "History", "kind": "group", "messages": rows, "left": true])
+        try a.transaction {
+            a.chats.append(c)
+            c.importMessages()
+        }
+        let imported = now
         precondition(c.history.count == count)
         let result = try await object(bytes(a.command("search", ["text": "МАЯК"])))
         precondition(result.rows(c.id).first?.s("key") == "7")
@@ -266,7 +245,7 @@ enum Reliability {
         // One message, one index page, the chat and the profile root.
         precondition(a.store!.changes - changes == 4)
         a.stop()
-        let migrated = now
+        let closed = now
         let b = try engine(dir)
         let loaded = now
         precondition(b.store!.messageReads == 0)
@@ -282,14 +261,66 @@ enum Reliability {
         let path = dir.appendingPathComponent("history.sqlite")
         let data = try Data(contentsOf: path)
         precondition(data.range(of: bytes("edited")) == nil && data.range(of: bytes("hello 333")) == nil)
-        // A damaged/missing DB must never silently reimport the old profile.
+        // A damaged or missing database must never silently become a new profile.
         try bytes("broken").write(to: path)
         mustFail { _ = try engine(dir) }
         try FileManager.default.removeItem(at: path)
         mustFail { _ = try engine(dir) }
         print(
-            "PASS: \(count) legacy rows, search, paging, incremental write, corruption. Migration \(migrated-started) ms, reopen \(loaded-migrated) ms, latest page \(pageTime) ms"
+            "PASS: \(count) rows, search, paging, incremental write, corruption. Import \(imported-started) ms, reopen \(loaded-closed) ms, latest page \(pageTime) ms"
         )
+    }
+
+    /// The files of the old version stay as they are until the person agrees to lose them.
+    static func outdated(_ dir: URL) async throws {
+        let fm = FileManager.default
+        let old = dir.appendingPathComponent("EchoMac")
+        try fm.createDirectory(at: old, withIntermediateDirectories: true)
+        for name in ["history.sqlite", "device.v1", "key.v1", ".profile.lock"] {
+            try bytes("old " + name).write(to: old.appendingPathComponent(name))
+        }
+        func files() throws -> [String: Data] {
+            try Dictionary(
+                uniqueKeysWithValues: fm.contentsOfDirectory(atPath: old.path).map {
+                    ($0, try Data(contentsOf: old.appendingPathComponent($0)))
+                })
+        }
+        let before = try files()
+        let profile = dir.appendingPathComponent("Echo")
+        for _ in 0..<2 {
+            let peer = Peer(directory: profile, key: key)
+            for (action, params) in [("start", [:]), ("unlock", ["text": "test"])] as [(String, J)] {
+                let result = try await peer.engine.command(action, params)
+                try require(result == "outdated")
+            }
+            for action in ["profile", "tor", "password"] {
+                do {
+                    _ = try await peer.engine.command(action, ["text": "Test", "on": true])
+                    fatalError("Unexpected command: " + action)
+                } catch {}
+            }
+            peer.engine.stop()
+        }
+        // The old version is still running.
+        let running = open(old.appendingPathComponent(".profile.lock").path, O_RDWR)
+        try require(flock(running, LOCK_EX | LOCK_NB) == 0)
+        let peer = Peer(directory: profile, key: key)
+        do {
+            _ = try await peer.engine.command("startOver")
+            fatalError("Deleted a profile in use")
+        } catch {}
+        try require(try files() == before && !fm.fileExists(atPath: profile.path))
+        close(running)
+        var result = try await peer.engine.command("startOver")
+        try require(result == "ready" && !fm.fileExists(atPath: old.path) && peer.state.name == nil)
+        _ = try await peer.engine.command("profile", ["text": "New"])
+        peer.engine.stop()
+        // Now it cannot delete anything.
+        let again = Peer(directory: profile, key: key)
+        result = try await again.engine.command("startOver")
+        try require(result == "ready" && again.state.name == "New")
+        again.engine.stop()
+        print("PASS: a profile of the old version is kept until the person agrees")
     }
 
     static func delayed(_ dir: URL) async throws {

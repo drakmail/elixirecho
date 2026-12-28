@@ -31,10 +31,8 @@ extension Engine {
     func receive(_ c: Entry, _ content: String) throws {
         guard var st = c.group else { return }
         let packet = content.un64
-        let r = Wire(packet)
-        try r.expect(u32(0x10002) + st.gid.vec)
-        let epoch = try r.int(8)
-        if epoch > st.current.number {
+        let epoch = try st.epoch(of: packet)
+        if epoch > st.epoch {
             var buffer = c.d.rows("future")
             if buffer.count < 200 && content.utf8.count < 500000 {
                 buffer.append(["epoch": epoch, "packet": content, "at": now])
@@ -44,21 +42,20 @@ extension Engine {
             }
             return
         }
-        if epoch < st.current.number && !st.history.contains(where: { $0.number == epoch }) { return }
+        guard st.reads(epoch) else { return }
         switch try st.receive(packet, admin: c.d.i("admin")) {
         case .changed(let aad):
             try changed(c, st, aad)
-        case .removed:
-            if !c.d.rows("rekeys").isEmpty {
-                c.d["awaitingRekey"] = true
-                return
-            }
+        case .removed(let readmitted):
+            // The administrator has answered a request for new keys. The Welcome is on its way.
+            if readmitted && !(c.d.rows("rekeys").isEmpty && c.d.j("rejoin").isEmpty) { return }
             c.d["removed"] = true
             c.group = nil
-        case .message(_, let leaf, let data):
+        case .message(let index, let data):
             c.group = st
-            guard let sender = c.members.first(where: { $0.s("key") == leaf.key.short }) else { return }
+            guard let sender = c.members.first(where: { $0.i("index") == index }) else { return }
             try apply(c, sender, object(data))
+        case .obsolete: break
         }
     }
     func apply(_ c: Entry, _ sender: J, _ m: J, local: Bool = false, replay: Bool = false) throws {

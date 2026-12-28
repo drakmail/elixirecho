@@ -69,6 +69,7 @@
 "Delete for everyone" = "Удалить у всех";
 "Delete for me" = "Удалить у меня";
 "Delete message?" = "Удалить сообщение?";
+"Delete old chats and start over" = "Удалить старые чаты и начать заново";
 "Delete this chat?" = "Удалить чат?";
 "Details" = "Сведения";
 "Device name" = "Имя устройства";
@@ -111,6 +112,7 @@
 "Humour" = "Юмор";
 "I know their number or address" = "Я знаю номер или почту";
 "idle" = "отключено";
+"If you start over, your old chats, keys and settings will be deleted from this Mac. You will have to invite your contacts again." = "Если начать заново, старые чаты, ключи и настройки будут удалены с этого Mac. Собеседников придётся пригласить ещё раз.";
 "In System Settings, go to Notifications → Echo and turn on Allow Notifications." = "В Системных настройках выберите «Уведомления» → Echo и включите «Допуск уведомлений».";
 "Insightful" = "Содержательно";
 "Invitation declined" = "Приглашение отклонено";
@@ -164,6 +166,7 @@
 "None" = "Нет";
 "Not opened yet" = "Ещё не открыто";
 "Not sent, tap to retry" = "Не отправлено. Повторить";
+"Nothing has been deleted yet. The old version of Echo can still open these chats." = "Пока ничего не удалено. Старая версия Echo ещё может открыть эти чаты.";
 "Nothing to install" = "Ответ из браузера";
 "Notifications" = "Уведомления";
 "Notifications are disabled in macOS." = "Уведомления выключены в macOS.";
@@ -200,6 +203,7 @@
 "Publish" = "Опубликовать";
 "QR code" = "QR-код";
 "Question" = "Вопрос";
+"Quit Echo" = "Закрыть Echo";
 "React" = "Реакция";
 "Read QR code from image…" = "Прочитать QR-код с картинки…";
 "Read receipts" = "Отчёты о прочтении";
@@ -256,6 +260,7 @@
 "This chat is closed." = "Чат закрыт.";
 "This contact is a bot." = "Этот контакт — бот.";
 "This sharing service is unavailable. Copy the link instead." = "Сервис недоступен. Скопируйте ссылку для отправки.";
+"This version of Echo cannot read the chats of the old version." = "Эта версия Echo не может прочитать чаты старой версии.";
 "Time for a coffee ☕" = "Пора выпить кофе ☕";
 "To whom?" = "Кому?";
 "Today" = "Сегодня";
@@ -299,3 +304,4 @@
 "Your message is encrypted. You can share a link by text or email on the next screen." = "Сообщение будет зашифровано. На следующем экране вы сможете отправить ссылку по СМС или почте.";
 "Your name" = "Ваше имя";
 "Your name stays on this device: only the people you chat with see it." = "Ваше имя хранится на этом Mac. Его видят только ваши собеседники.";
+"Your old chats cannot be opened" = "Старые чаты нельзя открыть";

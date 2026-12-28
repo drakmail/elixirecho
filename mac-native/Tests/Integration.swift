@@ -174,6 +174,9 @@ import Foundation
             try Reliability.interrupt(URL(filePath: CommandLine.arguments[2]))
             return
         }
+        setvbuf(stdout, nil, _IOLBF, 0)
+        try MLSTests.check()
+        if CommandLine.arguments.last == "mls" { return }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: dir) }

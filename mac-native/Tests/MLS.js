@@ -19,10 +19,17 @@ const credential = {
 };
 if (Deno.args[2] === "start") {
   const pair = await m.generateKeyPackage({ credential, cipherSuite: suite });
-  put("web", m.encode(m.keyPackageEncoder, pair.publicPackage));
+  put(
+    "web",
+    encode({
+      version: m.protocolVersions.mls10,
+      wireformat: m.wireformats.mls_key_package,
+      keyPackage: pair.publicPackage,
+    }),
+  );
   put("private", m.encode(m.privateKeyPackageEncoder, pair.privatePackage));
 } else {
-  const keyPackage = m.decode(m.keyPackageDecoder, get("web"));
+  const keyPackage = decode("web").keyPackage;
   const privateKeys = m.decode(m.privateKeyPackageDecoder, get("private"));
   let state = await m.joinGroup({
     context,
@@ -44,7 +51,6 @@ if (Deno.args[2] === "start") {
       }
     }
   }
-  put("legacy", m.encode(m.clientStateEncoder, state));
   const result = await m.createApplicationMessage({
     context,
     state,

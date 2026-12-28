@@ -66,16 +66,21 @@ final class Engine: @unchecked Sendable {
             transport.queue.async { [self] in
                 do {
                     try require(!stopped, "Closed")
-                    if action == "start" || action == "unlock" {
+                    if ["start", "startOver", "unlock"].contains(action) {
+                        if action == "startOver" { try vault.discardOld() }
+                        if vault.outdated {
+                            continuation.resume(returning: "outdated")
+                            return
+                        }
                         try vault.acquire()
-                        if action == "start" {
+                        if action == "unlock" {
+                            try vault.unlock(params.s("text"))
+                        } else {
                             russian = params.b("ru")
                             if vault.protected {
                                 continuation.resume(returning: "locked")
                                 return
                             }
-                        } else {
-                            try vault.unlock(params.s("text"))
                         }
                         try start()
                         continuation.resume(returning: "ready")
@@ -169,15 +174,15 @@ final class Engine: @unchecked Sendable {
         seenCursor += 1
         if ordered.count > 5000 { seen.remove(ordered.removeFirst()) }
     }
-    func credential(_ extra: J = [:]) throws -> B {
+    func credential() throws -> B {
         var identity: J = ["n": me.s("name"), "d": newID()]
         if !me.s("avatar").isEmpty { identity["a"] = me.s("avatar") }
-        return try json(identity.plus(extra))
+        return try json(identity)
     }
-    func conversation(_ state: MLS, _ fields: J) -> Entry {
+    func conversation(_ state: MLS, _ fields: J) throws -> Entry {
         let c = Entry(
             [
-                "id": newID(), "kind": "direct", "created": now, "tag": state.export("nostr-tag", 16).hex,
+                "id": newID(), "kind": "direct", "created": now, "tag": try state.export("nostr-tag").hex,
                 "relays": relayURLs, "net": network,
             ].plus(fields))
         c.install(state)
@@ -189,7 +194,7 @@ final class Engine: @unchecked Sendable {
         guard let c = chats.first(where: { $0.id == id }) else { throw EchoError("Chat not found") }
         return c
     }
-    func commit(_ c: Entry, _ add: [Package], _ remove: [Int] = []) throws -> B {
+    func commit(_ c: Entry, _ add: Package? = nil, _ remove: [Int] = []) throws -> B {
         try checkNetwork(c)
         guard c.admin, var state = c.group, !c.closed else { throw EchoError("Administrator required") }
         let (packet, welcome) = try state.commit(add, remove: remove)

@@ -2,20 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./Scripts/require-torkit.sh
-mkdir -p .build/crypto
+./Scripts/core.sh
 xcrun swiftc Echo/EmojiCompletion.swift Tests/EmojiTests.swift -o .build/test-emoji
 .build/test-emoji
 xcrun swiftc Echo/NotificationPreferences.swift Tests/Notifications.swift -o .build/test-notifications
 .build/test-notifications
-(cd .build/crypto && xcrun clang -I../../Vendor/common -O2 -c ../../Echo/Crypto/*.c)
-compiler=(xcrun swiftc -D TESTING -import-objc-header Echo/Crypto/Bridge.h)
-"${compiler[@]}" Echo/Engine/Crypto.swift Echo/Engine/MLS*.swift Tests/MLSTests.swift .build/crypto/*.o -o .build/mlstest
-.build/mlstest
 tor=Vendor/TorKit.xcframework/macos-arm64_x86_64
-"${compiler[@]}" -I "$tor/Headers" "$tor/libtorkit.a" \
-    -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration -Xlinker -dead_strip \
-    Echo/TorKit.swift Echo/Engine/*.swift Echo/Models.swift Tests/Peer.swift Tests/Networks.swift \
-    Tests/Integration.swift Tests/Reliability.swift .build/crypto/*.o -o .build/test-echo
+xcrun swiftc -D TESTING -I Core -I "$tor/Headers" Core/libechocore.a "$tor/libtorkit.a" \
+    -lc++ -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration -Xlinker -dead_strip \
+    Echo/TorKit.swift Echo/Engine/*.swift Echo/Models.swift Tests/{Peer,Networks,Integration,Reliability,MLSTests}.swift \
+    -o .build/test-echo
 deno run --allow-net=127.0.0.1:17777 --config=../bots/deno.json ../tools/test-relay.js 17777 &
 pid=$!
 deno run --allow-net=127.0.0.1:17778 Tests/Blossom.js &

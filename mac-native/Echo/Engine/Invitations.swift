@@ -114,7 +114,7 @@ extension Engine {
         let secret = randomBytes(16)
         let suite = group?.suite ?? Suite.pq
         let kp = try group == nil ? LocalPackage(suite, credential()) : nil
-        guard let pub = kp?.packet.leaf.key ?? group?.group?.own.key, group?.admin != false else {
+        guard let pub = kp?.key ?? group?.group?.own.key, group?.admin != false else {
             throw EchoError("Administrator required")
         }
         var inv: J = [
@@ -128,7 +128,7 @@ extension Engine {
         ]
         record["groupConvId"] = group?.id
         record["contact"] = params["contact"]
-        record["kp"] = kp?.packet.raw.b64
+        record["kp"] = kp?.raw.b64
         record["priv"] = kp?.secrets.b64
         if !params.s("text").isEmpty { record["outbox"] = [queued(params.s("text"), "link")] }
         if shared, let group { record["approve"] = self.shared(group)?.d.b("approve") ?? false }
@@ -145,22 +145,22 @@ extension Engine {
         h["a"] = me["avatar"]
         h["m"] = e.d.rows("outbox").first?.only("id", "text", "ts")
         let pub: B
-        let sk: B
+        let sign: (B) throws -> B
         if e.d.s("kind") == "group" {
             let c = try find(e.d.s("groupConvId"))
             guard let state = c.group, c.admin else { throw EchoError("Administrator required") }
             h["g"] = ["name": c.d.s("name"), "ap": e.d.b("approve") ? 1 : 0] as J
             pub = state.own.key
-            sk = state.signing
+            sign = state.sign
         } else {
             let local = try e.package()
-            pub = local.packet.leaf.key
-            sk = local.sk
+            pub = local.key
+            sign = local.sign
             h["k"] = local.message.b64
         }
         let raw = try json(h).string
         let tag = e.secret.tag("hello")
-        let sig = try e.suite.sign(sk, bytes("oc/v1/hello|" + tag + "|" + raw))
+        let sig = try sign(bytes("oc/v1/hello|" + tag + "|" + raw))
         try publish(tag, e.secret.envelope("hello", ["h": raw, "spk": pub.b64, "sig": sig.b64]))
     }
     func accept(_ inv: J, _ reply: String = "") throws -> String {
@@ -186,22 +186,22 @@ extension Engine {
         ])
         if !reply.isEmpty { j.d["outbox"] = [queued(reply)] }
         if !h.s("k").isEmpty && !inv.b("bot") && h.j("g").isEmpty {
-            let kp = try Package(message: h.bin("k"))
+            let kp = try Package(suite, h.bin("k"))
             try require(kp.leaf.key == h.bin("spk") && kp.leaf.key.fingerprint == inv.s("f"))
-            var state = MLS(local)
-            let (_, w) = try state.commit([kp])
+            var state = try MLS(local)
+            let w = try state.commit(kp).welcome
             let hash = w.sha.hex
             let n = me.s("name")
-            let sig = try suite.sign(state.signing, bytes("oc/v1/welcome-back|\(tag)|\(hash)|\(n)"))
+            let sig = try state.sign(bytes("oc/v1/welcome-back|\(tag)|\(hash)|\(n)"))
             try publish(
                 tag,
                 secret.envelope("join", ["z": 1, "n": n, "w": w.b64, "spk": state.own.key.b64, "sig": sig.b64]))
-            let c = conversation(state, ["peerName": h.s("n").cleanName, "role": "invitee"])
+            let c = try conversation(state, ["peerName": h.s("n").cleanName, "role": "invitee"])
             j.d["zw"] = true
             j.d["kpHash"] = hash
             try joined(j, c, kp.leaf.key)
         } else {
-            j.d["kp"] = local.packet.raw.b64
+            j.d["kp"] = local.raw.b64
             j.d["priv"] = local.secrets.b64
             j.d["kpHash"] = local.message.sha.hex
             try publish(tag, secret.envelope("join", ["n": me.s("name"), "kp": local.message.b64]))
@@ -234,7 +234,7 @@ extension Engine {
         let c = try find(i.d.s("convId", i.d.s("groupConvId")))
         guard let st = c.group else { return }
         let tag = i.secret.tag("welcome")
-        let sig = try st.suite.sign(st.signing, bytes("oc/v1/refused|\(tag)|\(hash)"))
+        let sig = try st.sign(bytes("oc/v1/refused|\(tag)|\(hash)"))
         try publish(
             tag,
             i.secret.envelope(
@@ -254,12 +254,11 @@ extension Engine {
             let pub = body.bin("spk")
             let tag = i.secret.tag("join")
             try i.suite.verify(pub, bytes("oc/v1/welcome-back|\(tag)|\(hash)|" + body.s("n")), body.bin("sig"))
-            let state = try MLS(welcome: body.bin("w"), local: i.package(), expected: pub)
+            let state = try MLS(welcome: body.bin("w"), local: i.package())
             try require(state.index == 1 && state.members.count == 2 && state.members[0]?.key == pub)
-            c = conversation(state, i.d.only("label", "contact").plus(["peerName": n, "role": "inviter"]))
+            c = try conversation(state, i.d.only("label", "contact").plus(["peerName": n, "role": "inviter"]))
         } else {
-            let kp = try Package(message: body.bin("kp"))
-            try require(kp.suite == i.suite)
+            let kp = try Package(i.suite, body.bin("kp"))
             if i.d.b("shared") && !approved {
                 i.d["usedKpHashes"] = Array((i.d.strings("usedKpHashes") + [hash]).suffix(5000))
                 if i.d.b("approve") {
@@ -272,18 +271,18 @@ extension Engine {
             let w: B
             if i.d.s("kind") == "group" {
                 c = try find(i.d.s("groupConvId"))
-                w = try commit(c, [kp])
+                w = try commit(c, kp)
                 meta["g"] = ["name": c.d.s("name"), "tag": c.tag]
                 meta["a"] = c.d.i("admin")
             } else {
                 var group = try MLS(i.package())
-                w = try group.commit([kp]).1
-                c = conversation(group, i.d.only("label", "contact").plus(["peerName": n, "role": "inviter"]))
+                w = try group.commit(kp).welcome
+                c = try conversation(group, i.d.only("label", "contact").plus(["peerName": n, "role": "inviter"]))
             }
             let tag = i.secret.tag("welcome")
             let raw = try json(meta).string
             guard let st = c.group else { throw EchoError("Missing group") }
-            let sig = try st.suite.sign(st.signing, bytes("oc/v1/welcome|\(tag)|\(w.sha.hex)|\(hash)|\(raw)"))
+            let sig = try st.sign(bytes("oc/v1/welcome|\(tag)|\(w.sha.hex)|\(hash)|\(raw)"))
             try publish(
                 tag,
                 i.secret.envelope(
@@ -322,7 +321,7 @@ extension Engine {
         try j.suite.verify(pub, bytes("oc/v1/welcome|\(tag)|\(w.sha.hex)|\(hash)|\(raw)"), body.bin("sig"))
         let meta = try object(bytes(raw))
         let g = meta.j("g")
-        let state = try MLS(welcome: w, local: j.package(), expected: pub)
+        let state = try MLS(welcome: w, local: j.package())
         let admin = meta.i("a")
         try require(state.members[admin]?.key == pub)
         var data: J = ["peerName": meta.s("n").cleanName, "role": "invitee", "admin": admin]
@@ -332,7 +331,7 @@ extension Engine {
         } else {
             try require(state.members.count == 2 && admin == 0)
         }
-        let c = conversation(state, data)
+        let c = try conversation(state, data)
         try joined(j, c, pub)
     }
 }

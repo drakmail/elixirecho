@@ -115,9 +115,9 @@ struct SettingsView: View {
             Hint(
                 L("Beta. This client has not been independently audited."))
             if model.data.tor {
-                Text("https://github.com/leag1234/elixirecho").textSelection(.enabled)
+                Text("https://github.com/drakmail/elixirecho").textSelection(.enabled)
             } else {
-                Link("Echo · GPL-3.0", destination: URL(string: "https://github.com/leag1234/elixirecho")!)
+                Link("Echo · GPL-3.0", destination: URL(string: "https://github.com/drakmail/elixirecho")!)
             }
             Button(L("Licenses")) {
                 NSWorkspace.shared.open(Assets.root.appendingPathComponent("Licenses"))

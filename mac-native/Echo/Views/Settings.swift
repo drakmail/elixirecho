@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State var avatar = ""
     @State var removing: Device?
     @State private var showNotificationSettings = false
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     var body: some View {
         Card {
             HStack {
@@ -110,7 +111,7 @@ struct SettingsView: View {
             Button(L("Reconnect")) { model.run("wake") }.buttonStyle(Pill(kind: .soft))
         }
         Card {
-            Text("Echo · macOS 0.2").font(.fig(20, 600))
+            Text(verbatim: "Echo · macOS \(version)").font(.fig(20, 600))
             Hint(
                 L("Beta. This client has not been independently audited."))
             if model.data.tor {

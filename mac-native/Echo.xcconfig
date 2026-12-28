@@ -4,8 +4,8 @@ PRODUCT_BUNDLE_IDENTIFIER = org.elixirecho.mac
 PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = org.elixirecho.mac.debug
 // Local signatures have no Team ID for library validation of Echo.debug.dylib.
 ENABLE_DEBUG_DYLIB[config=Debug] = NO
-MARKETING_VERSION = 0.3.0
-CURRENT_PROJECT_VERSION = 3
+MARKETING_VERSION = 0.4.0
+CURRENT_PROJECT_VERSION = 4
 SDKROOT = macosx
 MACOSX_DEPLOYMENT_TARGET = 15.0
 SWIFT_VERSION = 5.0

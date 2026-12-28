@@ -777,6 +777,39 @@ function renderAsk() {
       h("button", { type: "button", class: `primary ask-ok${a.danger ? " ask-danger" : ""}`, onclick: () => done(true) }, a.ok),
       h("button", { type: "button", class: "muted", onclick: () => done(false) }, t("common.cancel"))));
 }
+
+function closePasteAsk() {
+  const a = ui.pasteAsk;
+  if (!a) return false;
+  if (a.preview) URL.revokeObjectURL(a.preview);
+  ui.pasteAsk = null;
+  render();
+  return true;
+}
+
+async function sendPasteAsk() {
+  const a = ui.pasteAsk;
+  if (!a) return;
+  if (a.preview) URL.revokeObjectURL(a.preview);
+  ui.pasteAsk = null;
+  render();
+  await sendPickedFile(a.file, a.input, a.onFile, a.conv);
+}
+
+function renderPasteAsk() {
+  const a = ui.pasteAsk;
+  if (!a) return null;
+  return h("div", { class: "sheet-backdrop", onclick: (e) => { if (e.target === e.currentTarget) closePasteAsk(); } },
+    h("div", { class: "sheet ask paste-ask", role: "dialog", "aria-modal": "true", "aria-label": t("paste.title", { name: a.name }) },
+      h("p", { class: "ask-title" }, t("paste.title", { name: a.name })),
+      a.preview
+        ? h("img", { class: "paste-preview", src: a.preview, alt: a.file.name })
+        : h("div", { class: "paste-file" }, icon("file"), h("span", { class: "att-name" }, a.file.name), h("span", { class: "hint" }, fmtSize(a.file.size))),
+      h("div", { class: "actions paste-actions" },
+        h("button", { type: "button", class: "primary paste-send", onclick: () => sendPasteAsk() }, t("paste.send")),
+        h("button", { type: "button", class: "muted", onclick: () => closePasteAsk() }, t("common.cancel")))));
+}
+
 function renderLinkAsk() {
   const a = ui.linkAsk;
   if (!a) return null;
@@ -1380,6 +1413,8 @@ function messageList(items, opts = {}) {
   return list;
 }
 
+let composerFile = null;
+
 function composer(onText, placeholder = t("chat.placeholder"), onFile = null, conv = null) {
   const sendBtn = h("button", { class: "send", type: "submit", "aria-label": t("chat.send"), onclick: (e) => {
     if (sendBtn.type === "button") { e.preventDefault(); startRecording(conv); }
@@ -1390,6 +1425,18 @@ function composer(onText, placeholder = t("chat.placeholder"), onFile = null, co
     if (ui.editing && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopEditing(); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   } });
+  const channel = view.name === "channel" ? client.convs.find((c) => c.id === view.id) : null;
+  composerFile = onFile ? { input, onFile, conv, name: channel ? convTitle(channel) : conv ? convTitle(conv) : "" } : null;
+  input.addEventListener("paste", (e) => {
+    // Text wins (Word, Excel and others add a picture of the copied text), except an address alone: what a
+    // browser's "Copy image" may add next to the image.
+    const text = (e.clipboardData?.getData("text/plain") || "").trim();
+    if (!onFile || (text && !/^(https?|data|blob|file):\S*$/i.test(text))) return;
+    const file = clipboardFile(e.clipboardData);
+    if (!file || !fileAccepted(file, onFile.accept)) return;
+    e.preventDefault();
+    askPasteFile(file, input, onFile, conv, composerFile.name);
+  });
   // In a group, "@" lists the members, narrowed as letters follow; a tap puts "@Name " in the text. The
   // people named this way are told (each one's Echo marks the message and says so in its notification).
   const others = conv?.kind === "group" ? (conv.people || []).filter((p) => !p.me) : [];
@@ -1488,21 +1535,94 @@ function attachButton(input, onFile, conv = null) {
     const file = picker.files[0];
     picker.value = "";
     if (!file) return;
-    ui.preparingFile = conv?.id || true; render(); // something shows at once
-    try {
-      const prepared = await prepareFile(file);
-      if (prepared.mime?.startsWith("image/")) prepared.preview = URL.createObjectURL(new Blob([prepared.bytes], { type: prepared.mime }));
-      if (prepared.bytes.length > MAX_FILE_BYTES) throw new Error(t("chat.fileTooBig", { size: fmtSize(prepared.bytes.length), max: fmtSize(MAX_FILE_BYTES) }));
-      const caption = input.value.trim();
-      input.value = "";
-      ui.preparingFile = null;
-      await onFile(prepared, caption);
-    } catch (e) { ui.preparingFile = null; notices.push(errText(e)); render(); }
+    await sendPickedFile(file, input, onFile, conv);
   } });
   return h("span", { class: "attach-wrap" }, picker,
     h("button", { type: "button", class: "icon-btn attach", "aria-label": t("chat.attachLabel"), title: t("chat.attach"),
       onclick: () => { if (!conv) { picker.accept = onFile.accept || ""; return picker.click(); } ui.panel = { kind: "attach", convId: conv.id }; render(); } }, icon("plus")));
 }
+
+function fileAccepted(file, accept = "") {
+  return !accept || accept.split(",").map((a) => a.trim().toLowerCase()).some((a) => {
+    if (a === "*" || a === "*/*") return true;
+    if (a.startsWith(".")) return file.name.toLowerCase().endsWith(a);
+    if (a.endsWith("/*")) return file.type.startsWith(a.slice(0, -1));
+    return file.type === a;
+  });
+}
+
+function clipboardFile(data) {
+  const files = Array.from(data?.files || []);
+  if (files.length) return files[0];
+  for (const item of Array.from(data?.items || [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) return file;
+  }
+  return null;
+}
+
+function askPasteFile(file, input, onFile, conv = null, name = "") {
+  if (filesOffTor()) { notices.push(t("tor.filesOff")); render(); return; }
+  if (meshOnly()) { notices.push(t("mesh.filesOff")); render(); return; }
+  const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+  ui.pasteAsk = { file, input, onFile, conv, name, preview };
+  render();
+  document.querySelector(".paste-send")?.focus();
+}
+
+async function sendPickedFile(file, input, onFile, conv = null) {
+  // The caption is taken before anything is drawn again: drawing makes a new message field (it keeps what was
+  // typed), and clearing the old one would leave the caption there after sending.
+  const field = () => (input.isConnected ? input : document.getElementById(input.id)) || input;
+  const caption = field().value.trim();
+  field().value = "";
+  ui.preparingFile = conv?.id || true; render(); // something shows at once
+  try {
+    const prepared = await prepareFile(file);
+    if (prepared.mime?.startsWith("image/")) prepared.preview = URL.createObjectURL(new Blob([prepared.bytes], { type: prepared.mime }));
+    if (prepared.bytes.length > MAX_FILE_BYTES) throw new Error(t("chat.fileTooBig", { size: fmtSize(prepared.bytes.length), max: fmtSize(MAX_FILE_BYTES) }));
+    ui.preparingFile = null;
+    await onFile(prepared, caption); // the preview stays: the message shows it while the photo goes out
+  } catch (e) {
+    ui.preparingFile = null; notices.push(errText(e)); render();
+    if (caption && !field().value) field().value = caption; // not sent: the caption comes back
+  }
+}
+
+function dropArea(e) {
+  const main = e.target instanceof Element ? e.target.closest("main") : null;
+  if (!main) return null;
+  return main.classList.contains("view-split") ? e.target.closest(".pane-main") : main;
+}
+
+function setDropHint(on) {
+  document.querySelector(".composer-wrap")?.classList.toggle("drop-hint", on);
+}
+
+for (const [event, fn] of [
+  ["dragenter", (e) => {
+    if (!composerFile || !dropArea(e) || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    setDropHint(true);
+  }],
+  ["dragover", (e) => {
+    if (!composerFile || !dropArea(e) || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDropHint(true);
+  }],
+  ["dragleave", (e) => { if (!dropArea(e)?.contains(e.relatedTarget)) setDropHint(false); }],
+  ["drop", async (e) => {
+    const area = dropArea(e);
+    if (!composerFile || !area || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    setDropHint(false);
+    const file = Array.from(e.dataTransfer.files || [])[0];
+    if (!file || !fileAccepted(file, composerFile.onFile.accept)) return;
+    askPasteFile(file, composerFile.input, composerFile.onFile, composerFile.conv, composerFile.name);
+  }],
+]) document.addEventListener(event, fn);
 
 // Someone opened a link: read the first message, answer it, join. Also the "waiting" screen.
 function renderJoin() {
@@ -1683,6 +1803,7 @@ function renderConvSheet() {
       ? [["conv.mute1h", 3600e3], ["conv.mute8h", 8 * 3600e3], ["conv.muteAlways", null]].map(([k, ms]) =>
           h("button", { type: "button", onclick: async () => { ui.convSheet = null; await client.setMuted(c.id, ms == null ? null : Date.now() + ms); render(); } }, icon("bell-off"), t(k)))
       : [h("button", { type: "button", onclick: () => { ui.convSheet.mute = true; render(); } }, icon("bell-off"), t("conv.mute"))]),
+    !c.archived ? h("button", { type: "button", onclick: async () => { ui.convSheet = null; await client.setPinned(c.id, !c.pinned); render(); } }, icon(c.pinned ? "pin-off" : "pin"), t(c.pinned ? "conv.unpin" : "conv.pin")) : null,
     c.kind === "channel" ? h("button", { type: "button", onclick: () => { ui.convSheet = null; go({ name: "channelInfo", id: c.id }); } }, icon("info"), t("channel.info")) : null,
     client.canRename(c) ? h("button", { type: "button", onclick: () => { ui.convSheet.rename = true; render(); } }, icon("pencil"), t("conv.rename")) : null,
     c.kind !== "channel" ? h("button", { type: "button", onclick: () => { ui.convSheet = null; ui.searchQ = ""; go({ name: "search", id: c.id }); } }, icon("search"), t("conv.search")) : null,
@@ -1720,6 +1841,7 @@ function renderHome({ archived = false } = {}) {
   const lastOf = (c) => c.kind === "channel" ? (c.posts || []).at(-1) : c.messages.filter((m) => m.kind !== "system").at(-1);
   const all = client.convs.slice().sort((a, b) => (lastOf(b)?.ts || b.created) - (lastOf(a)?.ts || a.created));
   const items = all.filter((c) => !!c.archived === archived);
+  if (!archived) items.sort((a, b) => a.pinned && b.pinned ? b.pinned - a.pinned : a.pinned ? -1 : b.pinned ? 1 : 0);
   const archivedCount = archived ? 0 : all.length - items.length;
   const pending = archived ? [] : client.invites.filter((i) => i.status === "pending" && i.kind !== "group");
   const waiting = archived ? [] : client.joins.filter((j) => j.status === "waiting");
@@ -1750,7 +1872,7 @@ function renderHome({ archived = false } = {}) {
       c.kind === "channel" ? channelAvatar(c) :
         avatar(convTitle(c), convPic(c, peer), { group: c.kind === "group", verified: c.verified, bot: !!peer?.bot, hue: hueOf(c) }),
       h("span", { class: "row-main" },
-        h("span", { class: "row-top" }, h("span", { class: "row-title" }, convTitle(c), peer?.bot ? botTag(peer.bot, peer.fpr) : null, client.isMuted(c) ? h("span", { class: "muted-mark", title: t("conv.muted"), "aria-label": t("conv.muted") }, icon("bell-off", "inline")) : null), h("span", { class: "row-time" }, fmtWhen(last?.ts || c.created))),
+        h("span", { class: "row-top" }, h("span", { class: "row-title" }, convTitle(c), peer?.bot ? botTag(peer.bot, peer.fpr) : null, c.pinned ? h("span", { class: "pinned-mark", title: t("conv.pinned"), "aria-label": t("conv.pinned") }, icon("pin", "inline")) : null, client.isMuted(c) ? h("span", { class: "muted-mark", title: t("conv.muted"), "aria-label": t("conv.muted") }, icon("bell-off", "inline")) : null), h("span", { class: "row-time" }, fmtWhen(last?.ts || c.created))),
         h("span", { class: "row-bottom" }, h("span", { class: "row-sub" }, ...preview(c)),
           c.mentions ? h("span", { class: "count mention-count", title: t("mention.badge") }, "@") : null,
           c.unread ? h("span", { class: "count" }, c.unread) : null))));
@@ -2100,16 +2222,19 @@ function renderChannelJoin() {
   if (!raw) return go({ name: "home" });
   if (!ui.channelPeek) {
     ui.channelPeek = { started: Date.now(), info: null };
-    client.peekChannel(raw).then((p) => {
-      ui.channelPeek.entry = p;
-      if (view.listing) return client.verifyChannelListing(p.info, view.listing, raw).then((ok) => { ui.channelPeek.listingOk = ok; render(); });
-      render();
-    }).catch(() => { ui.channelPeek.error = true; render(); });
+    client.peekChannel(raw).then((p) => { ui.channelPeek.entry = p; render(); }).catch(() => { ui.channelPeek.error = true; render(); });
     const peek = ui.channelPeek;
     setTimeout(() => { if (ui.channelPeek === peek && !peek.entry?.info) render(); }, CHANNEL_SLOW_MS + 100);
   }
   const slow = !ui.channelPeek.entry?.info && Date.now() - ui.channelPeek.started > CHANNEL_SLOW_MS;
   const info = ui.channelPeek.entry?.info;
+  // From the directory: the listing is checked against the owner once the channel's info has come (the look
+  // starts without it, so checking at once always failed and left "Joining is disabled").
+  if (view.listing && info && !ui.channelPeek.checking) {
+    const peek = ui.channelPeek;
+    peek.checking = true;
+    client.verifyChannelListing(info, view.listing, raw).then((ok) => { peek.listingOk = ok; if (ui.channelPeek === peek) render(); });
+  }
   const listingOk = !view.listing || ui.channelPeek.listingOk === true;
   return [h("header", { class: "bar" }, back(), h("h1", {}, t("channel.joinTitle"))),
     h("section", { class: "card" },
@@ -3788,6 +3913,7 @@ function viewHue() {
   return hueOf(client.convs.find((c) => c.id === view.id));
 }
 function render() {
+  composerFile = null;
   // Leaving the conversation gives up an edit in progress (the message stays as it was).
   if (ui.editing && !(view.name === "chat" && view.id === ui.editing.convId)) ui.editing = null;
   armMeshStatus();
@@ -3846,7 +3972,7 @@ function render() {
   if (content === undefined) return; // the view redirected and rendered already
   const noticeEls = notices.map((n, i) => h("div", { class: "notice", role: "alert" }, n,
     h("button", { class: "link", onclick: () => { notices.splice(i, 1); render(); } }, t("common.ok"))));
-  const kids = [topBar(), h("main", { class: mainClass, "data-hue": mainClass === "view-split" ? null : viewHue() }, ...noticeEls, ...[content].flat()), renderFooter(), renderSheet(), renderConvSheet(), renderPanel(), renderLinkAsk(), renderAsk()].filter(Boolean);
+  const kids = [topBar(), h("main", { class: mainClass, "data-hue": mainClass === "view-split" ? null : viewHue() }, ...noticeEls, ...[content].flat()), renderFooter(), renderSheet(), renderConvSheet(), renderPanel(), renderLinkAsk(), renderPasteAsk(), renderAsk()].filter(Boolean);
   // Most data changes (receipts, keys, profiles, a save) change nothing on screen: then the screen is left
   // as it is. Rebuilding it anyway reset what the browser holds there (the mouse's hover, which shows a
   // message's buttons on a computer; scrolling; a selection), and made the page flicker every few seconds.
@@ -4845,7 +4971,11 @@ async function start() {
     window.addEventListener("hashchange", () => { if (reinstallAsked() || answerHash() || transferAsked()) return; const tm = fromHash(); if (tm) { if (!client.me) takeIn(tm); return; } if (handoffAsked()) return; if (/[#&][ilc]=/.test(location.hash)) render(); else takeShared(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && view.name === "chat") render(); });
   window.addEventListener("resize", () => { if (ui.sheet) placeMsgMenu(); }); // the keyboard closing, the phone turned
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (ui.sheet || ui.emoji || ui.panel)) { ui.sheet = null; ui.emoji = false; ui.panel = null; render(); } });
+  document.addEventListener("keydown", (e) => {
+    if (ui.pasteAsk && e.key === "Escape") { e.preventDefault(); closePasteAsk(); return; }
+    if (ui.pasteAsk && e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendPasteAsk(); return; }
+    if (e.key === "Escape" && (ui.sheet || ui.emoji || ui.panel)) { ui.sheet = null; ui.emoji = false; ui.panel = null; render(); }
+  });
   render();
   takeShared();
   handoffAsked();

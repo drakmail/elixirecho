@@ -60,6 +60,11 @@ try {
   await stranger.shot("channel-dir-search-results");
   await stranger.clickText(".channel-dir-item .row", "Café public");
   await stranger.wait(`document.body.innerText.includes(${J(await stranger.T("channel.join"))})`, "the join screen");
+  // The listing is checked against the channel's owner: joining is allowed (it once said "Joining is disabled").
+  await stranger.wait(`[...document.querySelectorAll(".actions button.primary")].some((b) => !b.disabled)`, "the Join button is enabled", 20000);
+  if (await stranger.ev(`document.body.innerText.includes(${J(await stranger.T("channel.listingBad"))})`)) throw new Error("a genuine listing is said not to match its owner");
+  await stranger.ev(`[...document.querySelectorAll(".actions button.primary")].find((b) => !b.disabled).click(), 1`);
+  await stranger.wait(`window.__echo.client.convs.some((c) => c.kind === "channel" && c.name === "Café public")`, "joined from the directory", 20000);
   console.log("CHANNEL DIR UI OK");
   await Promise.all([owner.close(), stranger.close()]);
   Deno.exit(0);

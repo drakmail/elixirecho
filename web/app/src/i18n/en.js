@@ -75,6 +75,9 @@ export default {
   // --- conversation list ----------------------------------------------------------------------
   "home.title": "Chats",
   "conv.actions": "Chat actions",
+  "conv.pin": "Pin",
+  "conv.unpin": "Unpin",
+  "conv.pinned": "Pinned",
   "conv.archive": "Archive",
   "conv.unarchive": "Unarchive",
   "conv.delete": "Delete chat",
@@ -176,6 +179,8 @@ export default {
   "chat.deletedByYou": "You deleted this message",
   "chat.emojis": "Emojis",
   "chat.send": "Send",
+  "paste.title": "Send to {name}?",
+  "paste.send": "Send",
   "chat.attach": "Attach",
   "chat.attachLabel": "Attach a photo, video or file",
   "chat.fileTooBig": "File too large: {size} (max {max} in this prototype).",

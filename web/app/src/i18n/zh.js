@@ -68,6 +68,9 @@ export default {
   // --- conversation list ----------------------------------------------------------------------
   "home.title": "聊天",
   "conv.actions": "对话操作",
+  "conv.pin": "置顶",
+  "conv.unpin": "取消置顶",
+  "conv.pinned": "已置顶",
   "conv.archive": "归档",
   "conv.unarchive": "取消归档",
   "conv.delete": "删除对话",
@@ -169,6 +172,8 @@ export default {
   "chat.deletedByYou": "你删除了这条消息",
   "chat.emojis": "表情",
   "chat.send": "发送",
+  "paste.title": "发送到{name}？",
+  "paste.send": "发送",
   "chat.attach": "附件",
   "chat.attachLabel": "添加照片、视频或文件",
   "chat.fileTooBig": "文件过大：{size}（此原型版本上限为 {max}）。",

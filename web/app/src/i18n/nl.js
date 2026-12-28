@@ -67,6 +67,9 @@ export default {
   // --- conversation list ----------------------------------------------------------------------
   "home.title": "Chats",
   "conv.actions": "Acties voor het gesprek",
+  "conv.pin": "Vastmaken",
+  "conv.unpin": "Losmaken",
+  "conv.pinned": "Vastgemaakt",
   "conv.archive": "Archiveren",
   "conv.unarchive": "Uit archief halen",
   "conv.delete": "Gesprek verwijderen",
@@ -168,6 +171,8 @@ export default {
   "chat.deletedByYou": "Je hebt dit bericht verwijderd",
   "chat.emojis": "Emoji's",
   "chat.send": "Versturen",
+  "paste.title": "Versturen naar {name}?",
+  "paste.send": "Versturen",
   "chat.attach": "Bijvoegen",
   "chat.attachLabel": "Een foto, video of bestand bijvoegen",
   "chat.fileTooBig": "Bestand te groot: {size} (max. {max} in dit prototype).",

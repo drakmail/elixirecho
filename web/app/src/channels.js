@@ -776,7 +776,7 @@ export const channelMethods = {
       reactionKey: c.reactionKey ? { signKey: keyB64(c.reactionKey.signKey), publicKey: keyB64(c.reactionKey.publicKey) } : undefined,
       ...(c.public ? { public: true } : {}), ...(c.listingKey ? { listingKey: c.listingKey } : {}),
       ...(c.listingEventId ? { listingEventId: c.listingEventId } : {}), ...(c.listingAt ? { listingAt: c.listingAt } : {}),
-      ...(c.linkTime ? { linkTime: c.linkTime } : {}), ...(c.infoAt ? { infoAt: c.infoAt } : {}), ...(c.pending && Object.keys(c.pending).length ? { pending: c.pending } : {}), ...(c.closed ? { closed: true } : {}), ...(c.left ? { left: true } : {}), ...(c.muted ? { muted: c.muted } : {}),
+      ...(c.linkTime ? { linkTime: c.linkTime } : {}), ...(c.infoAt ? { infoAt: c.infoAt } : {}), ...(c.pending && Object.keys(c.pending).length ? { pending: c.pending } : {}), ...(c.closed ? { closed: true } : {}), ...(c.left ? { left: true } : {}), ...(c.muted ? { muted: c.muted } : {}), ...(c.pinned ? { pinned: c.pinned } : {}),
       ...(c.seenSent?.length ? { seenSent: c.seenSent } : {}), ...(c.hereAt ? { hereAt: c.hereAt } : {}), ...(c.audience && Object.keys(c.audience).length ? { audience: c.audience } : {}), ...(c.about ? { about: c.about } : {}), ...(c.pic ? { pic: c.pic } : {}),
     };
   },

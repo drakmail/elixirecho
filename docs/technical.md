@@ -1010,7 +1010,8 @@ the Contacts app shows in Echo.
 **The list of conversations.** A conversation opens on its latest message, and stays there while photos
 and videos above get their height (they load after the first drawing); only the person's own scrolling
 (finger, wheel, keys) moves it away, not the browser keeping what is on screen in place. A long press on
-a conversation (a right click on a computer) offers "Archive" (it moves under "Archived (n)" at the end of
+a conversation (a right click on a computer) offers "Pin" (it stays at the top of the list, on this device,
+the most recently pinned first; archiving unpins it), "Archive" (it moves under "Archived (n)" at the end of
 the list, and comes back by itself with a new message) and "Delete chat", which asks first: its messages
 and keys are erased from this device; a group is left first; in a 1:1, the other person keeps their
 messages, and what they write next no longer reaches this device. The tap of the finger lifted after a

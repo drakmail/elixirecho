@@ -1867,7 +1867,14 @@ export class Client {
   async setArchived(convId, on) {
     const conv = this.convs.find((c) => c.id === convId);
     if (!conv || !!conv.archived === !!on) return;
-    if (on) conv.archived = true; else delete conv.archived;
+    if (on) { conv.archived = true; delete conv.pinned; } else delete conv.archived;
+    await this.save();
+  }
+  // Pinned to the top of the list (on this device only), the most recently pinned first.
+  async setPinned(convId, on) {
+    const conv = this.convs.find((c) => c.id === convId);
+    if (!conv || !!conv.pinned === !!on) return;
+    if (on) { conv.pinned = Date.now(); delete conv.archived; } else delete conv.pinned;
     await this.save();
   }
   // Deleted from this device: its messages and keys. A group is left first (its members are told); the

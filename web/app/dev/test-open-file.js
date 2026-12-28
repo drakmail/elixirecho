@@ -38,7 +38,7 @@ try {
   await send("Page.enable");
   if (TEST_RELAY) {
     await send("Page.setBypassCSP", { enabled: true });
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.OC_TEST_RELAY = ${JSON.stringify(TEST_RELAY)};` });
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.OC_TEST_RELAY = ${JSON.stringify(TEST_RELAY)}; try { localStorage.setItem("oc-lang", "fr"); } catch {}` });
   }
   // The test turns the page's Content-Security-Policy off (to reach the local relay); the real app has no
   // "blob:" in connect-src, so fetching an object URL fails there: the same here.

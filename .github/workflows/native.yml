@@ -216,7 +216,8 @@ jobs:
 
   mac:
     name: macOS build and tests
-    runs-on: macos-26
+    # GitHub is short of macos-26 and cancels the job after 15 minutes without a runner. This one has Xcode 27.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 

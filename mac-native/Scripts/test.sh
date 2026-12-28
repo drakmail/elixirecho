@@ -10,7 +10,7 @@ xcrun swiftc Echo/NotificationPreferences.swift Tests/Notifications.swift -o .bu
 tor=Vendor/TorKit.xcframework/macos-arm64_x86_64
 xcrun swiftc -D TESTING -I Core -I "$tor/Headers" Core/libechocore.a "$tor/libtorkit.a" \
     -lc++ -lsqlite3 -llzma -framework IOKit -framework SystemConfiguration -Xlinker -dead_strip \
-    Echo/TorKit.swift Echo/Engine/*.swift Echo/Models.swift Tests/{Peer,Networks,Integration,Reliability,MLSTests}.swift \
+    Echo/TorKit.swift Echo/Engine/*.swift Echo/Models.swift Tests/{Peer,Networks,Integration,Interop,Reliability,MLSTests}.swift \
     -o .build/test-echo
 deno run --allow-net=127.0.0.1:17777 --config=../bots/deno.json ../tools/test-relay.js 17777 &
 pid=$!

@@ -177,6 +177,8 @@ import Foundation
         setvbuf(stdout, nil, _IOLBF, 0)
         try MLSTests.check()
         if CommandLine.arguments.last == "mls" { return }
+        try Interop.check()
+        if CommandLine.arguments.last == "interop" { return }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: dir) }

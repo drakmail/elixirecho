@@ -1,0 +1,4 @@
+module EchoCore {
+    header "EchoCore.h"
+    export *
+}

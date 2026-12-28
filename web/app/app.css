@@ -213,7 +213,7 @@ fieldset.people legend { font-weight: 600; padding: 0; float: left; width: 100%;
 .chat-calls { grid-column: 3; grid-row: 1; display: flex; }
 .chat-calls .icon-btn { height: 2.25rem; min-height: 0; } /* as wide as ever (an easy target), less tall: the bar stays compact */
 .chat-calls:empty { display: none; }
-.chat-head > .mode-line { grid-column: 2 / span 2; grid-row: 2; }
+.chat-head > .mode-line { grid-column: 2 / span 2; grid-row: 2; justify-self: start; max-width: 100%; justify-content: flex-start; } /* under the name, not centred (a 1:1's is a button) */
 .title-button { flex: 1; min-width: 0; min-height: 0; background: none; color: var(--text); padding: 0 var(--space-2) 0 0; justify-content: flex-start; text-align: left; gap: var(--space-3); font-weight: 400; border-radius: var(--radius-m); }
 .tb-text { display: flex; flex-direction: column; min-width: 0; }
 .title-button.static { display: flex; align-items: center; } /* a waiting invitation: not a button, same layout */

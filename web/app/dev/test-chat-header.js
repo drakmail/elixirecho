@@ -57,6 +57,8 @@ try {
   check(await ev(`!${header}.querySelector(".mode-badge") && !${header}.textContent.includes("Standard")`), "no mode badge, no 'Standard'");
   check(await ev(barOneLine), `the bar stays compact (${Math.round(await ev(`${header}.getBoundingClientRect().height`))} px high)`);
   check(await ev(lineWhole), "the state line is not cut (it has the width under the call buttons)");
+  const gap = await ev(`Math.abs(${modeLine}.querySelector(".i").getBoundingClientRect().left - document.querySelector(".chat-bar .chat-name .title").getBoundingClientRect().left)`);
+  check(gap < 3, `the state line starts under the name, not centred (${Math.round(gap)} px apart)`);
   await shot("0-one-to-one");
 
   // b. A long name ellipsizes, the call buttons stay on screen.

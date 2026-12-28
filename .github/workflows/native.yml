@@ -1,16 +1,18 @@
-# The Android and Linux clients. tests.yml is the workflow of the web client and comes from upstream.
+# The clients for Android, Linux and macOS. tests.yml is the workflow of the web client and comes from upstream.
 name: Native clients
 
 # All clients take code from shared-native, and their tests talk to the web client in web/app. The tests
-# of Android also use code from linux-native. There is no job for mac-native yet.
+# of Android also use code from linux-native. The tests of the Mac use both of them.
 on:
   pull_request:
     paths:
       - "android-native/**"
       - "bots/deno.json"
       - "linux-native/**"
+      - "mac-native/**"
       - "rust-toolchain.toml"
       - "shared-native/**"
+      - "tools/test-relay.js"
       - "web/app/**"
       - ".github/workflows/native.yml"
   push:
@@ -19,8 +21,10 @@ on:
       - "android-native/**"
       - "bots/deno.json"
       - "linux-native/**"
+      - "mac-native/**"
       - "rust-toolchain.toml"
       - "shared-native/**"
+      - "tools/test-relay.js"
       - "web/app/**"
       - ".github/workflows/native.yml"
 
@@ -42,7 +46,7 @@ jobs:
             qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland qt6-websockets \
             openssl libdatachannel zxing-cpp opus libvpx rustup deno sqlite xz zstd noto-fonts noto-fonts-emoji
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up a user and a locale like a desktop's
         run: |
@@ -77,7 +81,7 @@ jobs:
       - name: Install build dependencies
         run: pacman -Syu --noconfirm --needed git base-devel cmake openssl
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Test with the sanitizers
         run: shared-native/bin/test --sanitize -j2
@@ -94,7 +98,7 @@ jobs:
         working-directory: /
         run: pacman -Syu --noconfirm --needed git base-devel openssl rustup sqlite xz zstd
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         run: |
@@ -113,9 +117,9 @@ jobs:
     name: Android TURN tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -129,9 +133,9 @@ jobs:
       run:
         working-directory: android-native/services/push
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: android-native/services/push/go.mod
           cache-dependency-path: android-native/services/push/go.sum
@@ -174,7 +178,7 @@ jobs:
           pacman -Syu --noconfirm --needed git base-devel cmake qt6-base openssl \
             jdk17-openjdk rustup deno unzip curl perl sqlite xz zstd python pkgconf
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         run: rustup toolchain install --no-self-update
@@ -209,3 +213,34 @@ jobs:
         env:
           ANDROID_HOME: /opt/android-sdk
         run: android-native/tools/check-apk
+
+  mac:
+    name: macOS build and tests
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Deno and Qt for the tests
+        run: brew install deno qtbase
+
+      - name: Set up Rust
+        run: rustup toolchain install --no-self-update
+
+      - name: Build TorKit
+        run: mac-native/Scripts/torkit.sh
+
+      - name: Check that the bindings and the licences of the crates are current
+        run: git diff --exit-code mac-native/Echo mac-native/Resources
+
+      - name: Build OpenSSL and the shared core
+        run: mac-native/Scripts/core.sh
+
+      # Without it the tests skip the part with the Linux client.
+      - name: Build the reference peer
+        run: android-native/tools/host
+
+      - name: Run tests
+        run: mac-native/Scripts/test.sh
+
+      - name: Build the app
+        run: mac-native/Scripts/build.sh

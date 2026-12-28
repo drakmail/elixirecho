@@ -37,8 +37,6 @@ bash ./echo-push.txt 'Привет из терминала 👋'
 
 На чистом эмуляторе Android 14 с Google APIs без входа в аккаунт Google оба режима вернули HTTP 201. Android показал «Привет из curl 👋» и «Привет из терминала 👋». Перед каждой отправкой процесс приложения был завершён через `am kill`. Второй текст также проверен при выключенном экране в [принудительном глубоком Doze](https://developer.android.com/training/monitoring-device-state/doze-standby#testing_doze). Это единичная проверка на эмуляторе. На физическом устройстве доставка не проверялась.
 
-В локальном комплекте `dist/` находятся `Echo-Push-Lab.apk`, снимки экрана `app.png` и `notification.png` и контрольная сумма `SHA256SUMS`. Комплект не входит в Git и архив исходников.
-
 ## Сборка
 
 Нужны JDK 17, Android SDK Platform 36 и Build Tools 35.0.0. Укажите `ANDROID_HOME`. Из этого каталога запустите

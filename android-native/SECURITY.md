@@ -73,7 +73,7 @@ curl --fail --silent --show-error "$base/$version/aapt2-$version-linux.jar" | sh
 grep -F -A1 "name=\"aapt2-$version-linux.jar\"" android-native/gradle/verification-metadata.xml
 ```
 
-Сравните оба SHA-256. При расхождении остановите сборку и выясните причину. После согласованного обновления повторите сборку с `--dependency-verification strict`. Отдельно проверяйте SDK, NDK и нативные зависимости. Для архива OpenSSL задан [отдельный SHA-256](tools/native). Rust собирается с зафиксированным Cargo.lock.
+Сравните оба SHA-256. При расхождении остановите сборку и выясните причину. После согласованного обновления повторите сборку с `--dependency-verification strict`. Отдельно проверяйте SDK, NDK и нативные зависимости. Для архива OpenSSL задан [отдельный SHA-256](../shared-native/bin/openssl-source). Rust собирается с зафиксированным Cargo.lock.
 
 ## Перед распространением
 

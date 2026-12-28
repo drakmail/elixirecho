@@ -46,7 +46,7 @@
 
 ## Сборка APK
 
-Проверено на Linux x86-64 с JDK 17 и NDK r29. Версию Rust для всех клиентов задаёт [rust-toolchain.toml](../rust-toolchain.toml). Версия Gradle указана в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties), версии Android SDK и плагина — в [build.gradle.kts](app/build.gradle.kts). Нужны Android SDK Command-line Tools, rustup, CMake 3.22+, компилятор C++20, make, Perl, curl, tar и sha256sum. Укажите `JAVA_HOME` и `ANDROID_HOME`, добавьте `sdkmanager`, `adb` и Cargo в `PATH`. Команды выполняются из корня репозитория.
+Проверено на Linux x86-64 и macOS с JDK 17 и NDK r29. Версию Rust для всех клиентов задаёт [rust-toolchain.toml](../rust-toolchain.toml). Версия Gradle указана в [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties), версии Android SDK и плагина — в [build.gradle.kts](app/build.gradle.kts). Нужны Android SDK Command-line Tools, rustup, CMake 3.22+, компилятор C++20, make, Perl, curl, tar и sha256sum. Укажите `JAVA_HOME` и `ANDROID_HOME`, добавьте `sdkmanager`, `adb` и Cargo в `PATH`. Команды выполняются из корня репозитория.
 
 Перед запуском Gradle [проверьте контрольные суммы](SECURITY.md#проверка-зависимостей-сборки).
 
@@ -117,6 +117,7 @@ Gradle создаёт неподписанный `android-native/app/build/outpu
 | Локальные данные | [Vault](app/src/main/java/org/echolinux/android/Vault.kt), [Store](app/src/main/java/org/echolinux/android/Store.kt), Room, SQLCipher и [Android Keystore](https://developer.android.com/privacy-and-security/keystore) |
 | Уведомления | [PushPlan](app/src/main/java/org/echolinux/android/PushPlan.kt), [PushCatalog](app/src/main/java/org/echolinux/android/PushCatalog.kt), [адреса и ключи списка](app/src/main/res/raw/push_remote.json), [Wake](app/src/main/java/org/echolinux/android/Wake.kt), [Notifications](app/src/main/java/org/echolinux/android/Notifications.kt), [серверы](services/README.md), [инструкция для операторов](docs/push-operators.md) |
 | WebRTC | [CallController](app/src/main/java/org/echolinux/android/CallController.kt), [RtcEngine](app/src/main/java/org/echolinux/android/RtcEngine.kt) |
+| Лицензии | [licenses](licenses) и [shared-native/licenses](../shared-native/licenses). Приложение показывает их в настройках. Новую библиотеку Gradle нужно вписать туда же |
 
 Изменения состояния MLS, истории и исходящей очереди сохраняются одной транзакцией до отправки в сеть. Каждое сообщение хранится в отдельной строке. При изменении профиля Echo записывает только изменившиеся данные и проверяет версию предыдущей транзакции. В приложении нет JavaScript, WebView или Qt. Qt применяется только в эталонном клиенте на компьютере для [тестов совместимости](TESTING.md).
 

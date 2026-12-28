@@ -16,9 +16,9 @@ internal data class IceServerSpec(
 }
 
 /**
- * Fetches short-lived ICE/TURN credentials from a Cloudflare Realtime TURN Worker endpoint. Must
- * only be called after direct-media consent. Any network or parsing error returns an empty list so
- * calls fall back to the built-in STUN pool.
+ * Fetches short-lived ICE/TURN credentials from Echo's own server, see services/turn. Must only be
+ * called after direct-media consent. Any network or parsing error returns an empty list so calls
+ * fall back to the built-in STUN pool.
  */
 internal class TurnClient(
     private val endpoint: String,

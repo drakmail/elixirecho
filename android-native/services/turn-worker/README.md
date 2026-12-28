@@ -19,7 +19,7 @@
    wrangler secret put TURN_KEY_API_TOKEN
    wrangler deploy
    ```
-   Wrangler выведет URL вида `https://echo-turn.<ваш-поддомен>.workers.dev` (или привяжите свой домен, например `https://turn.aiomi.cloud/v1/turn`).
+   Wrangler выведет URL вида `https://echo-turn.<ваш-поддомен>.workers.dev` (или привяжите свой домен).
 4. Передайте URL при сборке Android (через `-PechoTurnEndpoint=...`, переменную `ECHO_TURN_ENDPOINT` или строку `echoTurnEndpoint=...` в `android-native/gradle.properties`):
    ```sh
    ./android-native/gradlew -p android-native :app:assembleRelease \
@@ -30,5 +30,5 @@
 
 - Клиент обращается к Worker только **после** явного согласия пользователя на звонок (`CallController.accept`).
 - Полученные креды кэшируются в памяти на время TTL (по умолчанию 1 час с запасом 60 с).
-- Если URL не задан или Worker недоступен, клиент автоматически откатывается на встроенный пул STUN-серверов.
+- Если Worker недоступен, клиент использует встроенный список серверов STUN. Без URL приложение собирается с адресом [своего сервера](../turn/README.md), а не без TURN.
 - Рекомендуется включить Rate Limiting в Cloudflare Dashboard для пути `/v1/turn` (например, 20 запросов/мин с IP).

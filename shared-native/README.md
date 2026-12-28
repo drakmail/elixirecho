@@ -1,8 +1,8 @@
 # Общий код клиентов Echo
 
-Здесь лежит код, который нужен нескольким клиентам. Он не зависит от Qt, JNI и Android.
+Здесь лежит код, который нужен нескольким клиентам. Он не зависит от Qt, JNI, Android и Swift.
 
-- Группы MLS, подписи Nostr и формат сохранённых чатов написаны на C++20. Их используют [Linux](../linux-native) и [Android](../android-native). Код собирается CMake на Linux, macOS и с NDK, нужен OpenSSL 3.5 или новее.
+- Группы MLS, подписи Nostr и формат сохранённых чатов написаны на C++20. Их используют [Linux](../linux-native), [Android](../android-native) и [macOS](../mac-native). Код собирается CMake на Linux, macOS и с NDK, нужен OpenSSL 3.5 или новее. Linux берёт OpenSSL из системы. Для Android и macOS его версия и контрольная сумма записаны в [openssl-source](bin/openssl-source).
 - [Встроенный Tor](#tor) написан на Rust.
 
 | Файл | Назначение |
@@ -12,6 +12,7 @@
 | [core/bytes.h](core/bytes.h) | Типы данных и кодировки. `Secret` затирает память перед освобождением. |
 | [core/snapshot.h](core/snapshot.h) | Формат сохранённых групп. Нужен только самому ядру и тестам. |
 | [relays.txt](relays.txt) | Ретрансляторы Echo. |
+| [bin/openssl-source](bin/openssl-source) | Загрузка и проверка исходников OpenSSL для Android и macOS. |
 | [tor](tor) | Встроенный клиент Tor. |
 | [web](web) | Веб-клиент как собеседник в тестах. |
 | [assets/raw/emoji.tsv](assets/raw/emoji.tsv) | Список эмодзи для подсказок. Каталог `raw` нужен ресурсам Android. |
@@ -54,7 +55,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | Файл | Назначение |
 | --- | --- |
 | [client.js](web/client.js) | Веб-клиент без браузера. |
-| [peer.js](web/peer.js) | Собеседник для Linux и Android: строка JSON на входе, строка JSON в ответ. Работает без прав на сеть и файлы. |
+| [peer.js](web/peer.js) | Собеседник для Linux, Android и macOS: строка JSON на входе, строка JSON в ответ. Работает без прав на сеть и файлы. |
 | [samples.json](web/samples.json) | Одинаковые сообщения для обоих. |
 
 ## Правила

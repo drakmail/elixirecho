@@ -296,12 +296,13 @@ extension Engine {
             ["url": $1, "state": connected.contains($0) ? "open" : connecting.contains($0) ? "connecting" : "idle"]
         }
         var ui: J = [
-            "tor": tor, "torStatus": torStatus.rawValue,
+            "tor": tor, "torStatus": torStatus.rawValue, "torPercent": Int(torProgress.percent),
             "revision": historyRevision, "chats": views, "chatOrder": chats.map(\.id),
             "posts": posts.sorted { $0.i("ts") > $1.i("ts") }, "links": devices, "mapped": mapped,
             "pass": vault.protected, "book": book,
             "receipts": prefs["readReceipts"] as? Bool != false, "relays": relays,
         ]
+        ui["torReason"] = torProgress.issue.flatMap { TorReason(rawValue: "\($0)")?.rawValue }
         ui["name"] = me["name"]
         ui["avatar"] = picture(["d": me.s("photo"), "a": me.s("avatar")])
         do {

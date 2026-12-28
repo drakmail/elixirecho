@@ -1,15 +1,26 @@
-"""Collect dependency notices from the locked Cargo sources for both Mac targets."""
+"""Collect the notices of what the library for the Mac contains, for both architectures."""
 from collections import defaultdict
 import json
 from pathlib import Path
 import subprocess
 
+mac = Path(__file__).resolve().parents[1]
+crate = mac.parent / "shared-native/tor/swift"
+
+
+def cargo(*args):
+    return subprocess.check_output(["cargo", *args, "--locked", "--offline"], cwd=crate, text=True)
+
+
 packages = {}
 for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
-    metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target
-    ]))
-    packages.update({p["id"]: p for p in metadata["packages"] if p["source"]})
+    metadata = json.loads(cargo("metadata", "--format-version", "1", "--filter-platform", target))
+    # The metadata covers all clients, the tree only this one.
+    tree = cargo("tree", "--target", target, "--edges", "normal,build", "--prefix", "none", "--format", "{p}")
+    used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
+    packages.update({
+        p["id"]: p for p in metadata["packages"] if p["source"] and (p["name"], "v" + p["version"]) in used
+    })
 
 tokio = next(p for p in packages.values() if p["name"] == "tokio")
 mit = (Path(tokio["manifest_path"]).parent / "LICENSE").read_text().strip()
@@ -36,4 +47,4 @@ for package in sorted(packages.values(), key=lambda p: p["id"]):
 
 for text, crates in notices.items():
     out.extend(["=" * 72, ", ".join(crates), "", text, ""])
-Path("../Resources/Licenses/TorKit.txt").write_text("\n".join(out))
+(mac / "Resources/Licenses/TorKit.txt").write_text("\n".join(out))

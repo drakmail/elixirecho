@@ -28,6 +28,7 @@
 | --- | --- | --- |
 | [socks](tor/socks) | Linux | Локальный SOCKS5 с паролем. Qt умеет ходить в Tor только так. Адреса `.onion` отклоняются. |
 | [streams](tor/streams) | Android | Потоки с номерами через C. Локального порта нет. |
+| [swift](tor/swift) | macOS | WebSocket и HTTP через UniFFI, шифрует rustls. Локального порта нет. Привязки создаёт [bindgen](tor/bindgen). |
 
 ```sh
 cd shared-native/tor

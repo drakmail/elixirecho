@@ -35,6 +35,10 @@ extension Reliability {
         _ = try await command("tor", ["on": true])
         _ = try await command("profile", ["text": "Test"])
         try require(peer.state.tor && peer.state.torStatus == .failed && !peer.state.online)
+        // TorKit refuses this folder before it uses the network.
+        engine.transport.queue.sync { engine.follow(folder: "relative") }
+        try await peer.wait("reason of the failure") { $0.torStatus == .failed && $0.torReason == .storage }
+        try require(engine.transport.queue.sync { engine.torSession == nil && engine.routeForNetwork == nil })
         let tor = try await command("group", ["text": "Private"])
         _ = try await command("send", ["id": tor, "text": "Queued"])
         _ = try await command("invite", ["name": "Pending"])
@@ -100,6 +104,6 @@ extension Reliability {
             try require(e.pending.contains { $0.j("event").s("id") == event && e.activeJob($0) })
             try require(!e.subscriptions.contains(try e.find(direct).tag))
         }
-        print("PASS: network separation, invite masks, paused deliveries, failed bootstrap and restart")
+        print("PASS: network separation, invite masks, paused deliveries, failed bootstrap, its reason and restart")
     }
 }

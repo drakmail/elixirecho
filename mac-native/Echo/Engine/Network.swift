@@ -50,6 +50,7 @@ extension Engine {
         torSession?.shutdown()
         torSession = nil
         torStatus = .idle
+        torProgress = TorProgress(percent: 0, failed: false, issue: nil)
         for task in transferTasks.values { task.cancel() }
         connecting = []
         connected = []
@@ -65,32 +66,45 @@ extension Engine {
             torStatus = .failed
             snapshot()
         #else
-            do {
-                let client = try TorSession()
-                torSession = client
-                torStatus = .starting
-                snapshot()
-                let directory = vault.directory.appendingPathComponent("Arti").path
-                Task { [weak self] in
-                    let ok = (try? await client.bootstrap(directory: directory)) != nil
-                    self?.transport.queue.async { [weak self] in
-                        guard let self, torSession === client, !stopped else { return }
-                        if ok {
-                            torStatus = .ready
-                            wake()
-                            pump()
-                            drain()
-                            snapshot()
-                        } else {
-                            torFailed()
-                        }
-                    }
-                }
-            } catch { torFailed() }
+            follow(folder: vault.directory.appendingPathComponent("Arti").path)
         #endif
     }
 
+    func follow(folder: String) {
+        guard let client = try? TorSession(folder: folder) else { return torFailed() }
+        torSession = client
+        torStatus = .starting
+        torProgress = TorProgress(percent: 0, failed: false, issue: nil)
+        snapshot()
+        Task { [weak self] in
+            // Ends after the shutdown of the session.
+            while let progress = await client.nextStatus() {
+                self?.transport.queue.async { [weak self] in self?.torChanged(client, progress) }
+            }
+        }
+        transport.queue.asyncAfter(deadline: .now() + 180) { [weak self] in
+            if let self, torSession === client, torStatus == .starting { torFailed() }
+        }
+    }
+
+    private func torChanged(_ client: TorSession, _ progress: TorProgress) {
+        guard torSession === client, !stopped else { return }
+        torProgress = progress
+        if progress.failed { return torFailed() }
+        if progress.percent == 100 && torStatus == .starting {
+            torStatus = .ready
+            wake()
+            pump()
+            drain()
+        }
+        snapshot()
+    }
+
+    /// Keeps the reason. Relays and transfers of the old session cannot recover.
     private func torFailed() {
+        transport.reset()
+        connecting = []
+        connected = []
         torSession?.shutdown()
         torSession = nil
         torStatus = .failed

@@ -280,13 +280,12 @@ void uniffi_torkit_fn_free_torsession(uint64_t handle, RustCallStatus *_Nonnull 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_CONSTRUCTOR_TORSESSION_NEW
 #define UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_CONSTRUCTOR_TORSESSION_NEW
-uint64_t uniffi_torkit_fn_constructor_torsession_new(RustCallStatus *_Nonnull out_status
-
+uint64_t uniffi_torkit_fn_constructor_torsession_new(RustBuffer folder, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_METHOD_TORSESSION_BOOTSTRAP
-#define UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_METHOD_TORSESSION_BOOTSTRAP
-uint64_t uniffi_torkit_fn_method_torsession_bootstrap(uint64_t ptr, RustBuffer directory
+#ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_METHOD_TORSESSION_NEXT_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_METHOD_TORSESSION_NEXT_STATUS
+uint64_t uniffi_torkit_fn_method_torsession_next_status(uint64_t ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_FN_METHOD_TORSESSION_OPEN_SOCKET
@@ -596,9 +595,9 @@ uint16_t uniffi_torkit_checksum_method_toroperation_progress(void
 
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_CHECKSUM_METHOD_TORSESSION_BOOTSTRAP
-#define UNIFFI_FFIDEF_UNIFFI_TORKIT_CHECKSUM_METHOD_TORSESSION_BOOTSTRAP
-uint16_t uniffi_torkit_checksum_method_torsession_bootstrap(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_TORKIT_CHECKSUM_METHOD_TORSESSION_NEXT_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_TORKIT_CHECKSUM_METHOD_TORSESSION_NEXT_STATUS
+uint16_t uniffi_torkit_checksum_method_torsession_next_status(void
 
 );
 #endif

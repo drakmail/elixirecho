@@ -1,6 +1,7 @@
 import Foundation
 
 enum TorStatus: String, Decodable { case idle, starting, ready, failed }
+enum TorReason: String, Decodable { case storage, network, filtered, clock, directory, unreachable }
 
 struct EchoState: Decodable {
     var name: String?
@@ -22,6 +23,8 @@ struct EchoState: Decodable {
     var receipts = true
     var tor = false
     var torStatus = TorStatus.idle
+    var torPercent = 0
+    var torReason: TorReason?
     func onNetwork(_ chat: Chat) -> Bool { chat.net == (tor ? "tor" : "clear") }
     var relays: [Relay] = []
 

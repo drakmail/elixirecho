@@ -31,6 +31,8 @@
 "Cancel" = "Отмена";
 "Cancel (action)" = "Отменить";
 "Cancel pairing" = "Отменить привязку";
+"Cannot access Tor state or cache" = "Нет доступа к данным или кешу Tor";
+"Cannot reach the Tor network" = "Не удалось подключиться к сети Tor";
 "Category" = "Категория";
 "Change passphrase" = "Изменить пароль";
 "Chat colour" = "Цвет чата";
@@ -41,13 +43,14 @@
 "Chats" = "Чаты";
 "Chats stay on the network where you started them. You can read both histories. Only chats on the current network can send or receive messages." = "Чаты остаются в той сети, где вы их начали. Читать историю можно в обоих режимах. Отправка и получение сообщений работают только в текущей сети.";
 "Check that both devices show the same code." = "Убедитесь, что на обоих устройствах показан один и тот же код.";
+"Check the system clock" = "Проверьте системное время";
 "Close" = "Закрыть";
 "Close poll" = "Завершить опрос";
 "Coloured bubbles" = "Цветные сообщения";
 "Compare these ten emoji in person or over a trusted call. They should match in the same order." = "Сверьте эти десять эмодзи при встрече или по доверенному каналу связи. Порядок должен совпадать.";
 "Connected via Tor" = "Подключено через Tor";
 "connecting" = "подключение";
-"Connecting to Tor…" = "Подключение к Tor…";
+"Connecting to Tor · %ld%%" = "Подключение к сети Tor · %ld%%";
 "Contacts" = "Контакты";
 "Continue" = "Продолжить";
 "Conversation opened" = "Чат открыт";
@@ -146,6 +149,7 @@
 "Mute notifications" = "Без уведомлений";
 "Name" = "Имя";
 "Network" = "Сеть";
+"Network error" = "Ошибка сети";
 "New contact" = "Новый контакт";
 "New group" = "Новая группа";
 "New message" = "Новое сообщение";
@@ -256,7 +260,9 @@
 "To whom?" = "Кому?";
 "Today" = "Сегодня";
 "Tor connected. Waiting for relays…" = "Tor подключён. Ждём ретрансляторы…";
-"Tor unavailable. Retrying automatically." = "Tor недоступен. Echo повторит попытку автоматически.";
+"Tor directory unavailable" = "Каталог сети Tor недоступен";
+"Tor traffic may be filtered" = "Возможна фильтрация трафика Tor";
+"Tor unavailable · Retrying" = "Tor недоступен · Повтор";
 "Tor · Paused" = "Tor · На паузе";
 "Touching" = "Трогательно";
 "Turn off" = "Отключить";

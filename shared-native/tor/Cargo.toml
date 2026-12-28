@@ -2,7 +2,7 @@
 # An app links the static library of its own front, so it does not get the code of the others.
 [workspace]
 resolver = "3"
-members = ["core", "socks", "streams"]
+members = ["core", "socks", "streams", "swift", "bindgen"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,3 +22,11 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [profile.dev]
 debug = 0
+
+# The app for macOS contains the library twice, for both architectures, so its size matters.
+[profile.mac]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

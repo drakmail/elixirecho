@@ -486,6 +486,22 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
+    typealias FfiType = UInt8
+    typealias SwiftType = UInt8
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -495,6 +511,30 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     }
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
         writeInt(&buf, lower(value))
     }
 }
@@ -703,12 +743,19 @@ public func FfiConverterTypeTorOperation_lift(_ handle: UInt64) throws -> TorOpe
 
 public protocol TorSessionProtocol: AnyObject, Sendable {
 
-    func bootstrap(directory: String) async throws
+    /**
+     * Returns the current status at the first call and then waits for changes.
+     * Returns nothing after the end of the session.
+     */
+    func nextStatus() async  -> TorProgress?
 
     func openSocket(host: String, operation: TorOperation) async throws  -> TorSocket
 
     func request(host: String, path: String, upload: Data?, authorization: String, limit: UInt32, operation: TorOperation) async throws  -> Data
 
+    /**
+     * Ends all connections. It does not wait for them.
+     */
     func shutdown()
 
 }
@@ -751,11 +798,16 @@ open class TorSession: TorSessionProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_torkit_fn_clone_torsession(self.handle, $0) }
     }
-public convenience init()throws  {
+    /**
+     * Starts to connect at once, see next_status. The state of Tor stays in the folder.
+     * A session waits for the end of the previous one with the same folder.
+     */
+public convenience init(folder: String)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeTorError_lift) {
         uniffiCallStatus in
-    uniffi_torkit_fn_constructor_torsession_new(uniffiCallStatus
+    uniffi_torkit_fn_constructor_torsession_new(
+        FfiConverterString.lower(folder),uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -773,19 +825,24 @@ public convenience init()throws  {
 
 
 
-open func bootstrap(directory: String)async throws   {
+    /**
+     * Returns the current status at the first call and then waits for changes.
+     * Returns nothing after the end of the session.
+     */
+open func nextStatus()async  -> TorProgress?  {
     return
-        try  await uniffiRustCallAsync(
+        try!  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_torkit_fn_method_torsession_bootstrap(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(directory)
+                uniffi_torkit_fn_method_torsession_next_status(
+                        self.uniffiCloneHandle()
                 )
             },
-            pollFunc: ffi_torkit_rust_future_poll_void,
-            completeFunc: ffi_torkit_rust_future_complete_void,
-            freeFunc: ffi_torkit_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeTorError_lift
+            pollFunc: ffi_torkit_rust_future_poll_rust_buffer,
+            completeFunc: ffi_torkit_rust_future_complete_rust_buffer,
+            freeFunc: ffi_torkit_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeTorProgress.lift,
+            errorHandler: nil
+
         )
 }
 
@@ -821,6 +878,9 @@ open func request(host: String, path: String, upload: Data?, authorization: Stri
         )
 }
 
+    /**
+     * Ends all connections. It does not wait for them.
+     */
 open func shutdown()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_torkit_fn_method_torsession_shutdown(
@@ -1019,6 +1079,76 @@ public func FfiConverterTypeTorSocket_lift(_ handle: UInt64) throws -> TorSocket
 
 
 
+public struct TorProgress: Equatable, Hashable {
+    /**
+     * 100 once Tor is ready.
+     */
+    public var percent: UInt8
+    /**
+     * This session is over. Otherwise it may still recover from the issue.
+     */
+    public var failed: Bool
+    public var issue: TorIssue?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * 100 once Tor is ready.
+         */percent: UInt8,
+        /**
+         * This session is over. Otherwise it may still recover from the issue.
+         */failed: Bool, issue: TorIssue?) {
+        self.percent = percent
+        self.failed = failed
+        self.issue = issue
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorProgress: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorProgress: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorProgress {
+        return
+            try TorProgress(
+                percent: FfiConverterUInt8.read(from: &buf),
+                failed: FfiConverterBool.read(from: &buf),
+                issue: FfiConverterOptionTypeTorIssue.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TorProgress, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.percent, into: &buf)
+        FfiConverterBool.write(value.failed, into: &buf)
+        FfiConverterOptionTypeTorIssue.write(value.issue, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorProgress_lift(_ buf: RustBuffer) throws -> TorProgress {
+    return try FfiConverterTypeTorProgress.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTorProgress_lower(_ value: TorProgress) -> RustBuffer {
+    return FfiConverterTypeTorProgress.lower(value)
+}
+
+
 public
 enum TorError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -1107,6 +1237,110 @@ public func FfiConverterTypeTorError_lift(_ buf: RustBuffer) throws -> TorError 
     return FfiConverterTypeTorError.lower(value)
 }
 
+
+/**
+ * Why there is no connection. It has the words of the other clients in Settings.swift.
+ */
+
+public enum TorIssue: Equatable, Hashable {
+
+    case runtime
+    case storage
+    case network
+    case filtered
+    case clock
+    case directory
+    case unreachable
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorIssue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorIssue: FfiConverterRustBuffer {
+    typealias SwiftType = TorIssue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorIssue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .runtime
+
+        case 2: return .storage
+
+        case 3: return .network
+
+        case 4: return .filtered
+
+        case 5: return .clock
+
+        case 6: return .directory
+
+        case 7: return .unreachable
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorIssue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .runtime:
+            writeInt(&buf, Int32(1))
+
+
+        case .storage:
+            writeInt(&buf, Int32(2))
+
+
+        case .network:
+            writeInt(&buf, Int32(3))
+
+
+        case .filtered:
+            writeInt(&buf, Int32(4))
+
+
+        case .clock:
+            writeInt(&buf, Int32(5))
+
+
+        case .directory:
+            writeInt(&buf, Int32(6))
+
+
+        case .unreachable:
+            writeInt(&buf, Int32(7))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorIssue_lift(_ buf: RustBuffer) throws -> TorIssue {
+    return try FfiConverterTypeTorIssue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTorIssue_lower(_ value: TorIssue) -> RustBuffer {
+    return FfiConverterTypeTorIssue.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -1126,6 +1360,54 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTorProgress: FfiConverterRustBuffer {
+    typealias SwiftType = TorProgress?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTorProgress.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTorProgress.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTorIssue: FfiConverterRustBuffer {
+    typealias SwiftType = TorIssue?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTorIssue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTorIssue.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -1200,7 +1482,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_torkit_checksum_method_toroperation_progress() != 16022) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_torkit_checksum_method_torsession_bootstrap() != 35574) {
+    if (uniffi_torkit_checksum_method_torsession_next_status() != 27242) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_torkit_checksum_method_torsession_open_socket() != 57117) {
@@ -1209,7 +1491,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_torkit_checksum_method_torsession_request() != 59473) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_torkit_checksum_method_torsession_shutdown() != 30994) {
+    if (uniffi_torkit_checksum_method_torsession_shutdown() != 44802) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_torkit_checksum_method_torsocket_receive() != 59945) {
@@ -1221,7 +1503,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_torkit_checksum_constructor_toroperation_new() != 18243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_torkit_checksum_constructor_torsession_new() != 45929) {
+    if (uniffi_torkit_checksum_constructor_torsession_new() != 61040) {
         return InitializationResult.apiChecksumMismatch
     }
 

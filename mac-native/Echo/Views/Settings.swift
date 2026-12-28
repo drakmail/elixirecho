@@ -355,15 +355,28 @@ struct TorControl: View {
 
 extension EchoState {
     var torDescription: String {
-        switch torStatus {
-        case .failed:
-            return L("Tor unavailable. Retrying automatically.")
-        case .ready:
+        // Tor may still recover on its own while it names a reason.
+        if torStatus == .failed || torReason != nil {
+            return [L("Tor unavailable · Retrying"), torReasonText].compactMap { $0 }.joined(separator: " · ")
+        }
+        if torStatus == .ready {
             return online
                 ? L("Connected via Tor")
                 : L("Tor connected. Waiting for relays…")
-        default:
-            return L("Connecting to Tor…")
+        }
+        return String(format: L("Connecting to Tor · %ld%%"), torPercent)
+    }
+
+    // The same words as in the other clients.
+    private var torReasonText: String? {
+        switch torReason {
+        case .storage: L("Cannot access Tor state or cache")
+        case .network: L("Network error")
+        case .filtered: L("Tor traffic may be filtered")
+        case .clock: L("Check the system clock")
+        case .directory: L("Tor directory unavailable")
+        case .unreachable: L("Cannot reach the Tor network")
+        case nil: nil
         }
     }
 }

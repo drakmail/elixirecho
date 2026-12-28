@@ -14,6 +14,7 @@ final class Engine: @unchecked Sendable {
     var inactiveTags = Set<String>()
     var torSession: TorSession?
     var torStatus = TorStatus.idle
+    var torProgress = TorProgress(percent: 0, failed: false, issue: nil)
     var wakeSession: URLSession?
     var seenCursor = 0
     var seen = Set<String>(), ordered = [String]()

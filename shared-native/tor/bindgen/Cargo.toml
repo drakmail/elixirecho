@@ -1,0 +1,10 @@
+[package]
+name = "torkit-bindgen"
+description = "Writes the Swift side of torkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }

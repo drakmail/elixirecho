@@ -71,10 +71,11 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
 }
 
 // A hyprctl that answers with response.json beside it and counts its calls.
+// Counts a call after answering it. Whoever sees the count can then change the response.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8() +
-                       "/response.json'\n");
+    write(command, "#!/bin/bash\ncat '" + directory.toUtf8() + "/response.json'\necho >> '" +
+                       directory.toUtf8() + "/calls'\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }

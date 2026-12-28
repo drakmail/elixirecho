@@ -22,7 +22,7 @@ include_directories(src)
 
 file(GLOB domain CONFIGURE_DEPENDS src/domain/*.cpp)
 add_library(echo_domain STATIC ${domain})
-target_link_libraries(echo_domain PUBLIC Qt6::Core)
+target_link_libraries(echo_domain PUBLIC Qt6::Core PRIVATE echo_relays)
 file(GLOB protocol CONFIGURE_DEPENDS src/protocol/*.cpp)
 add_library(echo_protocol STATIC ${protocol})
 target_link_libraries(echo_protocol PUBLIC echo_domain echo_core PRIVATE OpenSSL::Crypto)
@@ -77,6 +77,10 @@ if(BUILD_TESTING)
     add_executable(protocol_tests tests/protocol_tests.cpp)
     target_link_libraries(protocol_tests PRIVATE echo_protocol Qt6::Test)
     add_test(NAME protocol_tests COMMAND protocol_tests)
+    # Only running this test needs Deno. A build does not.
+    add_test(NAME web_relays
+        COMMAND deno test --no-prompt --no-remote --allow-read --config=bots/deno.json shared-native/web
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
 endif()
 install(TARGETS echolinux RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Client)
 install(FILES share/echolinux.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT Desktop)

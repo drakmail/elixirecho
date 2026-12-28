@@ -433,6 +433,23 @@ func (l *locked) String() string {
 
 // The tests below are not in testdata/behaviour.tsv.
 
+func TestRelaysOfAllClients(t *testing.T) {
+	text, err := os.ReadFile("../../../shared-native/relays.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var relays []string
+	for line := range strings.Lines(string(text)) {
+		host := strings.TrimSpace(line)
+		if host != "" && !strings.HasPrefix(host, "#") && !strings.HasSuffix(host, ".onion") {
+			relays = append(relays, "wss://"+host)
+		}
+	}
+	if !slices.Equal(relays, defaultRelays) {
+		t.Errorf("The clients use %v", relays)
+	}
+}
+
 // The Watcher must not be able to read addresses, and the Gateway must not know chats.
 func TestRolesDoNotKnowEachOther(t *testing.T) {
 	const module = "echo/push/"

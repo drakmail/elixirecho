@@ -10,14 +10,8 @@ import struct
 import sys
 from pathlib import Path
 
-source = Path(__file__).resolve().parents[1] / "app/src/main/java/org/echolinux/android/Wire.kt"
-relays = ""
-for name in ("relays", "onions"):
-    match = re.search(rf"val\s+{name}\s*=\s*listOf\(([^)]*)\)", source.read_text())
-    if not match:
-        raise SystemExit("Could not parse relay list")
-    relays += match.group(1)
-names = re.findall(r'"([a-z0-9.-]+)"', relays) + ["check.torproject.org"]
+source = Path(__file__).resolve().parents[2] / "shared-native/relays.txt"
+names = re.findall(r"^[a-z0-9.-]+$", source.read_text(), re.M) + ["check.torproject.org"]
 if len(names) < 2:
     raise SystemExit("No relay list")
 path = Path(sys.argv[1])

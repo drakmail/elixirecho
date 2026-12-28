@@ -22,6 +22,22 @@ target_include_directories(echo_core PUBLIC . PRIVATE third_party)
 target_compile_options(echo_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(echo_core PUBLIC OpenSSL::Crypto PRIVATE mlspp secp256k1)
 
+# The list of relays as a C++ header.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS relays.txt)
+file(STRINGS relays.txt relays REGEX "^[^#]")
+list(TRANSFORM relays REPLACE ".+" "    \"\\0\",\n")
+list(JOIN relays "" relays)
+file(CONFIGURE OUTPUT include/relaylist.h CONTENT "// Made by CMake from relays.txt.
+#pragma once
+
+namespace echo {
+inline constexpr const char *Relays[] = {
+@relays@};
+} // namespace echo
+" @ONLY)
+add_library(echo_relays INTERFACE)
+target_include_directories(echo_relays INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/include")
+
 option(ECHO_CORE_TESTS "Build the tests of the shared code" ${PROJECT_IS_TOP_LEVEL})
 if(ECHO_CORE_TESTS)
     enable_testing()

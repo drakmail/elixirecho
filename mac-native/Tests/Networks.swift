@@ -19,6 +19,10 @@ extension Reliability {
             try require(Set(try InvitationURL.parse(url).strings("r")) == Set(hosts))
             return url
         }
+        // One bit for each relay, in the order of the list for all clients.
+        let list = try String(contentsOfFile: "../shared-native/relays.txt", encoding: .utf8)
+        let relays = list.split(separator: "\n").filter { !$0.hasPrefix("#") }
+        try require(InvitationURL.known == relays.map(String.init))
         let onion = try link(Engine.onions, 0x18)
         _ = try link(Engine.hosts, 0xe7)
         _ = try link(Engine.hosts + Engine.onions, 0xff)

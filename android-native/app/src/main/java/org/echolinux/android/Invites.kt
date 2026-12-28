@@ -5,8 +5,10 @@ package org.echolinux.android
  * subscription, gateway address or push setting goes in it.
  */
 internal object Invites {
-    // One bit for each relay. The bits 3 and 4 are the .onion relays, see Wire.onions.
-    private const val REGULAR = 0xe7
+    // One bit for each relay.
+    private fun mask(hosts: List<String>) = hosts.sumOf { 1 shl Wire.knownRelays.indexOf(it) }
+
+    private val regularMask = mask(Wire.relays)
 
     // github.io is the old address of the web client. Its links are still in use, and the desktop
     // accepts them too. The manifest doesn't declare that host, so they come by paste, QR or Share.
@@ -46,7 +48,7 @@ internal object Invites {
             "fp" to data.copyOfRange(17, 33).b64(),
             "name" to data.decodeToString(34, data.size, true).clean(),
             "bot" to ((tag and 1) == 1),
-            "onion" to if (relays == 0 || relays and REGULAR != 0) null else true,
+            "onion" to if (relays == 0 || relays and regularMask != 0) null else true,
         )
     }
 
@@ -59,7 +61,7 @@ internal object Invites {
             byteArrayOf(if (suite == Wire.PQ) 4 else 2) +
                 randomBytes(16) +
                 key.sha().copyOf(16) +
-                (if (tor) 0xff else REGULAR).toByte() +
+                (if (tor) mask(Wire.knownRelays) else regularMask).toByte() +
                 nick.toByteArray()
         return Wire.BASE + "#i=" + data.url64()
     }

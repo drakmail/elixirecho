@@ -50,10 +50,6 @@ class TorModeTest {
         assertTrue(all("trust-anchors").isEmpty() && all("debug-overrides").isEmpty())
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue("android:networkSecurityConfig=\"@xml/network_security\"" in manifest)
-
-        // The native library has the same list and refuses everything else.
-        val hosts = File("../../shared-native/relays.txt").readLines()
-        assertEquals(Wire.onions, hosts.filter { it.isOnion() })
     }
 
     private fun failure(client: OkHttpClient, url: String): String? {

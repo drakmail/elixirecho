@@ -35,6 +35,7 @@ enum Nostr {
     }
 }
 extension Engine {
+    /// The tests compare both lists with shared-native/relays.txt.
     static let hosts = [
         "nos.lol", "relay.primal.net", "nostr.mom", "relay.snort.social", "relay.nostr.net", "nostr.girino.org",
     ]

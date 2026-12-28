@@ -1,4 +1,5 @@
 #include "invitation.h"
+#include "relaylist.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -11,20 +12,13 @@ void require(bool valid) {
         throw std::invalid_argument("Invalid Echo invitation");
 }
 
-// The bit positions in compact links are fixed, including the two onion relays.
-const QStringList linkHosts = {"nos.lol",
-                               "relay.primal.net",
-                               "nostr.mom",
-                               "bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion",
-                               "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
-                               "relay.snort.social",
-                               "relay.nostr.net",
-                               "nostr.girino.org"};
+// The position is the bit in compact links, including the two onion relays.
+const QStringList linkHosts(std::begin(Relays), std::end(Relays));
 } // namespace
 
 QStringList relayHosts() {
     auto hosts = linkHosts;
-    hosts.remove(3, 2);
+    hosts.removeIf([](const QString &host) { return host.endsWith(".onion"); });
     return hosts;
 }
 

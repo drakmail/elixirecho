@@ -7,17 +7,21 @@ on:
   pull_request:
     paths:
       - "android-native/**"
+      - "bots/deno.json"
       - "linux-native/**"
       - "rust-toolchain.toml"
       - "shared-native/**"
+      - "web/app/**"
       - ".github/workflows/native.yml"
   push:
     branches: [main, master]
     paths:
       - "android-native/**"
+      - "bots/deno.json"
       - "linux-native/**"
       - "rust-toolchain.toml"
       - "shared-native/**"
+      - "web/app/**"
       - ".github/workflows/native.yml"
 
 permissions:
@@ -36,7 +40,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git base-devel cmake dbus \
             qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland qt6-websockets \
-            openssl libdatachannel zxing-cpp opus libvpx rustup sqlite xz zstd noto-fonts noto-fonts-emoji
+            openssl libdatachannel zxing-cpp opus libvpx rustup deno sqlite xz zstd noto-fonts noto-fonts-emoji
 
       - uses: actions/checkout@v4
 

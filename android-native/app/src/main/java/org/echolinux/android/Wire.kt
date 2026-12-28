@@ -178,26 +178,16 @@ internal object Wire {
     const val CLASSIC = 0xf013
     const val MONTH = 30 * 86400
     const val BASE = "https://elixirecho.org/app/"
-    val relays =
-        listOf(
-            "nos.lol",
-            "relay.primal.net",
-            "nostr.mom",
-            "relay.snort.social",
-            "relay.nostr.net",
-            "nostr.girino.org",
-        )
+
+    /** shared-native/relays.txt, in the order of the bits in an invitation link. */
+    val knownRelays = BuildConfig.RELAYS.toList()
 
     /**
      * Only for Tor mode. These relays serve ws:// on port 80: Tor encrypts the stream up to the
-     * service, and the address contains its public key. Keep in sync with
-     * shared-native/relays.txt and network_security.xml.
+     * service, and the address contains its public key. network_security.xml names them too.
      */
-    val onions =
-        listOf(
-            "bitcoinr6de5lkvx4tpwdmzrdfdpla5sya2afwpcabjup2xpi5dulbad.onion",
-            "gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion",
-        )
+    val onions = knownRelays.filter { it.isOnion() }
+    val relays = knownRelays - onions.toSet()
 
     // Echo uses RFC 5869 with SHA-256 and a single output block.
     fun derive(secret: ByteArray, label: String, size: Int = 32): ByteArray {

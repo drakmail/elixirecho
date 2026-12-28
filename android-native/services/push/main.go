@@ -19,6 +19,8 @@ import (
 	"echo/push/internal/lists"
 )
 
+// The relays of shared-native/relays.txt without .onion, compared by a test. A module cannot embed
+// files from outside its folder.
 var defaultRelays = []string{
 	"wss://nos.lol",
 	"wss://relay.primal.net",

@@ -26,6 +26,16 @@ android {
             "echoTurnEndpoint must be an https:// URL or none"
         }
         resValue("string", "turn_endpoint", if (turnEndpoint == "none") "" else turnEndpoint)
+        // The relays of all clients, see Wire.
+        val relays =
+            rootProject.file("../shared-native/relays.txt").readLines().filterNot {
+                it.isBlank() || it.startsWith("#")
+            }
+        buildConfigField(
+            "String[]",
+            "RELAYS",
+            relays.joinToString(prefix = "{", postfix = "}") { "\"$it\"" },
+        )
         minSdk = 26
         targetSdk = 36
         versionCode = 2
@@ -34,6 +44,7 @@ android {
         ndk.abiFilters += listOf("arm64-v8a", "x86_64")
     }
     buildFeatures {
+        buildConfig = true
         compose = true
         resValues = true
     }
@@ -94,7 +105,7 @@ val buildNative =
             file("../tools/native"),
             root.resolve("rust-toolchain.toml"),
             fileTree(root.resolve("shared-native")) {
-                exclude("build/**", "tests/**", "tor/target/**")
+                exclude("build/**", "tests/**", "web/**", "tor/target/**")
                 // The parts of other clients.
                 exclude("tor/bindgen/**", "tor/socks/**", "tor/swift/**")
             },

@@ -1,13 +1,12 @@
 # A push server of Echo. Fill in the three lines below, then: docker compose up -d
 #
-# OWNER is a placeholder: here comes the owner of the repository on GitHub that publishes the image.
 # The name is a part of the name of the volume, so do not change it later. A second server on the same
 # computer has its own folder with a copy of this file, and another name here.
 name: echo-push
 
 services:
   server:
-    image: ghcr.io/OWNER/echo-push:latest
+    image: ghcr.io/drakmail/echo-push:latest
     environment:
       ECHO_PUSH_ROLE: "" # watcher, gateway or both
       ECHO_PUSH_OPERATOR: "" # your public name. It cannot be changed later

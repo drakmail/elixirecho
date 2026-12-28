@@ -70,10 +70,9 @@ jobs:
           done
           test "$(release/echo-push-linux-amd64 version)" = "$VERSION"
           cp android-native/services/push/echo-push.service release/
-          sed -e '/OWNER is a placeholder/d' -e "s|ghcr.io/OWNER/echo-push|$IMAGE|" \
-              android-native/services/push/compose.yaml > release/compose.yaml
+          # A fork publishes under the name of its own owner.
+          sed "s|ghcr.io/drakmail/echo-push|$IMAGE|" android-native/services/push/compose.yaml > release/compose.yaml
           grep -F "image: $IMAGE:latest" release/compose.yaml
-          if grep OWNER release/compose.yaml; then exit 1; fi
           cd release
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .

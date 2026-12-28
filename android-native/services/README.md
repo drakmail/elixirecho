@@ -51,9 +51,9 @@ CGO_ENABLED=0 go build -trimpath -o echo-push .
 
 ### Выпуски
 
-Метка `push-v1.2.3` в репозитории запускает [сборку на GitHub](../../.github/workflows/push-release.yml). Она публикует образ для amd64 и arm64, файлы программы, [compose.yaml](push/compose.yaml), [файл для systemd](push/echo-push.service) и `SHA256SUMS`. Первого выпуска ещё не было. До него образ собирается командой `docker build -t echo-push android-native/services/push`.
+Метка `push-v1.2.3` в репозитории запускает [сборку на GitHub](../../.github/workflows/push-release.yml). Она публикует образ для amd64 и arm64, файлы программы, [compose.yaml](push/compose.yaml), [файл для systemd](push/echo-push.service) и `SHA256SUMS`. Первого выпуска ещё не было. До него соберите образ сами под тем же именем, тогда `compose.yaml` менять не нужно: `docker build -t ghcr.io/drakmail/echo-push android-native/services/push`.
 
-Проверить, что файл собран на GitHub из этого репозитория, можно командой `gh attestation verify echo-push-linux-amd64 --repo OWNER/REPO`. Для образа вместо файла укажите `oci://ghcr.io/OWNER/echo-push:1.2.3`. `OWNER/REPO` здесь и дальше означает адрес репозитория, его пока нет.
+Проверить, что файл собран на GitHub из этого репозитория, можно командой `gh attestation verify echo-push-linux-amd64 --repo drakmail/elixirecho`. Для образа вместо файла укажите `oci://ghcr.io/drakmail/echo-push:1.2.3`.
 
 ### Ключи и настройки сервера
 
@@ -172,7 +172,7 @@ Gateway должен узнавать каждый Watcher, а токен для
 
 Если один человек держит Watcher и Gateway под разными именами, он может связать чаты с телефонами. Программа предупредит, если совпали контакты. Больше она ничего не знает, поэтому решать вам.
 
-Проверить любой подписанный файл можно командой `./echo-push list verify FILE`. Адреса и ключи для серверов записываются в [servers.json](push/remote/servers.json), для телефонов в [phones.json](push/remote/phones.json) — это копия файла из приложения. Тест не пропустит разные ключи.
+Проверить любой подписанный файл можно командой `./echo-push list verify FILE`. Пока ключей в программе нет, добавьте `--key` с файлом `.catalog-key.public`. Адреса и ключи для серверов записываются в [servers.json](push/remote/servers.json), для телефонов в [phones.json](push/remote/phones.json) — это копия файла из приложения. Тест не пропустит разные ключи.
 
 ### Найти серверы, которые не отвечают
 

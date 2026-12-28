@@ -2,7 +2,7 @@
 
 Эта инструкция для тех, кто впервые видит проект и хочет помочь ему своим сервером. Нужны компьютер с Linux, терминал и примерно полчаса. Программировать не придётся.
 
-> **Публичного списка серверов и готовых файлов пока нет.** Они появятся вместе с репозиторием на GitHub. До этого `OWNER/REPO` в командах означает его будущий адрес, `push-v1.2.3` — номер выпуска, а «владелец списка» — человека, который ведёт Echo для Android. Попробовать сервер можно и сейчас, если [собрать образ самому](../services/README.md#выпуски), но вступать пока некуда.
+> **Публичного списка серверов и готовых файлов пока нет.** Первого выпуска ещё не было, поэтому скачать файлы командами ниже пока нельзя. `push-v1.2.3` в них — номер выпуска, а «владелец списка» — человек, который ведёт Echo для Android. Попробовать сервер можно и сейчас, если [собрать образ самому](../services/README.md#выпуски), но вступать пока некуда.
 
 1. [Что делает сервер](#что-делает-сервер)
 2. [Что нужно](#что-нужно)
@@ -84,7 +84,7 @@ Echo — мессенджер, в котором сообщения зашифр
 
    ```sh
    mkdir echo-push && cd echo-push
-   curl -fLO https://github.com/OWNER/REPO/releases/download/push-v1.2.3/compose.yaml
+   curl -fLO https://github.com/drakmail/elixirecho/releases/download/push-v1.2.3/compose.yaml
    nano compose.yaml
    ```
 
@@ -126,7 +126,7 @@ Tor: connected
 
    ```sh
    sudo apt update && sudo apt install tor ca-certificates curl
-   curl -fLO --remote-name-all "https://github.com/OWNER/REPO/releases/download/push-v1.2.3/{echo-push-linux-amd64,echo-push.service,SHA256SUMS}"
+   curl -fLO --remote-name-all "https://github.com/drakmail/elixirecho/releases/download/push-v1.2.3/{echo-push-linux-amd64,echo-push.service,SHA256SUMS}"
    sha256sum --check --ignore-missing SHA256SUMS &&
        sudo install -m 755 echo-push-linux-amd64 /usr/local/bin/echo-push
    sudo install -m 644 echo-push.service /etc/systemd/system/
@@ -204,7 +204,7 @@ Gateway: 0 phones lately, 0 signals sent, 0 failed since the start
 | Что нужно | Docker | systemd |
 | --- | --- | --- |
 | Состояние | `docker compose exec server echo-push status` | `sudo echo-push status /var/lib/echo-push` |
-| Журнал | `docker compose logs server` | `journalctl -u echo-push -o cat` |
+| Журнал | `docker compose logs server` | `sudo journalctl -u echo-push -o cat` |
 | Остановить | `docker compose stop` | `sudo systemctl stop echo-push` |
 | Запустить | `docker compose up -d` | `sudo systemctl start echo-push` |
 
@@ -232,7 +232,7 @@ chmod 600 echo-push-keys.tar
 
 ### Обновить
 
-Чтобы узнавать о новых версиях, нажмите в репозитории на GitHub **Watch → Custom → Releases**.
+Чтобы узнавать о новых версиях, нажмите [в репозитории на GitHub](https://github.com/drakmail/elixirecho) **Watch → Custom → Releases**.
 
 Docker:
 
@@ -370,7 +370,7 @@ sudo echo-push join /var/lib/echo-push-2 --contact mailto:vasya@example.org --re
 
 Программа сама замечает, что есть только IPv6, и настраивает Tor. Есть два отличия:
 
-- **Скачать файлы на самом сервере не получится:** у GitHub и `ghcr.io` нет адресов IPv6. Скачайте их на другом компьютере и перенесите через `scp`. Образ Docker сохраняет `docker save ghcr.io/OWNER/echo-push:latest -o echo-push-image.tar`, а на сервере загружает `docker load -i echo-push-image.tar`. Если у компьютера другой процессор, добавьте к `docker pull` параметр `--platform linux/amd64` или `linux/arm64`.
+- **Скачать файлы на самом сервере не получится:** у GitHub и `ghcr.io` нет адресов IPv6. Скачайте их на другом компьютере и перенесите через `scp`. Образ Docker сохраняет `docker save ghcr.io/drakmail/echo-push:latest -o echo-push-image.tar`, а на сервере загружает `docker load -i echo-push-image.tar`. Если у компьютера другой процессор, добавьте к `docker pull` параметр `--platform linux/amd64` или `linux/arm64`.
 - **Работают четыре ретранслятора из шести.** `nos.lol` и `nostr.mom` недоступны, для работы это не помеха.
 
 ## Если что-то не так

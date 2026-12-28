@@ -9,7 +9,7 @@ crate = mac.parent / "shared-native/tor/swift"
 
 
 def cargo(*args):
-    return subprocess.check_output(["cargo", *args, "--locked", "--offline"], cwd=crate, text=True)
+    return subprocess.check_output(["cargo", *args, "--locked"], cwd=crate, text=True)
 
 
 packages = {}
